@@ -1,0 +1,42 @@
+{
+  "manifest": {
+    "apiVersion": 2,
+    "id": "org.xlmusic.studio",
+    "name": "精简工作区",
+    "version": "1.0.0",
+    "hosts": [],
+    "permissions": ["ui.extend"],
+    "contributes": [
+      {
+        "slot": "navigation",
+        "op": "add",
+        "id": "albums",
+        "label": "专辑",
+        "icon": "album",
+        "command": "open.albums",
+        "position": 1
+      },
+      {
+        "slot": "navigation",
+        "op": "remove",
+        "id": "history"
+      },
+      {
+        "slot": "playlistTabs",
+        "op": "modify",
+        "id": "playlists",
+        "label": "我的歌单",
+        "icon": "heart"
+      },
+      {
+        "slot": "trackMenu",
+        "op": "add",
+        "id": "artist",
+        "label": "搜索歌手",
+        "icon": "search",
+        "command": "search.artist"
+      }
+    ]
+  },
+  "code": ""
+}

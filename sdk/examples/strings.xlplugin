@@ -1,0 +1,35 @@
+{
+  "manifest": {
+    "id": "org.xlmusic.strings",
+    "name": "弦音示例",
+    "version": "1.0.0",
+    "hosts": [
+      "upload.wikimedia.org"
+    ],
+    "permissions": [
+      "library.playlists",
+      "library.recommendations",
+      "library.favorites",
+      "library.daily",
+      "search.tracks",
+      "search.artists",
+      "track.actions",
+      "audio.resolve"
+    ],
+    "qualities": [
+      "standard"
+    ],
+    "platform": {
+      "badge": "ST",
+      "color": "#5166BD",
+      "actions": [
+        {
+          "id": "performer",
+          "title": "同一演奏者"
+        }
+      ]
+    },
+    "apiVersion": 2
+  },
+  "code": "request => {\n  const piece = {\n    id: 'bwv1007-prelude-chris',\n    name: '前奏曲 · BWV 1007',\n    subtitle: 'Chris',\n    album: '第一号大提琴组曲',\n  }\n  if (request.operation === 'resolve') {\n    const matches = request.trackId === undefined\n      ? request.title === piece.name && request.artist === piece.subtitle\n      : request.trackId === piece.id\n    if (!matches || request.quality !== 'standard') throw new Error('Unknown recording')\n    return 'https://upload.wikimedia.org/wikipedia/commons/a/a7/Bach_Cello_Suite_1_Prelude_(BWV_1007)_Played_by_Chris.ogg'\n  }\n\n  const playlist = { id: 'cello', name: '大提琴独奏', subtitle: 'Chris · 1 首' }\n  const collection = { id: 'baroque', name: '巴洛克精选', subtitle: '巴赫 · 1 首' }\n  const artist = { id: 'chris', name: 'Chris', subtitle: '大提琴' }\n  if (request.offset > 0) return { items: [] }\n\n  switch (request.operation) {\n    case 'playlists':\n      return { items: [playlist] }\n    case 'recommendations':\n      return { items: [collection], personalized: false }\n    case 'tracks': {\n      const list = request.section === 'playlists' ? playlist : collection\n      return { items: request.playlistId === list.id ? [piece] : [] }\n    }\n    case 'favorites':\n    case 'daily':\n      return { items: [piece] }\n    case 'artists':\n    case 'search': {\n      const words = request.query.trim().toLowerCase().split(/\\s+/)\n      const text = [piece.name, piece.subtitle, piece.album, '巴赫 Bach Prelude Cello'].join(' ').toLowerCase()\n      const match = words.every(word => word.length > 0 && text.includes(word))\n      const item = request.operation === 'artists' ? artist : piece\n      return { items: match ? [item] : [] }\n    }\n    case 'action': {\n      const matches = request.actionId === 'performer' && request.trackId === piece.id\n      return { items: matches ? [piece] : [] }\n    }\n  }\n}"
+}

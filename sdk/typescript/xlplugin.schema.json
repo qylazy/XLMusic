@@ -1,0 +1,398 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:xlmusic:xlplugin",
+  "title": "XLMusic 桌面插件",
+  "description": "支持 v1 音源、v2 平台、界面和本地音乐分类插件，以及签名封套。发布前请用 xl-source-worker 验包。",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/definitions/plugin" },
+    { "$ref": "#/definitions/signedPlugin" }
+  ],
+  "definitions": {
+    "plugin": {
+      "title": "普通插件包",
+      "type": "object",
+      "required": ["manifest", "code"],
+      "additionalProperties": false,
+      "properties": {
+        "manifest": { "$ref": "#/definitions/manifest" },
+        "code": {
+          "description": "独立同步 JavaScript 函数表达式。纯界面扩展用空字符串。",
+          "type": "string",
+          "maxLength": 262144,
+          "not": { "pattern": "\\u0000" }
+        }
+      },
+      "if": {
+        "properties": {
+          "manifest": {
+            "type": "object",
+            "properties": { "apiVersion": { "const": 2 }, "permissions": { "const": ["ui.extend"] } }
+          }
+        }
+      },
+      "then": { "properties": { "code": { "const": "" } } },
+      "else": { "properties": { "code": { "type": "string", "pattern": "\\S" } } }
+    },
+    "signedPlugin": {
+      "title": "Ed25519 签名封套",
+      "type": "object",
+      "required": ["payload", "signature"],
+      "additionalProperties": false,
+      "properties": {
+        "payload": {
+          "type": "string",
+          "description": "普通包的原始 JSON 文本。修改任何空白后都应重新签名。",
+          "contentMediaType": "application/json",
+          "maxLength": 262144,
+          "pattern": "^\\s*\\{[\\s\\S]*\\}\\s*$"
+        },
+        "signature": {
+          "type": "object",
+          "required": ["publicKey", "value"],
+          "additionalProperties": false,
+          "properties": {
+            "publicKey": {
+              "description": "32 字节公钥的标准 Base64 编码。",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$"
+            },
+            "value": {
+              "description": "64 字节签名的标准 Base64 编码。",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$"
+            }
+          }
+        }
+      }
+    },
+    "platformPermission": {
+      "enum": [
+        "library.playlists", "library.recommendations", "library.favorites", "library.daily",
+        "search.tracks", "search.artists", "track.actions", "audio.resolve",
+        "catalog.fetch", "artwork.fetch", "ui.extend"
+      ]
+    },
+    "classifierPermission": {
+      "enum": ["ui.extend", "library.metadata", "ai.classify", "playlists.create"]
+    },
+    "classifierPermissions": {
+      "description": "分类插件只声明这四项权限，顺序不限。AI 调用与创建歌单均由宿主负责。",
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "$ref": "#/definitions/classifierPermission" }
+    },
+    "manifest": {
+      "type": "object",
+      "required": ["apiVersion", "id", "name", "version", "hosts", "permissions"],
+      "additionalProperties": false,
+      "properties": {
+        "apiVersion": {
+          "description": "1 仅解析音频。2 允许注册音乐平台、声明界面改动，或独立注册本地音乐分类入口。",
+          "type": "integer",
+          "enum": [1, 2]
+        },
+        "id": {
+          "description": "全局唯一、长期稳定的反向域名标识，例如 org.example.player。",
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$",
+          "not": { "pattern": "^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\\." }
+        },
+        "name": { "$ref": "#/definitions/displayName" },
+        "version": {
+          "description": "SemVer 版本号，例如 1.0.0 或 1.2.0-beta.1。",
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(?:0|[1-9][0-9]{0,19})\\.(?:0|[1-9][0-9]{0,19})\\.(?:0|[1-9][0-9]{0,19})(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][A-Za-z0-9-]*))*)?(?:\\+[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?$"
+        },
+        "hosts": {
+          "description": "按完整小写域名逐项授权。没有联网权限时必须为空。",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 8,
+          "items": {
+            "type": "string",
+            "maxLength": 253,
+            "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$",
+            "not": { "pattern": "(?:^|\\.)xn--|\\.(?:localhost|local|internal|arpa|intranet|home|lan|corp|onion|test|invalid|example)$" }
+          }
+        },
+        "permissions": {
+          "description": "平台至少提供一项曲库读取或歌曲搜索权限。分类与平台权限不可混用。",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "anyOf": [
+              { "$ref": "#/definitions/platformPermission" },
+              { "$ref": "#/definitions/classifierPermission" }
+            ]
+          }
+        },
+        "qualities": {
+          "description": "仅 audio.resolve 可选填。平台优先选 standard，缺少时使用第一项。",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,32}$" }
+        },
+        "platform": { "$ref": "#/definitions/platform" },
+        "contributes": {
+          "description": "与 ui.extend 同时声明。同一包内每组 slot、id 只能出现一次。",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/contribution" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "apiVersion": { "const": 1 } } },
+          "then": {
+            "properties": {
+              "permissions": { "const": ["audio.resolve"] },
+              "platform": false,
+              "contributes": false
+            }
+          },
+          "else": {
+            "if": { "properties": { "platform": true }, "required": ["platform"] },
+            "then": {
+              "properties": {
+                "permissions": {
+                  "type": "array",
+                  "items": { "$ref": "#/definitions/platformPermission" },
+                  "contains": { "enum": ["library.playlists", "library.recommendations", "library.favorites", "library.daily", "search.tracks"] }
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "permissions": {
+                  "oneOf": [
+                    { "const": ["ui.extend"] },
+                    { "$ref": "#/definitions/classifierPermissions" }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "permissions": { "$ref": "#/definitions/classifierPermissions" } } },
+          "then": {
+            "properties": {
+              "contributes": {
+                "type": "array",
+                "maxItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["command"],
+                  "properties": { "command": { "const": "open.classifier" } }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "contributes": {
+                "type": "array",
+                "items": { "type": "object", "properties": { "command": { "not": { "const": "open.classifier" } } } }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "permissions": { "type": "array", "contains": { "enum": ["audio.resolve", "catalog.fetch", "artwork.fetch"] } }
+            }
+          },
+          "then": { "properties": { "hosts": { "type": "array", "minItems": 1 } } },
+          "else": { "properties": { "hosts": { "const": [] } } }
+        },
+        {
+          "if": { "properties": { "qualities": true }, "required": ["qualities"] },
+          "then": { "properties": { "permissions": { "type": "array", "contains": { "const": "audio.resolve" } } } }
+        },
+        {
+          "if": { "properties": { "permissions": { "type": "array", "contains": { "const": "ui.extend" } } } },
+          "then": { "properties": { "contributes": true }, "required": ["contributes"] },
+          "else": { "properties": { "contributes": false } }
+        },
+        {
+          "if": { "properties": { "permissions": { "type": "array", "contains": { "const": "search.artists" } } } },
+          "then": { "properties": { "permissions": { "type": "array", "contains": { "const": "search.tracks" } } } }
+        },
+        {
+          "if": { "properties": { "permissions": { "type": "array", "contains": { "const": "track.actions" } } } },
+          "then": { "properties": { "platform": { "type": "object", "properties": { "actions": true }, "required": ["actions"] } } },
+          "else": { "properties": { "platform": { "type": "object", "properties": { "actions": false } } } }
+        },
+        {
+          "if": { "properties": { "permissions": { "type": "array", "contains": { "const": "library.playlists" } } } },
+          "else": {
+            "properties": {
+              "contributes": {
+                "type": "array",
+                "items": { "type": "object", "properties": { "command": { "not": { "const": "open.platformPlaylists" } } } }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "permissions": { "type": "array", "contains": { "const": "library.favorites" } } } },
+          "else": {
+            "properties": {
+              "contributes": {
+                "type": "array",
+                "items": { "type": "object", "properties": { "command": { "not": { "const": "open.platformFavorites" } } } }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "displayName": {
+      "description": "显示名称，首尾不留空格，不含控制字符。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "not": { "pattern": "^\\s|\\s$|[\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028-\\u202e\\u2066-\\u2069\\ufeff]" }
+    },
+    "shortName": {
+      "type": "string",
+      "maxLength": 16,
+      "allOf": [{ "$ref": "#/definitions/displayName" }]
+    },
+    "localId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+    },
+    "platform": {
+      "description": "注册独立音乐平台，显示名取自 manifest.name。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["badge", "color"],
+      "properties": {
+        "badge": {
+          "description": "无图片或图片解码失败时使用的缩写。",
+          "type": "string",
+          "pattern": "^[A-Z0-9]{1,3}$"
+        },
+        "color": {
+          "description": "平台缩写的底色，例如 #5166BD。",
+          "type": "string",
+          "pattern": "^#[A-Fa-f0-9]{6}$"
+        },
+        "iconPng": {
+          "description": "静态正方形 PNG 的标准 Base64，边长 16 至 256 像素，最多 12 KiB。",
+          "type": "string",
+          "contentEncoding": "base64",
+          "contentMediaType": "image/png",
+          "minLength": 80,
+          "maxLength": 16384,
+          "pattern": "^iVBORw0KGgoAAAANSUhEUg[A-Za-z0-9+/]*={0,2}$",
+          "allOf": [{ "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$" }]
+        },
+        "actions": {
+          "description": "本平台自己的歌曲菜单，需 track.actions。标识和标题各自唯一。",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title"],
+            "properties": {
+              "id": { "$ref": "#/definitions/localId" },
+              "title": { "$ref": "#/definitions/shortName" }
+            }
+          }
+        }
+      }
+    },
+    "navigationId": { "enum": ["library", "favorites", "playlists", "history", "search"] },
+    "playlistTabId": { "enum": ["playlists", "daily", "recommendations", "local"] },
+    "trackMenuId": { "enum": ["playNext", "addToPlaylist", "moveUp", "moveDown"] },
+    "navigationCommand": {
+      "description": "平台歌单与喜欢的快捷入口需要本包对应的曲库权限。",
+      "enum": [
+        "open.albums", "open.artists", "open.queue", "open.player",
+        "play.shuffle", "open.platformPlaylists", "open.platformFavorites"
+      ]
+    },
+    "trackCommand": {
+      "enum": ["copy.title", "copy.artist", "copy.track", "search.artist", "search.title", "search.album"]
+    },
+    "contribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["slot", "op", "id"],
+      "properties": {
+        "slot": { "enum": ["navigation", "playlistTabs", "trackMenu"] },
+        "op": {
+          "description": "新增入口、修改内置入口或隐藏内置入口。停用插件后撤销改动。",
+          "enum": ["add", "modify", "remove"]
+        },
+        "id": { "type": "string", "description": "新增项填写自定义 ID，修改或移除时填写内置 ID。" },
+        "label": { "$ref": "#/definitions/shortName" },
+        "icon": {
+          "enum": [
+            "album", "artist", "music", "heart", "playlist", "history",
+            "search", "queue", "play", "shuffle", "star", "clock",
+            "copy", "sparkles", "radio", "next", "folder"
+          ]
+        },
+        "command": { "type": "string", "description": "仅新增入口时指定，由播放器执行。" },
+        "position": { "type": "integer", "minimum": 0, "maximum": 31, "description": "从 0 开始计数。" }
+      },
+      "if": { "properties": { "op": { "const": "add" } } },
+      "then": {
+        "required": ["label", "icon", "command"],
+        "properties": {
+          "id": { "$ref": "#/definitions/localId" },
+          "label": true,
+          "icon": true,
+          "command": true,
+          "slot": { "enum": ["navigation", "trackMenu"] }
+        },
+        "if": { "properties": { "slot": { "const": "navigation" } } },
+        "then": {
+          "properties": {
+            "id": { "not": { "$ref": "#/definitions/navigationId" } },
+            "command": {
+              "anyOf": [
+                { "$ref": "#/definitions/navigationCommand" },
+                { "const": "open.classifier", "description": "本地音乐分类插件的唯一导航入口。" }
+              ]
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "id": { "not": { "$ref": "#/definitions/trackMenuId" } },
+            "command": { "$ref": "#/definitions/trackCommand" }
+          }
+        }
+      },
+      "else": {
+        "properties": { "command": false },
+        "oneOf": [
+          { "properties": { "slot": { "const": "navigation" }, "id": { "$ref": "#/definitions/navigationId" } } },
+          { "properties": { "slot": { "const": "playlistTabs" }, "id": { "$ref": "#/definitions/playlistTabId" } } },
+          { "properties": { "slot": { "const": "trackMenu" }, "id": { "$ref": "#/definitions/trackMenuId" } } }
+        ],
+        "if": { "properties": { "op": { "const": "modify" } } },
+        "then": { "minProperties": 4 },
+        "else": { "properties": { "label": false, "icon": false, "position": false } }
+      }
+    }
+  }
+}

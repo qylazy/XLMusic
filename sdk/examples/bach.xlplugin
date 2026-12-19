@@ -1,0 +1,15 @@
+{
+  "manifest": {
+    "id": "org.xlmusic.bach",
+    "name": "巴赫前奏曲 · CC0",
+    "version": "1.0.0",
+    "hosts": [
+      "upload.wikimedia.org"
+    ],
+    "apiVersion": 1,
+    "permissions": [
+      "audio.resolve"
+    ]
+  },
+  "code": "({ title, artist }) => {\n  const titles = ['bwv 1007', 'prelude', '巴赫前奏曲']\n  const artists = ['', 'chris', 'bach', 'j.s. bach', '巴赫']\n  if (!titles.includes(title.trim().toLowerCase()) || !artists.includes(artist.trim().toLowerCase())) {\n    throw new Error('Unknown track')\n  }\n  return 'https://upload.wikimedia.org/wikipedia/commons/a/a7/Bach_Cello_Suite_1_Prelude_(BWV_1007)_Played_by_Chris.ogg'\n}"
+}

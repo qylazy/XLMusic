@@ -1,0 +1,2819 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:math' show Random;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:xl_core_bridge/xl_core_bridge.dart';
+import 'package:xl_lyrics/xl_lyrics.dart';
+
+import 'accounts.dart';
+import 'ai/ai_connections.dart';
+import 'app_language.dart';
+import 'ai/ai_settings.dart';
+import 'classifier.dart' show MusicClassifier;
+import 'classifier_page.dart';
+import 'cloud_collection_art.dart';
+import 'cloud_library.dart';
+import 'cloud_playback.dart';
+import 'collection_page.dart';
+import 'collection_store.dart';
+import 'design.dart';
+import 'desktop_lyrics.dart';
+import 'desktop_controls.dart';
+import 'player_preferences.dart';
+import 'extensions.dart';
+import 'global_music_search.dart';
+import 'library.dart';
+import 'lyrics_controller.dart';
+import 'lyrics_page.dart';
+import 'local_cover_lookup.dart';
+import 'motion.dart';
+import 'playback.dart';
+import 'playback_popover.dart';
+import 'plugin_features.dart';
+import 'plugin_hub.dart';
+import 'plugin_registry.dart';
+import 'plugin_tracks.dart';
+import 'queue_page.dart';
+import 'sources.dart';
+import 'settings_page.dart';
+import 'track_art.dart';
+import 'transport.dart';
+import 'unified_music.dart';
+import 'update_controller.dart';
+import 'updates.dart';
+
+enum _HomeSection {
+  library('本地音乐', Icons.library_music_outlined, Icons.library_music_rounded),
+  favorites('我喜欢的', Icons.favorite_border_rounded, Icons.favorite_rounded),
+  playlists('歌单', Icons.playlist_play_rounded, Icons.playlist_play_rounded),
+  albums('专辑', Icons.album_outlined, Icons.album_rounded),
+  artists('歌手', Icons.person_outline_rounded, Icons.person_rounded),
+  history('最近播放', Icons.history_rounded, Icons.history_rounded),
+  search('搜索', Icons.search_rounded, Icons.search_rounded),
+  settings('设置', Icons.settings_outlined, Icons.settings_rounded),
+  plugins('插件中心', Icons.extension_outlined, Icons.extension_rounded),
+  classifier('AI 分类', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded),
+  about('关于与更新', Icons.info_outline_rounded, Icons.info_rounded);
+
+  const _HomeSection(this.label, this.icon, this.activeIcon);
+
+  final String label;
+  final IconData icon;
+  final IconData activeIcon;
+
+  String localized(BuildContext context) => tr(context, label, switch (this) {
+    _HomeSection.library => 'Local music',
+    _HomeSection.favorites => 'Favorites',
+    _HomeSection.playlists => 'Playlists',
+    _HomeSection.albums => 'Albums',
+    _HomeSection.artists => 'Artists',
+    _HomeSection.history => 'Recently played',
+    _HomeSection.search => 'Search',
+    _HomeSection.settings => 'Settings',
+    _HomeSection.plugins => 'Plugins',
+    _HomeSection.classifier => 'AI classification',
+    _HomeSection.about => 'About and updates',
+  });
+
+  ValueKey<String> get navKey => ValueKey(
+    this == _HomeSection.search ? 'global-search-entry' : 'nav-$name',
+  );
+
+  bool get isLocalView =>
+      this == _HomeSection.library ||
+      this == _HomeSection.albums ||
+      this == _HomeSection.artists;
+
+  bool get isLibraryFamily => switch (this) {
+    _HomeSection.library ||
+    _HomeSection.favorites ||
+    _HomeSection.playlists ||
+    _HomeSection.albums ||
+    _HomeSection.artists ||
+    _HomeSection.history => true,
+    _ => false,
+  };
+
+  CollectionSection? get collectionSection => switch (this) {
+    _HomeSection.favorites => CollectionSection.favorites,
+    _HomeSection.playlists => CollectionSection.playlists,
+    _HomeSection.albums => CollectionSection.albums,
+    _HomeSection.artists => CollectionSection.artists,
+    _HomeSection.history => CollectionSection.history,
+    _ => null,
+  };
+}
+
+const _navigationIds = [
+  'search',
+  'library',
+  'favorites',
+  'playlists',
+  'history',
+];
+const _settingsEntry = FeatureEntry('settings');
+
+extension _NavigationEntry on FeatureEntry {
+  _HomeSection? get section => added ? null : _HomeSection.values.byName(id);
+
+  ValueKey<String> get navKey => section?.navKey ?? ValueKey('nav-$id');
+
+  String title(BuildContext context, {bool tooltip = false}) =>
+      label ??
+      (tooltip && section == _HomeSection.search
+          ? tr(context, '搜索歌曲与歌手', 'Search songs and artists')
+          : section!.localized(context));
+
+  IconData glyph(bool selected) => pluginFeatureIcon(
+    icon,
+    (selected ? section?.activeIcon : section?.icon) ??
+        Icons.extension_outlined,
+  );
+}
+
+class Home extends StatefulWidget {
+  const Home({
+    required this.library,
+    required this.deck,
+    required this.sources,
+    required this.lyricProviders,
+    this.accounts,
+    this.preferences,
+    this.desktop,
+    super.key,
+  });
+
+  final Library library;
+  final Deck deck;
+  final SourceStore sources;
+  final List<LyricProvider> lyricProviders;
+  final AccountController? accounts;
+  final PlayerPreferences? preferences;
+  final DesktopControls? desktop;
+
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
+  static const CloudSource _qqWebSource = (
+    platform: AccountPlatform.qq,
+    web: true,
+  );
+  late _HomeSection section;
+  late final PlayerPreferences _preferences;
+  late final AiConnections? _ai;
+  late final UpdateController? _updates;
+  final _unavailableShortcuts = ValueNotifier<Set<PlayerCommand>>(const {});
+  String? _lastPlayingPath;
+  bool _queueOpen = false;
+  late final _queueMotion = AnimationController(vsync: this)
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed ||
+          status == AnimationStatus.dismissed) {
+        setState(() {});
+      }
+    });
+  bool _localFilterOpen = false;
+  CloudSource? _pendingCloudSource;
+  String? _selectedShortcut;
+  AccountItem? _pendingCloudPlaylist;
+  late final Catalog catalog;
+  late final LyricsController lyrics;
+  late final DesktopLyricsController desktopLyrics;
+  late final AccountController accounts;
+  late final bool _ownsAccounts;
+  late final PluginRegistry plugins;
+  late final CloudLibrary cloudLibrary;
+  late final CloudPlayback cloudPlayback;
+  late final CollectionStore collections;
+  late final LocalCoverLookup localCovers;
+  late final StreamSubscription<String> errors;
+  final search = TextEditingController();
+  final _homeFocus = FocusScopeNode(debugLabel: 'Music workspace');
+  final _globalSearchFocus = FocusNode();
+  MusicSearchRequest? _searchRequest;
+  bool _nowPlayingOpen = false;
+  final _favoriteWrites = <String>{};
+  String? _requestedFavoriteSource;
+
+  @override
+  void initState() {
+    super.initState();
+    _preferences =
+        widget.preferences ?? PlayerPreferences(startPage: StartPage.library);
+    section = switch (_preferences.startPage) {
+      StartPage.nowPlaying || StartPage.library => _HomeSection.library,
+      StartPage.favorites => _HomeSection.favorites,
+      StartPage.playlists => _HomeSection.playlists,
+    };
+    catalog = Catalog(widget.library)..reload();
+    final library = widget.library;
+    final root = library is LocalLibrary ? library.root : null;
+    _updates = root == null || !Updates.configured
+        ? null
+        : (UpdateController(
+            root,
+            onNewVersion: (version) {
+              if (mounted) {
+                message(
+                  context,
+                  tr(
+                    context,
+                    'XLMusic $version 已发布，可在「设置 → 关于与更新」安装',
+                    'XLMusic $version is available in Settings → About and updates.',
+                  ),
+                );
+              }
+            },
+          )..load());
+    _ai = root == null || !Platform.isMacOS
+        ? null
+        : (AiConnections(
+            root: root,
+            nativeCall: (method, args) =>
+                const MethodChannel('com.xinglanzhenke.xlmusic/accounts')
+                    .invokeMethod<Object?>(method, args),
+          )..load());
+    lyrics = LyricsController(
+      widget.deck,
+      providers: widget.lyricProviders,
+      root: root,
+    );
+    desktopLyrics = DesktopLyricsController(root, widget.deck, lyrics)..load();
+    final injectedAccounts = widget.accounts;
+    _ownsAccounts = injectedAccounts == null;
+    accounts = injectedAccounts ?? (AccountController(root)..load());
+    plugins = PluginRegistry(widget.sources)
+      ..addListener(_checkShortcut)
+      ..load();
+    cloudLibrary = CloudLibrary(accounts, plugins: plugins);
+    cloudPlayback = CloudPlayback(widget.deck, accounts, plugins: plugins);
+    collections = CollectionStore(
+      root,
+      widget.deck,
+      widget.library,
+      historyAccount: cloudPlayback.historyAccount,
+      pluginByName: plugins.byName,
+    )..load();
+    localCovers = LocalCoverLookup(accounts, collections);
+    widget.deck.addListener(_loadCurrentFavorite);
+    errors = widget.deck.errors.stream.listen(_showPlaybackError);
+    widget.deck.addListener(_notifyTrackChange);
+    _preferences.addListener(_applyPlaybackPreferences);
+    _applyPlaybackPreferences();
+    widget.desktop?.listen(
+      (command) => unawaited(_shortcut(command, global: true)),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(_initializeDesktopControls());
+      if (_preferences.startPage == StartPage.nowPlaying) {
+        unawaited(_showNowPlaying(allowEmpty: true));
+      }
+      if (_preferences.autoPlay) unawaited(_startPlayback());
+    });
+  }
+
+  void _applyPlaybackPreferences() {
+    widget.deck.fadePlayback = _preferences.fade;
+    widget.deck.transitionSeconds = _preferences.transitionSeconds;
+    widget.deck.smartTransition = _preferences.smartTransition;
+    if (_preferences.notification && widget.deck.playing) {
+      _lastPlayingPath ??= widget.deck.current?.path;
+    } else if (!_preferences.notification) {
+      _lastPlayingPath = null;
+    }
+  }
+
+  Future<void> _initializeDesktopControls() async {
+    final desktop = widget.desktop;
+    if (desktop == null) return;
+    try {
+      await desktop.setBackground(_preferences.background);
+    } on PlatformException catch (error) {
+      debugPrint('无法设置后台运行 · ${error.code}');
+    } on MissingPluginException {
+      return;
+    }
+    for (final command in PlayerCommand.values) {
+      final binding = _preferences.globalShortcut(command);
+      if (!mounted || binding == null) continue;
+      try {
+        await desktop.setShortcut(command, binding);
+      } on StateError {
+        if (mounted) {
+          _unavailableShortcuts.value = {
+            ..._unavailableShortcuts.value,
+            command,
+          };
+        }
+      }
+    }
+  }
+
+  Future<void> _setGlobalShortcut(
+    PlayerCommand command,
+    ShortcutBinding? binding,
+  ) async {
+    await widget.desktop?.setShortcut(command, binding);
+    if (mounted) {
+      _unavailableShortcuts.value = {..._unavailableShortcuts.value}
+        ..remove(command);
+    }
+    await _preferences.setShortcut(command, binding, global: true);
+  }
+
+  void _notifyTrackChange() {
+    final desktop = widget.desktop;
+    final deck = widget.deck;
+    final track = deck.current;
+    if (desktop == null ||
+        !_preferences.notification ||
+        !deck.playing ||
+        track == null) {
+      return;
+    }
+    final previous = _lastPlayingPath;
+    _lastPlayingPath = track.path;
+    if (previous == null || previous == track.path) return;
+    unawaited(_postTrackNotification(desktop, track));
+  }
+
+  Future<void> _postTrackNotification(
+    DesktopControls desktop,
+    LibraryTrack track,
+  ) async {
+    try {
+      await desktop.notifyTrack(track.title, track.artist);
+    } on PlatformException {
+      // The system may deny notification delivery.
+    }
+  }
+
+  Future<void> _startPlayback() async {
+    final deck = widget.deck;
+    await guard(context, () async {
+      if (deck.current != null) {
+        if (!deck.playing) await deck.toggle();
+        return;
+      }
+      final tracks = await catalog.allTracks();
+      if (mounted &&
+          deck.current == null &&
+          _preferences.autoPlay &&
+          tracks.isNotEmpty) {
+        await deck.open(tracks, 0);
+      }
+    });
+  }
+
+  Future<void> _shortcut(PlayerCommand command, {bool global = false}) async {
+    if (!mounted) return;
+    final deck = widget.deck;
+    await guard(context, () async {
+      switch (command) {
+        case PlayerCommand.toggle:
+          await deck.toggle();
+        case PlayerCommand.previous:
+          await deck.step(-1);
+        case PlayerCommand.next:
+          await deck.step(1);
+        case PlayerCommand.volumeUp:
+          await deck.setVolume((deck.volume + 5).clamp(0.0, 100.0));
+        case PlayerCommand.volumeDown:
+          await deck.setVolume((deck.volume - 5).clamp(0.0, 100.0));
+        case PlayerCommand.favorite:
+          _currentFavorite().action?.call();
+        case PlayerCommand.search:
+          if (global) await widget.desktop?.reveal();
+          if (!mounted) return;
+          _openSearch();
+      }
+    });
+  }
+
+  KeyEventResult _handleShortcut(KeyEvent event, {required bool home}) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final keyboard = HardwareKeyboard.instance;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    final editing =
+        _globalSearchFocus.hasFocus ||
+        focusContext?.widget is EditableText ||
+        focusContext?.findAncestorWidgetOfExactType<EditableText>() != null;
+    if (editing &&
+        event.logicalKey == LogicalKeyboardKey.space &&
+        !keyboard.isControlPressed &&
+        !keyboard.isAltPressed &&
+        !keyboard.isMetaPressed) {
+      // Forward the keystroke to text input without activating another widget.
+      return KeyEventResult.skipRemainingHandlers;
+    }
+    if (home &&
+        _queueOpen &&
+        const SingleActivator(LogicalKeyboardKey.escape)
+            .accepts(event, keyboard)) {
+      _closeQueue();
+      return KeyEventResult.handled;
+    }
+    for (final command in PlayerCommand.values) {
+      final binding = _preferences.localShortcut(command);
+      if (binding == null || !binding.activator.accepts(event, keyboard)) {
+        continue;
+      }
+      if (editing && !binding.control && !binding.alt && !binding.meta) {
+        return KeyEventResult.skipRemainingHandlers;
+      }
+      unawaited(_shortcut(command));
+      return KeyEventResult.handled;
+    }
+    if (_preferences.usesAlternateSearch &&
+        alternateSearchShortcut.activator.accepts(event, keyboard)) {
+      unawaited(_shortcut(PlayerCommand.search));
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Widget _shortcuts(Widget child, {bool home = false}) => FocusScope(
+    node: home ? _homeFocus : null,
+    autofocus: true,
+    skipTraversal: true,
+    onKeyEvent: (_, event) => _handleShortcut(event, home: home),
+    child: child,
+  );
+
+  void _showPlaybackError(String reason) {
+    if (!mounted) return;
+    final deck = widget.deck;
+    final failed = deck.current;
+    // The deck already distinguishes an actionable retry from a denied grant.
+    const retry = '，请重试';
+    if (failed is! TransientTrack || deck.playing || !reason.endsWith(retry)) {
+      message(context, '播放失败 · $reason');
+      return;
+    }
+    message(
+      context,
+      '播放失败 · ${reason.substring(0, reason.length - retry.length)}',
+      onRetry: () {
+        // An older notification must never restart a new song or session.
+        if (!mounted ||
+            !identical(widget.deck, deck) ||
+            !identical(deck.current, failed) ||
+            deck.playing) {
+          return;
+        }
+        unawaited(guard(context, () => deck.jump(deck.index)));
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _queueMotion.dispose();
+    errors.cancel();
+    _preferences.removeListener(_applyPlaybackPreferences);
+    _ai?.dispose();
+    _updates?.dispose();
+    widget.deck.removeListener(_notifyTrackChange);
+    widget.desktop?.stopListening();
+    _unavailableShortcuts.dispose();
+    if (widget.preferences == null) _preferences.dispose();
+    search.dispose();
+    _globalSearchFocus.dispose();
+    _homeFocus.dispose();
+    widget.deck.removeListener(_loadCurrentFavorite);
+    catalog.dispose();
+    cloudPlayback.dispose();
+    cloudLibrary.dispose();
+    plugins
+      ..removeListener(_checkShortcut)
+      ..dispose();
+    CloudPlaylistArt.clearCache();
+    localCovers.dispose();
+    collections.dispose();
+    if (_ownsAccounts) {
+      accounts.dispose();
+    }
+    desktopLyrics.dispose();
+    lyrics.dispose();
+    super.dispose();
+  }
+
+  void _searchFromPlugin(String query, {required bool artists}) {
+    final term = query.trim();
+    if (!mounted || term.isEmpty) return;
+    _openSearch(request: MusicSearchRequest(term, artists: artists));
+  }
+
+  void _openSearch({MusicSearchRequest? request}) {
+    // A track menu can be over the main queue, or over the player and its
+    // independent queue route. Restore the workspace before focusing search.
+    final homeRoute = ModalRoute.of(context);
+    if (homeRoute != null) {
+      Navigator.of(context)
+          .popUntil((route) => route == homeRoute || route.isFirst);
+    }
+    if (request != null || section != _HomeSection.search) {
+      setState(() => _searchRequest = request);
+    }
+    select(_HomeSection.search);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && section == _HomeSection.search) {
+        _globalSearchFocus.requestFocus();
+      }
+    });
+  }
+
+  Future<void> _showNowPlaying({bool allowEmpty = false}) async {
+    final track = widget.deck.current;
+    if ((!allowEmpty && track == null) || _nowPlayingOpen) return;
+    final navigator = Navigator.of(context);
+    final duration = Motion.duration(context, Motion.surface);
+    _nowPlayingOpen = true;
+    final route = ModalBottomSheetRoute<void>(
+      capturedThemes: InheritedTheme.capture(
+        from: context,
+        to: navigator.context,
+      ),
+      isScrollControlled: true,
+      isDismissible: false,
+      showDragHandle: false,
+      useSafeArea: true,
+      modalBarrierColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: double.infinity),
+      shape: const RoundedRectangleBorder(),
+      elevation: 0,
+      sheetAnimationStyle: AnimationStyle(
+        duration: duration,
+        reverseDuration: duration,
+        // Flutter reapplies this curve at the point where a drag ends. Start
+        // moving immediately from that position and slow down near the end.
+        curve: Motion.easeOut,
+        reverseCurve: Motion.easeOut.flipped,
+      ),
+      builder: (sheetContext) {
+        return _shortcuts(
+          LocalCoverScope(
+            lookup: localCovers,
+            child: Material(
+              key: const ValueKey('now-playing-sheet'),
+              color: sheetContext.palette.canvas,
+              child: SafeArea(
+                child: SizedBox.expand(
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        key: const ValueKey('now-playing-drag-handle'),
+                        height: actionButtonHeight,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Center(
+                              child: Tooltip(
+                                message: tr(
+                                  sheetContext,
+                                  '拖动收起 · 触控板可双指下滑',
+                                  'Drag to close · Swipe down with two fingers',
+                                ),
+                                child: SizedBox(
+                                  width: 96,
+                                  height: actionButtonHeight,
+                                  child: Center(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(4),
+                                        color: sheetContext.palette.subtle
+                                            .withValues(alpha: .46),
+                                      ),
+                                      child: const SizedBox(
+                                        width: 38,
+                                        height: 4,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Padding(
+                                padding: const EdgeInsets.only(left: 12),
+                                child: IconButton(
+                                  tooltip: '收起播放页',
+                                  icon: const Icon(
+                                    Icons.keyboard_arrow_down_rounded,
+                                  ),
+                                  onPressed: () =>
+                                      Navigator.of(sheetContext).pop(),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: ListenableBuilder(
+                          listenable: Listenable.merge([
+                            widget.deck,
+                            collections,
+                            cloudLibrary,
+                          ]),
+                          builder: (context, _) {
+                            final favorite = _currentFavorite();
+                            return LyricsPage(
+                              lyrics,
+                              immersive: true,
+                              isFavorite: favorite.selected,
+                              favoriteBusy: favorite.busy,
+                              favoriteSource: favorite.source,
+                              onToggleFavorite: favorite.action,
+                            );
+                          },
+                        ),
+                      ),
+                      NowPlayingControls(
+                        widget.deck,
+                        onQueue: () => _showNowPlayingQueue(sheetContext),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    try {
+      await navigator.push(route);
+      await route.completed;
+    } finally {
+      _nowPlayingOpen = false;
+    }
+  }
+
+  void _showNowPlayingQueue(BuildContext sheetContext) {
+    if (ModalRoute.isCurrentOf(sheetContext) != true) return;
+    final navigator = Navigator.of(sheetContext);
+    final duration = Motion.duration(sheetContext, Motion.normal);
+    unawaited(
+      navigator.push<void>(
+        PageRouteBuilder<void>(
+          transitionDuration: duration,
+          reverseTransitionDuration: Motion.duration(
+            sheetContext,
+            Motion.press,
+          ),
+          transitionsBuilder: (_, animation, _, child) => FadeTransition(
+            opacity: animation.drive(CurveTween(curve: Curves.easeInOut)),
+            child: child,
+          ),
+          pageBuilder: (queueContext, _, _) {
+            void close() {
+              if (ModalRoute.isCurrentOf(queueContext) == true) navigator.pop();
+            }
+
+            return _shortcuts(
+              _workspaceScope(
+                Scaffold(
+                  body: SafeArea(
+                    child: QueueStage(
+                      key: const ValueKey('now-playing-queue-stage'),
+                      deck: widget.deck,
+                      store: collections,
+                      lyrics: lyrics,
+                      onClose: close,
+                      onOpenLyrics: close,
+                    ),
+                  ),
+                  bottomNavigationBar: SafeArea(
+                    top: false,
+                    child: NowPlayingControls(widget.deck),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  void _loadCurrentFavorite() {
+    final track = widget.deck.current;
+    final row = track is TransientTrack ? track.musicRow : null;
+    if (row == null || !_canChangeFavorite(row)) {
+      _requestedFavoriteSource = null;
+      return;
+    }
+    if (_requestedFavoriteSource == row.key) return;
+    _requestedFavoriteSource = row.key;
+    final page = cloudLibrary.page(CloudSection.favorites, row.source);
+    if (!(page.loading || page.error != null) && !page.loaded) {
+      unawaited(cloudLibrary.load(CloudSection.favorites, row.source));
+    }
+  }
+
+  bool _canChangeFavorite(CloudMusicRow row) =>
+      row.source.canFavorite(accounts);
+
+  ({bool selected, bool busy, String? source, VoidCallback? action})
+  _currentFavorite() {
+    final track = widget.deck.current;
+    if (track is! TransientTrack) {
+      return (
+        selected: track != null && collections.isFavorite(track),
+        busy: false,
+        source: null,
+        action: track == null
+            ? null
+            : () => guard(context, () => collections.toggleFavorite(track)),
+      );
+    }
+    final row = track.musicRow;
+    if (row == null) {
+      return (selected: false, busy: false, source: null, action: null);
+    }
+    final page = cloudLibrary.page(CloudSection.favorites, row.source);
+    final source = row.source.title(accounts);
+    final selected = page.items.any((item) => item.id == row.item.id);
+    final busy = _favoriteWrites.contains(row.key);
+    return (
+      selected: selected,
+      busy: busy,
+      source: source,
+      action: !_canChangeFavorite(row) || busy
+          ? null
+          : () => _toggleCloudFavorite(track, row),
+    );
+  }
+
+  Future<void> _toggleCloudFavorite(
+    TransientTrack track,
+    CloudMusicRow row,
+  ) async {
+    if (!identical(widget.deck.current, track) ||
+        !_favoriteWrites.add(row.key)) {
+      return;
+    }
+    setState(() {});
+    try {
+      final selected = cloudLibrary
+          .page(CloudSection.favorites, row.source)
+          .items
+          .any((item) => item.id == row.item.id);
+      await cloudLibrary.setFavorite(
+        row.source,
+        row.item,
+        !selected,
+        canWrite: () =>
+            mounted &&
+            identical(widget.deck.current, track) &&
+            cloudPlayback.isCurrentCloudTrack(track),
+      );
+    } on AccountException catch (error) {
+      if (mounted && error.code != AccountErrorCode.cancelled) {
+        message(context, error.message);
+      }
+    } catch (_) {
+      if (mounted) message(context, '收藏操作失败，请重试');
+    } finally {
+      _favoriteWrites.remove(row.key);
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _toggleQueue() => _setQueueOpen(!_queueOpen);
+
+  void _closeQueue() => _setQueueOpen(false);
+
+  void _setQueueOpen(bool open) {
+    if (_queueOpen == open) return;
+    setState(() => _queueOpen = open);
+    _queueMotion
+      ..duration = Motion.duration(context, Motion.normal)
+      ..reverseDuration = Motion.duration(context, Motion.press);
+    if (open) {
+      _queueMotion.forward();
+    } else {
+      _queueMotion.reverse();
+    }
+  }
+
+  void _checkShortcut() {
+    if (!mounted || section != _HomeSection.classifier) return;
+    final active = plugins.classifier(_selectedShortcut!.split(':').first);
+    if (active == null) select(_HomeSection.library);
+  }
+
+  void select(_HomeSection next, {String? shortcut}) {
+    if (section != next ||
+        _selectedShortcut != shortcut ||
+        _queueOpen ||
+        _pendingCloudSource != null ||
+        _pendingCloudPlaylist != null) {
+      setState(() {
+        section = next;
+        _selectedShortcut = shortcut;
+        _pendingCloudSource = null;
+        _pendingCloudPlaylist = null;
+      });
+      _closeQueue();
+      if (next != _HomeSection.search) {
+        if (_globalSearchFocus.hasFocus) _globalSearchFocus.unfocus();
+        _homeFocus.requestFocus();
+      }
+    }
+  }
+
+  String _selectedEntry(List<FeatureEntry> entries) {
+    if (section == _HomeSection.plugins || section == _HomeSection.about) {
+      return _settingsEntry.id;
+    }
+    // Multiple packages may point at the same destination. Prefer the one
+    // the user chose, falling back to the first remaining shortcut.
+    String? fallback;
+    for (final entry in entries) {
+      final selected = switch (entry.command) {
+        'open.classifier' =>
+          section == _HomeSection.classifier && _selectedShortcut == entry.id,
+        'open.albums' => section == _HomeSection.albums,
+        'open.artists' => section == _HomeSection.artists,
+        'open.platformPlaylists' =>
+          section == _HomeSection.playlists &&
+              entry.platform == _pendingCloudSource?.platform,
+        'open.platformFavorites' =>
+          section == _HomeSection.favorites &&
+              entry.platform == _pendingCloudSource?.platform,
+        _ => false,
+      };
+      if (selected) {
+        if (entry.id == _selectedShortcut) return entry.id;
+        fallback ??= entry.id;
+      }
+    }
+    return fallback ??
+        (section.isLocalView ? _HomeSection.library.name : section.name);
+  }
+
+  void _navigate(FeatureEntry entry) {
+    if (entry.section case final destination?) {
+      if (destination == _HomeSection.search) {
+        _openSearch();
+      } else {
+        select(destination);
+      }
+      return;
+    }
+    switch (entry.command) {
+      case 'open.classifier':
+        if (plugins.classifier(entry.id.split(':').first) != null) {
+          select(_HomeSection.classifier, shortcut: entry.id);
+        }
+      case 'open.albums':
+        select(_HomeSection.albums, shortcut: entry.id);
+      case 'open.artists':
+        select(_HomeSection.artists, shortcut: entry.id);
+      case 'open.queue':
+        _setQueueOpen(true);
+      case 'open.player':
+        unawaited(_showNowPlaying(allowEmpty: true));
+      case 'open.platformPlaylists' || 'open.platformFavorites':
+        final platform = entry.platform;
+        if (platform != null && plugins.contains(platform)) {
+          _openPlatform(
+            platform,
+            favorites: entry.command == 'open.platformFavorites',
+            shortcut: entry.id,
+          );
+        }
+      case 'play.shuffle':
+        final tracks = collections.allTracks;
+        if (tracks.isEmpty) {
+          message(
+            context,
+            tr(context, '本地曲库还没有歌曲', 'Your local library is empty'),
+          );
+          return;
+        }
+        catalog.cancelAllTracks();
+        final start = Random().nextInt(tracks.length);
+        final deck = widget.deck;
+        unawaited(
+          guard(context, () async {
+            if (deck is PlaybackDeck) {
+              await deck.openInMode(tracks, start, PlayMode.shuffle);
+            } else {
+              await deck.setMode(PlayMode.shuffle);
+              if (mounted) await deck.open(tracks, start);
+            }
+          }),
+        );
+    }
+  }
+
+  void _openPlatform(
+    PluginPlatform platform, {
+    required bool favorites,
+    String? shortcut,
+  }) {
+    final active = plugins.byId(platform.id);
+    if (active == null) return;
+    final CloudSource source = (platform: active, web: false);
+    final supported = favorites
+        ? cloudLibrary.sources(CloudSection.favorites).contains(source)
+        : [
+            CloudSection.playlists,
+            CloudSection.recommendations,
+            CloudSection.daily,
+          ].any((section) => cloudLibrary.sources(section).contains(source));
+    if (!supported) {
+      _openSearch();
+      return;
+    }
+    setState(() {
+      _pendingCloudSource = source;
+      _selectedShortcut = shortcut;
+      _pendingCloudPlaylist = null;
+      section = favorites ? _HomeSection.favorites : _HomeSection.playlists;
+    });
+    _closeQueue();
+  }
+
+  void _openQqFavorites() {
+    setState(() {
+      _pendingCloudSource = _qqWebSource;
+      _pendingCloudPlaylist = null;
+      section = _HomeSection.favorites;
+    });
+    _closeQueue();
+  }
+
+  void _openQqPlaylists([AccountItem? playlist]) {
+    setState(() {
+      _pendingCloudSource = _qqWebSource;
+      _pendingCloudPlaylist =
+          playlist != null && cloudLibrary.isAutomaticQq(_qqWebSource)
+          ? playlist
+          : null;
+      section = _HomeSection.playlists;
+    });
+    _closeQueue();
+  }
+
+  Future<void> _playCatalog({LibraryTrack? anchor}) async {
+    await guard(context, () async {
+      final List<LibraryTrack> all;
+      try {
+        all = await catalog.allTracks();
+      } on CatalogRequestCancelled {
+        return;
+      }
+      if (!mounted || all.isEmpty) return;
+      var start = 0;
+      if (anchor != null) {
+        final found = all.indexWhere((t) => t.path == anchor.path);
+        if (found < 0) return;
+        start = found;
+      }
+      await widget.deck.open(all, start);
+    });
+  }
+
+  Future<void> _playCollectionTracks(List<LibraryTrack> tracks, int start) {
+    catalog.cancelAllTracks();
+    return widget.deck.open(tracks, start);
+  }
+
+  Future<void> _playNextTrack(LibraryTrack track) =>
+      widget.deck.playNext(track);
+
+  Future<void> add(bool folder) => guard(context, () async {
+    final n = await catalog.add(folder);
+    if (!mounted || n == null) return;
+    if (n > 0 && search.text.isNotEmpty) {
+      search.clear();
+      catalog.filter('');
+    }
+    if (n > 0) TrackArt.clearCache();
+    await collections.refresh();
+    if (!mounted) return;
+    message(context, n > 0 ? '已新增或更新 $n 首歌曲' : '没有可新增的歌曲');
+  });
+
+  Future<void> _removeTrack(LibraryTrack track) => guard(context, () async {
+    await catalog.remove(track);
+    TrackArt.evict(track.path);
+    await collections.refresh();
+  });
+
+  Widget _workspaceScope(Widget child) => PluginFeatures(
+    registry: plugins,
+    onSearch: _searchFromPlugin,
+    onAction: (context, platform, track, action) => showPluginTracks(
+      context,
+      platform: platform,
+      track: track,
+      action: action,
+      deck: widget.deck,
+      store: collections,
+      cloudPlayback: cloudPlayback,
+      cloudLibrary: cloudLibrary,
+    ),
+    child: LocalCoverScope(lookup: localCovers, child: child),
+  );
+
+  @override
+  Widget build(BuildContext context) =>
+      _shortcuts(_workspaceScope(Builder(builder: _buildHome)), home: true);
+
+  Widget _buildHome(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width >= 800;
+    final sideRail = size.width >= 640;
+    final lowHeight = size.height < 520;
+    final keyboardHidden = MediaQuery.viewInsetsOf(context).bottom == 0;
+    final horizontalPad = wide
+        ? (size.width >= 1360 ? 32.0 : 24.0)
+        : (size.width < 360 ? 10.0 : 16.0);
+
+    final features = PluginFeatures.of(context);
+    final customNavigation = features.has('navigation');
+    final entries = features.compose('navigation', _navigationIds);
+    final selectedId = _selectedEntry(entries);
+    void activate(FeatureEntry entry) {
+      if (mounted && identical(plugins.features, features)) _navigate(entry);
+    }
+
+    final showShelf = section.isLibraryFamily;
+    final compactStrip =
+        !sideRail &&
+            !customNavigation &&
+            (showShelf || section == _HomeSection.search)
+        ? _CompactLibraryStrip(
+            current: section,
+            collections: collections,
+            cloudLibrary: cloudLibrary,
+            onSelect: select,
+          )
+        : null;
+    final shelfSide = wide
+        ? (lowHeight ? 95.0 : (size.width * .137).clamp(116.0, 176.0))
+        : (size.width * .174).clamp(55.0, lowHeight ? 78.0 : 96.0);
+    final shelfHeight = shelfSide + (lowHeight ? 8 : 16);
+    final shelfRight = wide ? 8.0 : 0.0;
+    Widget header(Widget child) => Container(
+      alignment: Alignment.centerLeft,
+      constraints: BoxConstraints(minHeight: shelfHeight),
+      padding: EdgeInsets.only(
+        right: shelfSide * AlbumSleeve.widthFactor + shelfRight + 8,
+      ),
+      child: child,
+    );
+    final tabs = section.isLocalView ? _libraryViews() : null;
+    Widget collectionHeader(Widget content) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [header(content), ?tabs],
+    );
+
+    return Scaffold(
+      body: SafeArea(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ExcludeFocus(
+              excluding: _queueOpen,
+              child: Offstage(
+                offstage: _queueOpen && _queueMotion.isCompleted,
+                child: TickerMode(
+                  enabled: !_queueOpen || !_queueMotion.isCompleted,
+                  child: Row(
+                    children: [
+                      if (sideRail)
+                        RepaintBoundary(
+                          child: _DesktopSidebar(
+                            entries: entries,
+                            selectedId: selectedId,
+                            collections: collections,
+                            cloudLibrary: cloudLibrary,
+                            onSelect: activate,
+                          ),
+                        ),
+                      Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            horizontalPad,
+                            wide ? (lowHeight ? 12 : 20) : (lowHeight ? 8 : 12),
+                            horizontalPad,
+                            lowHeight ? 4 : 8,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (compactStrip != null) ...[
+                                compactStrip,
+                                SizedBox(height: lowHeight ? 3 : 6),
+                              ],
+                              Expanded(
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    PageFadeSlide(
+                                      duration: section == _HomeSection.search
+                                          ? Duration.zero
+                                          : Motion.normal,
+                                      child: KeyedSubtree(
+                                        key: ValueKey(section),
+                                        child: switch (section) {
+                                          _HomeSection.library =>
+                                            ListenableBuilder(
+                                              listenable: Listenable.merge([
+                                                catalog,
+                                                collections,
+                                              ]),
+                                              builder: (context, _) =>
+                                                  _localLibrary(
+                                                    context,
+                                                    wide,
+                                                    lowHeight,
+                                                    header,
+                                                    tabs!,
+                                                  ),
+                                            ),
+                                          _HomeSection.favorites ||
+                                          _HomeSection.playlists ||
+                                          _HomeSection.albums ||
+                                          _HomeSection.artists ||
+                                          _HomeSection
+                                              .history => CollectionPage(
+                                            section: section.collectionSection!,
+                                            store: collections,
+                                            deck: widget.deck,
+                                            wide: wide,
+                                            lowHeight: lowHeight,
+                                            headerBuilder: collectionHeader,
+                                            cloudLibrary: cloudLibrary,
+                                            cloudPlayback: cloudPlayback,
+                                            openLocalPlaylists:
+                                                _selectedShortcut ==
+                                                'saved-classification',
+                                            initialCloudSource:
+                                                _pendingCloudSource,
+                                            initialCloudPlaylist:
+                                                _pendingCloudPlaylist,
+                                            onPlayTracks: _playCollectionTracks,
+                                            onPlayNext: _playNextTrack,
+                                          ),
+                                          _HomeSection.search =>
+                                            GlobalMusicSearch(
+                                              library: widget.library,
+                                              cloud: cloudLibrary,
+                                              playback: cloudPlayback,
+                                              store: collections,
+                                              wide: wide,
+                                              focus: _globalSearchFocus,
+                                              request: _searchRequest,
+                                            ),
+                                          _HomeSection.classifier =>
+                                            _ClassifierWorkspace(
+                                              key: ObjectKey(
+                                                plugins.classifier(
+                                                  _selectedShortcut!
+                                                      .split(':')
+                                                      .first,
+                                                ),
+                                              ),
+                                              registry: plugins,
+                                              pluginId: _selectedShortcut!
+                                                  .split(':')
+                                                  .first,
+                                              store: collections,
+                                              ai: _ai,
+                                              onPlaylists: () => select(
+                                                _HomeSection.playlists,
+                                                shortcut:
+                                                    'saved-classification',
+                                              ),
+                                            ),
+                                          _HomeSection.settings => _settings(),
+                                          _HomeSection.plugins => PluginHub(
+                                            onBack: () =>
+                                                select(_HomeSection.settings),
+                                            store: widget.sources,
+                                            deck: widget.deck,
+                                            lyrics: lyrics,
+                                            desktop: desktopLyrics,
+                                            accounts: accounts,
+                                            onOpenPlatform: _openPlatform,
+                                            onOpenFavorites: _openQqFavorites,
+                                            onOpenPlaylists: _openQqPlaylists,
+                                            onOpenPlaylistDetail:
+                                                _openQqPlaylists,
+                                          ),
+                                          _HomeSection.about => UpdatePage(
+                                            controller: _updates,
+                                            onBack: () =>
+                                                select(_HomeSection.settings),
+                                          ),
+                                        },
+                                      ),
+                                    ),
+                                    if (showShelf)
+                                      Positioned(
+                                        right: shelfRight,
+                                        top: (shelfHeight - shelfSide) / 2,
+                                        child: _PlayingShelf(
+                                          deck: widget.deck,
+                                          side: shelfSide,
+                                          onOpen: () => _showNowPlaying(),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (_queueOpen || !_queueMotion.isDismissed)
+              IgnorePointer(
+                ignoring: !_queueOpen,
+                child: ExcludeFocus(
+                  excluding: !_queueOpen,
+                  child: ExcludeSemantics(
+                    excluding: !_queueOpen,
+                    child: FadeTransition(
+                      key: const ValueKey('queue-surface-fade'),
+                      opacity: _queueMotion.drive(
+                        CurveTween(curve: Curves.easeInOut),
+                      ),
+                      child: QueueStage(
+                        key: const ValueKey('play-queue-stage'),
+                        deck: widget.deck,
+                        store: collections,
+                        lyrics: lyrics,
+                        onClose: _closeQueue,
+                        onOpenLyrics: () => _showNowPlaying(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (wide || keyboardHidden)
+              RepaintBoundary(
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([
+                    widget.deck,
+                    collections,
+                    cloudLibrary,
+                  ]),
+                  builder: (_, _) {
+                    final favorite = _currentFavorite();
+                    return Transport(
+                      widget.deck,
+                      queueActive: _queueOpen,
+                      onQueue: _toggleQueue,
+                      onLyrics: () => _showNowPlaying(),
+                      isFavorite: favorite.selected,
+                      onToggleFavorite: favorite.action,
+                    );
+                  },
+                ),
+              ),
+            if (!_queueOpen &&
+                _queueMotion.isDismissed &&
+                !sideRail &&
+                keyboardHidden)
+              _MobileDockNav(
+                section: section,
+                entries: customNavigation ? entries : null,
+                selectedId: selectedId,
+                onSelect: activate,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _settings() => SettingsPage(
+    lyrics: lyrics,
+    collections: collections,
+    localCovers: localCovers,
+    library: cloudLibrary,
+    sources: widget.sources,
+    preferences: _preferences,
+    aiConnections: _ai,
+    updates: _updates,
+    desktop: widget.desktop,
+    unavailableShortcuts: _unavailableShortcuts,
+    setGlobalShortcut: _setGlobalShortcut,
+    onPlugins: () => select(_HomeSection.plugins),
+    onAbout: () => select(_HomeSection.about),
+  );
+
+  Widget _libraryViews() => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      key: const ValueKey('local-library-view'),
+      children: [
+        for (final (view, label) in const [
+          (_HomeSection.library, '歌曲'),
+          (_HomeSection.albums, '专辑'),
+          (_HomeSection.artists, '歌手'),
+        ])
+          Builder(
+            builder: (context) {
+              final p = context.palette;
+              final selected = section == view;
+              return Semantics(
+                selected: selected,
+                child: TactilePress(
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: selected ? p.accentInk : p.muted,
+                      minimumSize: const Size(0, actionButtonHeight),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      padding: const EdgeInsets.symmetric(horizontal: 15),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => select(view),
+                    child: SizedBox(
+                      height: 40,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Text(label),
+                          Positioned(
+                            bottom: 2,
+                            child: AnimatedContainer(
+                              duration: Motion.duration(context, Motion.fast),
+                              width: 14,
+                              height: 2,
+                              color: selected ? p.accent : Colors.transparent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    ),
+  );
+
+  Widget _localLibrary(
+    BuildContext context,
+    bool wide,
+    bool lowHeight,
+    Widget Function(Widget) header,
+    Widget views,
+  ) {
+    final p = context.palette;
+    final deck = widget.deck;
+    final tracks = catalog.tracks;
+    final searching = catalog.query.isNotEmpty;
+    final compactTools = !wide && tracks.isNotEmpty;
+    final total = searching
+        ? catalog.matchCount
+        : collections.allTracks.isNotEmpty
+        ? collections.allTracks.length
+        : catalog.matchCount;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        header(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _HomeSection.library.localized(context),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.headlineMedium
+                    ?.copyWith(fontSize: wide ? (lowHeight ? 28 : 32) : 24),
+              ),
+              if (total != null && total > 0)
+                Text(
+                  tr(context, '$total 首', '$total tracks'),
+                  style: TextStyle(fontSize: 12, color: p.muted),
+                ),
+              SizedBox(height: lowHeight ? 4 : 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  if (tracks.isNotEmpty)
+                    FilledButton.icon(
+                      onPressed: () => _playCatalog(),
+                      style: actionButtonStyle,
+                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      label: Text(tr(context, '播放全部', 'Play all')),
+                    ),
+                  if (tracks.isNotEmpty)
+                    _AddMusicMenuButton(
+                      importing: catalog.importing,
+                      wide: wide,
+                      onSelected: add,
+                    ),
+                  Tooltip(
+                    message: tr(context, '重新载入本地音乐', 'Reload local music'),
+                    child: OutlinedButton(
+                      style: compactTools
+                          ? actionButtonStyle.copyWith(
+                              padding: const WidgetStatePropertyAll(
+                                EdgeInsets.zero,
+                              ),
+                              fixedSize: const WidgetStatePropertyAll(
+                                Size.square(actionButtonHeight),
+                              ),
+                            )
+                          : actionButtonStyle,
+                      onPressed: catalog.loading || catalog.importing
+                          ? null
+                          : () => guard(context, () async {
+                              await Future.wait([
+                                catalog.reload(),
+                                collections.refresh(),
+                              ]);
+                            }),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 8,
+                        children: [
+                          const Icon(Icons.refresh_rounded, size: 18),
+                          if (!compactTools)
+                            Text(tr(context, wide ? '重新载入' : '重载', 'Reload')),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Row(
+          children: [
+            Expanded(child: views),
+            if (tracks.isNotEmpty || searching)
+              IconButton(
+                tooltip: _localFilterOpen ? '收起曲库筛选' : '筛选本地音乐',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  _localFilterOpen
+                      ? Icons.close_rounded
+                      : Icons.filter_list_rounded,
+                ),
+                onPressed: () => setState(() {
+                  _localFilterOpen = !_localFilterOpen;
+                  if (!_localFilterOpen) {
+                    search.clear();
+                    catalog.filter('');
+                  }
+                }),
+              ),
+          ],
+        ),
+        if (_localFilterOpen)
+          _StudioSearchField(
+            controller: search,
+            dense: lowHeight,
+            onChanged: catalog.filter,
+            onClear: () {
+              search.clear();
+              catalog.filter('');
+            },
+          ),
+        if (catalog.importing)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: InlineBusyIndicator(
+                label: tr(context, '正在导入音乐', 'Importing music'),
+              ),
+            ),
+          ),
+        SizedBox(height: wide ? (lowHeight ? 8 : 14) : (lowHeight ? 6 : 10)),
+        if (wide && tracks.isNotEmpty) ...[
+          const TrackTableColumns(),
+          Divider(height: 1, thickness: 1, color: p.line),
+          const SizedBox(height: 4),
+        ],
+        Expanded(
+          child: Builder(
+            builder: (context) {
+              if (catalog.error != null) {
+                return Center(
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 380),
+                    padding: const EdgeInsets.all(24),
+                    decoration: BoxDecoration(
+                      color: p.panel,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: p.line),
+                      boxShadow: [
+                        BoxShadow(
+                          color: p.shadow,
+                          blurRadius: 16,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.error_outline_rounded,
+                          color: p.danger,
+                          size: 28,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          '无法读取曲库\n${catalog.error}',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: p.muted, fontSize: 13.5),
+                        ),
+                        const SizedBox(height: 14),
+                        TactilePress(
+                          pressedScale: 0.96,
+                          child: FilledButton(
+                            onPressed: catalog.reload,
+                            child: const Text('重试'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }
+              if (tracks.isEmpty) {
+                if (catalog.loading) {
+                  return Center(
+                    child: SizedBox.square(
+                      dimension: 26,
+                      child: Motion.reduced(context)
+                          ? Icon(
+                              Icons.hourglass_top_rounded,
+                              semanticLabel: tr(
+                                context,
+                                '正在载入曲库',
+                                'Loading library',
+                              ),
+                              color: p.accentInk,
+                            )
+                          : const CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                  );
+                }
+                if (searching) {
+                  return const _EmptyHintCard(
+                    icon: Icons.search_off_rounded,
+                    message: '没有匹配的歌曲',
+                    caption: '试试更换歌名、歌手或专辑关键词',
+                  );
+                }
+                return _empty();
+              }
+              return ListView.builder(
+                key: ValueKey(('library', catalog.query)),
+                padding: const EdgeInsets.only(bottom: 12),
+                prototypeItem: TrackRowPrototype(wide: wide),
+                itemCount: tracks.length + (catalog.hasMore ? 1 : 0),
+                itemBuilder: (context, i) {
+                  if (i == tracks.length) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Center(
+                        child: TactilePress(
+                          enabled: !catalog.loading,
+                          pressedScale: 0.96,
+                          child: OutlinedButton(
+                            onPressed: catalog.loading
+                                ? null
+                                : () => catalog.reload(append: true),
+                            child: const Text('加载更多'),
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  final item = tracks[i];
+                  return _LibraryTrackRowSlot(
+                    key: ValueKey(item.path),
+                    index: i,
+                    track: item,
+                    wide: wide,
+                    deck: deck,
+                    collections: collections,
+                    onTap: () => _playCatalog(anchor: item),
+                    onPlayNext: () => guard(context, () async {
+                      await _playNextTrack(item);
+                      if (context.mounted) {
+                        message(context, '已加入下一首播放 · ${item.title}');
+                      }
+                    }),
+                    onRemove: () => _removeTrack(item),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _empty() => LayoutBuilder(
+    builder: (context, box) {
+      final p = context.palette;
+      // Keep the import controls visible and clickable across compact phones
+      // and low-height desktop windows (320x640, 393x852, 640x460, 810x480).
+      final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+      final room = box.maxHeight - 80 * (textScale - 1).clamp(0.0, 2.0);
+      final compact = room < 370;
+      final stageHeight = room - (compact ? 164 : 244);
+      final veryCompact = stageHeight < 78;
+      final stageScale = (stageHeight / 170).clamp(0.46, 1.04);
+
+      return Center(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.symmetric(vertical: compact ? 4 : 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!veryCompact) ...[
+                  AcousticHeroStage(scale: stageScale),
+                  SizedBox(height: compact ? 12 : 24),
+                ],
+                Text(
+                  '把喜欢的音乐放进来',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: compact ? 18.5 : 22,
+                    letterSpacing: -0.55,
+                    color: p.ink,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  desktop ? '选择歌曲或文件夹，在本机建立音乐库' : '选择歌曲，保存到本机离线收听',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: compact ? 12.5 : 14,
+                    color: p.muted,
+                    height: 1.45,
+                  ),
+                ),
+                SizedBox(height: compact ? 12 : 22),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    TactilePress(
+                      enabled: !catalog.importing,
+                      pressedScale: 0.96,
+                      child: FilledButton.icon(
+                        onPressed: catalog.importing ? null : () => add(false),
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                        label: Text(catalog.importing ? '正在导入…' : '添加音乐'),
+                      ),
+                    ),
+                    if (desktop)
+                      TactilePress(
+                        enabled: !catalog.importing,
+                        pressedScale: 0.96,
+                        child: OutlinedButton.icon(
+                          onPressed: catalog.importing ? null : () => add(true),
+                          icon: const Icon(
+                            Icons.create_new_folder_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('添加文件夹'),
+                        ),
+                      ),
+                  ],
+                ),
+                if (!compact) ...[
+                  const SizedBox(height: 24),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.panel.withValues(alpha: p.isDark ? .72 : .86),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: p.line),
+                    ),
+                    child: Text(
+                      box.maxWidth < 400 || textScale > 1.1
+                          ? 'FLAC · WAV · MP3 · M4A · OGG · OPUS'
+                          : 'FLAC · WAV · MP3 · M4A · OGG · OPUS · DSF  ·  本地离线解码',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.3,
+                        color: p.subtle,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _PlayingShelf extends StatelessWidget {
+  const _PlayingShelf({
+    required this.deck,
+    required this.side,
+    required this.onOpen,
+  });
+
+  final Deck deck;
+  final double side;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: TickerMode.valuesOf(context).enabled
+        ? deck
+        : const AlwaysStoppedAnimation(0),
+    builder: (context, _) {
+      final p = context.palette;
+      final track = deck.current;
+      return SizedBox(
+        key: const ValueKey('fixed-playing-art'),
+        width: side * AlbumSleeve.widthFactor,
+        height: side,
+        child: track == null
+            ? Align(
+                alignment: Alignment.centerLeft,
+                child: Semantics(
+                  label: tr(context, '未在播放', 'Not playing'),
+                  child: RecordArt(size: side),
+                ),
+              )
+            : AlbumSleeve(
+                key: ValueKey(track.path),
+                track: track,
+                palette: TrackPalette.of(
+                  (track.album.isEmpty ? track.title : track.album).hashCode,
+                  brightness: p.brightness,
+                ),
+                side: side,
+                position: deck.position,
+                playing: deck.playing,
+                onOpen: onOpen,
+              ),
+      );
+    },
+  );
+}
+
+class _CompactLibraryStrip extends StatelessWidget {
+  const _CompactLibraryStrip({
+    required this.current,
+    required this.collections,
+    required this.cloudLibrary,
+    required this.onSelect,
+  });
+
+  final _HomeSection current;
+  final CollectionStore collections;
+  final CloudLibrary cloudLibrary;
+  final ValueChanged<_HomeSection> onSelect;
+
+  static const _items = [
+    (_HomeSection.library, '本地音乐'),
+    (_HomeSection.favorites, '我喜欢的'),
+    (_HomeSection.playlists, '歌单'),
+    (_HomeSection.history, '最近播放'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return ListenableBuilder(
+      listenable: Listenable.merge([collections, cloudLibrary]),
+      builder: (context, _) {
+        final hasCloudFavorites = cloudLibrary
+            .sources(CloudSection.favorites)
+            .isNotEmpty;
+        final hasCloudPlaylists =
+            cloudLibrary.sources(CloudSection.daily).isNotEmpty ||
+            cloudLibrary.sources(CloudSection.playlists).isNotEmpty ||
+            cloudLibrary.sources(CloudSection.recommendations).isNotEmpty;
+        return SizedBox(
+          height: 32,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _items.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 6),
+            itemBuilder: (context, i) {
+              final (item, _) = _items[i];
+              final label = item.localized(context);
+              final selected = item == _HomeSection.library
+                  ? current.isLocalView
+                  : current == item;
+              final hasCloud = switch (item) {
+                _HomeSection.favorites => hasCloudFavorites,
+                _HomeSection.playlists => hasCloudPlaylists,
+                _ => false,
+              };
+              final badge = switch (item) {
+                _HomeSection.favorites when collections.favorites.isNotEmpty =>
+                  '${collections.favorites.length}',
+                _HomeSection.playlists when collections.playlists.isNotEmpty =>
+                  '${collections.playlists.length}',
+                _ => null,
+              };
+              return TactilePress(
+                key: item.isLocalView ? null : item.navKey,
+                onTap: () => onSelect(item),
+                pressedScale: 0.95,
+                child: AnimatedContainer(
+                  duration: Motion.duration(context, Motion.fast),
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected ? p.accentSoft : p.panel,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: selected
+                          ? p.accent.withValues(alpha: p.isDark ? .36 : .26)
+                          : p.line,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: selected ? p.accentInk : p.muted,
+                        ),
+                      ),
+                      if (hasCloud) ...[
+                        const SizedBox(width: 5),
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: p.accent,
+                          ),
+                        ),
+                      ],
+                      if (badge != null) ...[
+                        const SizedBox(width: 4),
+                        Text(
+                          badge,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: selected ? p.accentInk : p.subtle,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DesktopSidebar extends StatefulWidget {
+  const _DesktopSidebar({
+    required this.entries,
+    required this.selectedId,
+    required this.collections,
+    required this.cloudLibrary,
+    required this.onSelect,
+  });
+
+  final List<FeatureEntry> entries;
+  final String selectedId;
+  final CollectionStore collections;
+  final CloudLibrary cloudLibrary;
+  final ValueChanged<FeatureEntry> onSelect;
+
+  @override
+  State<_DesktopSidebar> createState() => _DesktopSidebarState();
+}
+
+class _DesktopSidebarState extends State<_DesktopSidebar> {
+  final _scroll = ScrollController();
+  String? _hovered;
+  String? _lastHover;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_scrolled);
+  }
+
+  void _scrolled() => setState(() {});
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_DesktopSidebar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_lastHover != _settingsEntry.id &&
+        !widget.entries.any((item) => item.id == _lastHover)) {
+      _hovered = _lastHover = null;
+    }
+  }
+
+  String? _collectionStatus(int localCount, bool hasCloud, String unit) {
+    final details = [
+      if (hasCloud) '已连接云端',
+      if (localCount > 0) '本地 $localCount $unit',
+    ];
+    return details.isEmpty ? null : details.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final collections = widget.collections;
+    final cloud = widget.cloudLibrary;
+    return Container(
+      key: const ValueKey('desktop-navigation-rail'),
+      width: 76,
+      decoration: BoxDecoration(
+        color: p.rail,
+        border: Border(right: BorderSide(color: p.line)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final tight = constraints.maxHeight < 410;
+          final vertical = tight ? 7.0 : 12.0;
+          final logo = tight ? 40.0 : 48.0;
+          final logoGap = tight ? 4.0 : 12.0;
+          final itemHeight = tight ? 38.0 : 48.0;
+          final itemGap = tight ? 1.0 : 4.0;
+          final itemExtent = itemHeight + itemGap;
+          final dividerHeight = tight ? 8.0 : 16.0;
+          final columnHeight = constraints.maxHeight - vertical * 2;
+          final listTop = logo + logoGap;
+          final settingsTop = columnHeight - itemExtent;
+          final target = _hovered ?? _lastHover;
+          final entries = widget.entries;
+          final splitSearch =
+              entries.length > 1 &&
+              entries.first.section == _HomeSection.search;
+          final index = entries.indexWhere((item) => item.id == target);
+          final scrollOffset = _scroll.hasClients ? _scroll.offset : 0.0;
+          final targetTop = target == _settingsEntry.id
+              ? settingsTop
+              : listTop +
+                    index * itemExtent +
+                    (splitSearch && index >= 1 ? dividerHeight : 0) -
+                    scrollOffset;
+          final showIndicator =
+              _hovered != null &&
+              (target == _settingsEntry.id ||
+                  (index >= 0 &&
+                      targetTop >= listTop - itemHeight / 2 &&
+                      targetTop + itemHeight / 2 <=
+                          settingsTop - dividerHeight));
+          Widget item(FeatureEntry destination) => _SidebarNavItem(
+            key: destination.navKey,
+            destination: destination,
+            status: switch (destination.section) {
+              _HomeSection.favorites => _collectionStatus(
+                collections.favorites.length,
+                cloud.sources(CloudSection.favorites).isNotEmpty,
+                '首',
+              ),
+              _HomeSection.playlists => _collectionStatus(
+                collections.playlists.length,
+                [
+                  CloudSection.daily,
+                  CloudSection.playlists,
+                  CloudSection.recommendations,
+                ].any((section) => cloud.sources(section).isNotEmpty),
+                '个',
+              ),
+              _ => null,
+            },
+            selected: widget.selectedId == destination.id,
+            height: itemHeight,
+            spacing: itemGap,
+            iconSize: tight ? 23 : 25,
+            onHover: (hovering) {
+              if (hovering) {
+                setState(() {
+                  _hovered = destination.id;
+                  _lastHover = destination.id;
+                });
+              } else if (_hovered == destination.id) {
+                setState(() => _hovered = null);
+              }
+            },
+            onTap: () => widget.onSelect(destination),
+          );
+          Widget divider() => Divider(
+            height: dividerHeight,
+            indent: 13,
+            endIndent: 13,
+            color: p.line,
+          );
+          return Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8, vertical: vertical),
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: showIndicator ? 1 : 0,
+                      duration: Motion.duration(
+                        context,
+                        showIndicator ? Motion.fast : Motion.release,
+                      ),
+                      curve: Motion.easeOut,
+                      onEnd: () {
+                        if (_hovered == null && _lastHover != null) {
+                          setState(() => _lastHover = null);
+                        }
+                      },
+                      child: TweenAnimationBuilder<Rect>(
+                        key: ValueKey((
+                          target != null,
+                          target == _settingsEntry.id,
+                        )),
+                        tween: SlidingHighlightTween(
+                          Rect.fromLTWH(
+                            0,
+                            targetTop.clamp(
+                              listTop,
+                              settingsTop.clamp(listTop, double.infinity),
+                            ),
+                            constraints.maxWidth - 16,
+                            itemHeight,
+                          ),
+                        ),
+                        duration: Motion.duration(context, Motion.normal),
+                        builder: (context, area, child) => Transform.translate(
+                          offset: Offset(0, area.top),
+                          child: Transform.scale(
+                            scaleY: area.height / itemHeight,
+                            scaleX: 1,
+                            alignment: Alignment.topCenter,
+                            child: child,
+                          ),
+                        ),
+                        child: Container(
+                          key: const ValueKey('sidebar-sliding-highlight'),
+                          height: itemHeight,
+                          decoration: BoxDecoration(
+                            color: p.accent.withValues(
+                              alpha: p.isDark ? .13 : .10,
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: SizedBox.square(
+                        dimension: logo,
+                        child: Image.asset(
+                          appBrandAsset(context),
+                          semanticLabel: 'XLMusic',
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    ),
+                    SizedBox(height: logoGap),
+                    Expanded(
+                      child: ScrollConfiguration(
+                        behavior: ScrollConfiguration.of(context)
+                            .copyWith(scrollbars: false),
+                        child: ListenableBuilder(
+                          listenable: Listenable.merge([collections, cloud]),
+                          builder: (context, _) => ListView(
+                            controller: _scroll,
+                            padding: EdgeInsets.zero,
+                            children: [
+                              for (final entry in entries) ...[
+                                item(entry),
+                                if (splitSearch && entry == entries.first)
+                                  divider(),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    divider(),
+                    item(_settingsEntry),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _SidebarNavItem extends StatefulWidget {
+  const _SidebarNavItem({
+    required this.destination,
+    required this.selected,
+    required this.onTap,
+    required this.height,
+    required this.spacing,
+    required this.iconSize,
+    required this.onHover,
+    this.status,
+    super.key,
+  });
+
+  final FeatureEntry destination;
+  final bool selected;
+  final VoidCallback onTap;
+  final double height;
+  final double spacing;
+  final double iconSize;
+  final ValueChanged<bool> onHover;
+  final String? status;
+
+  @override
+  State<_SidebarNavItem> createState() => _SidebarNavItemState();
+}
+
+class _SidebarNavItemState extends State<_SidebarNavItem> {
+  bool _hovered = false;
+
+  static Offset _tooltipOnRight(TooltipPositionContext position) => Offset(
+    position.target.dx + position.targetSize.width / 2 + 12,
+    (position.target.dy - position.tooltipSize.height / 2).clamp(
+      4.0,
+      (position.overlaySize.height - position.tooltipSize.height - 4).clamp(
+        4.0,
+        double.infinity,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final active = widget.selected;
+    final destination = widget.destination;
+    final name = destination.title(context, tooltip: true);
+    final status = widget.status;
+    return Padding(
+      padding: EdgeInsets.only(bottom: widget.spacing),
+      child: Semantics(
+        label: name,
+        value: status,
+        selected: active,
+        button: true,
+        child: Tooltip(
+          message: status == null ? name : '$name · $status',
+          excludeFromSemantics: true,
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+          textStyle: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+          decoration: BoxDecoration(
+            color: p.isDark ? p.panelHover : p.ink,
+            borderRadius: BorderRadius.circular(11),
+          ),
+          positionDelegate: _tooltipOnRight,
+          child: TactilePress(
+            onTap: widget.onTap,
+            pressedScale: .97,
+            onHoverChanged: (hovered) {
+              setState(() => _hovered = hovered);
+              widget.onHover(hovered);
+            },
+            child: Container(
+              width: double.infinity,
+              height: widget.height,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: active ? p.accentSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(16),
+                border: active
+                    ? Border.all(color: p.accent.withValues(alpha: .25))
+                    : null,
+              ),
+              child: AnimatedScale(
+                scale: active && !Motion.reduced(context) ? 1.045 : 1,
+                duration: Motion.duration(
+                  context,
+                  active ? Motion.menu : Motion.release,
+                ),
+                curve: Motion.easeOut,
+                child: Icon(
+                  destination.glyph(active),
+                  size: widget.iconSize,
+                  color: active || _hovered ? p.accentInk : p.muted,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileDockNav extends StatelessWidget {
+  const _MobileDockNav({
+    required this.section,
+    required this.entries,
+    required this.selectedId,
+    required this.onSelect,
+  });
+
+  final _HomeSection section;
+  final List<FeatureEntry>? entries;
+  final String selectedId;
+  final ValueChanged<FeatureEntry> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final items =
+        entries ?? const [FeatureEntry('library'), FeatureEntry('search')];
+
+    Widget button(FeatureEntry item) {
+      final selected = entries == null && item.section == _HomeSection.library
+          ? section.isLibraryFamily
+          : item.id == selectedId;
+      final label = item.title(context);
+      return TactilePress(
+        key: item.navKey,
+        onTap: () => onSelect(item),
+        pressedScale: 0.94,
+        child: AnimatedContainer(
+          duration: Motion.duration(context, Motion.fast),
+          curve: Motion.easeOut,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          decoration: BoxDecoration(
+            color: selected ? p.accentSoft : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                item.glyph(selected),
+                size: 20,
+                color: selected ? p.accentInk : p.muted,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? p.ink : p.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      height: 58,
+      decoration: BoxDecoration(
+        color: p.rail,
+        border: Border(top: BorderSide(color: p.line)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          const itemWidth = 76.0;
+          final scrollable =
+              entries != null &&
+              constraints.maxWidth < itemWidth * (items.length + 1);
+          return Row(
+            children: [
+              if (scrollable) ...[
+                Expanded(
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      for (final item in items)
+                        SizedBox(width: itemWidth, child: button(item)),
+                    ],
+                  ),
+                ),
+                SizedBox(width: itemWidth, child: button(_settingsEntry)),
+              ] else ...[
+                for (final item in items) Expanded(child: button(item)),
+                Expanded(child: button(_settingsEntry)),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _AddMusicMenuButton extends StatefulWidget {
+  const _AddMusicMenuButton({
+    required this.importing,
+    required this.wide,
+    required this.onSelected,
+  });
+
+  final bool importing;
+  final bool wide;
+  final ValueChanged<bool> onSelected;
+
+  @override
+  State<_AddMusicMenuButton> createState() => _AddMusicMenuButtonState();
+}
+
+class _AddMusicMenuButtonState extends State<_AddMusicMenuButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return TactilePress(
+      enabled: !widget.importing,
+      hoverScale: 1,
+      pressedScale: 1,
+      onHoverChanged: (v) => setState(() => _hovered = v),
+      child: PlaybackPopover(
+        label: '添加音乐',
+        icon: Icons.add_rounded,
+        tooltip: true,
+        enabled: !widget.importing,
+        openOnHover: false,
+        above: false,
+        width: 176,
+        builder: (context, dismiss) => MusicMenuList(
+          items: [
+            (
+              label: '选择音乐文件',
+              icon: Icons.audio_file_outlined,
+              selected: false,
+              action: () {
+                dismiss();
+                widget.onSelected(false);
+              },
+            ),
+            if (desktop)
+              (
+                label: '添加文件夹',
+                icon: Icons.create_new_folder_outlined,
+                selected: false,
+                action: () {
+                  dismiss();
+                  widget.onSelected(true);
+                },
+              ),
+          ],
+        ),
+        trigger: AnimatedContainer(
+          duration: Motion.duration(context, Motion.fast),
+          height: actionButtonHeight,
+          padding: EdgeInsets.symmetric(horizontal: widget.wide ? 12 : 10),
+          decoration: BoxDecoration(
+            color: _hovered
+                ? p.accent.withValues(alpha: p.isDark ? .20 : .15)
+                : p.accentSoft,
+            borderRadius: actionButtonRadius,
+            border: Border.all(
+              color: _hovered
+                  ? p.accent.withValues(alpha: .42)
+                  : p.accent.withValues(alpha: .22),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.add_rounded, size: 18, color: p.accentInk),
+              if (widget.wide) ...[
+                const SizedBox(width: 5),
+                Text(
+                  '导入',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: p.accentInk,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StudioSearchField extends StatefulWidget {
+  const _StudioSearchField({
+    required this.controller,
+    required this.onChanged,
+    required this.onClear,
+    this.dense = false,
+  });
+
+  final TextEditingController controller;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+  final bool dense;
+
+  @override
+  State<_StudioSearchField> createState() => _StudioSearchFieldState();
+}
+
+class _StudioSearchFieldState extends State<_StudioSearchField> {
+  final FocusNode _focus = FocusNode();
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
+
+  void _onFocus() {
+    if (_focused != _focus.hasFocus) {
+      setState(() => _focused = _focus.hasFocus);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus
+      ..removeListener(_onFocus)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return AnimatedContainer(
+      duration: Motion.duration(context, Motion.fast),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: _focused
+            ? [
+                BoxShadow(
+                  color: p.accent.withValues(alpha: p.isDark ? .14 : .12),
+                  blurRadius: 16,
+                  spreadRadius: -2,
+                ),
+              ]
+            : p.isDark
+            ? const []
+            : [
+                BoxShadow(
+                  color: p.shadow,
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+      ),
+      child: TextField(
+        focusNode: _focus,
+        controller: widget.controller,
+        onChanged: widget.onChanged,
+        style: TextStyle(fontSize: 14, color: p.ink),
+        decoration: InputDecoration(
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: widget.dense ? 9 : 12,
+          ),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 20,
+            color: _focused ? p.accent : p.muted,
+          ),
+          hintText: '搜索歌曲、歌手或专辑',
+          suffixIcon: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: widget.controller,
+            builder: (_, value, _) => value.text.isEmpty
+                ? const SizedBox.shrink()
+                : IconButton(
+                    tooltip: '清空搜索',
+                    icon: Icon(Icons.close_rounded, size: 18, color: p.muted),
+                    onPressed: widget.onClear,
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyHintCard extends StatelessWidget {
+  const _EmptyHintCard({
+    required this.icon,
+    required this.message,
+    required this.caption,
+  });
+
+  final IconData icon;
+  final String message;
+  final String caption;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Center(
+      child: SingleChildScrollView(
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 360),
+          padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 26),
+          decoration: BoxDecoration(
+            color: p.panel,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: p.line),
+            boxShadow: [
+              BoxShadow(
+                color: p.shadow,
+                blurRadius: 16,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(icon, size: 22, color: p.accentInk),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: p.ink,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                caption,
+                textAlign: TextAlign.center,
+                style: TextStyle(color: p.muted, fontSize: 12.5, height: 1.5),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Per-row state listener for Local Library rows so track switches or favorite
+/// toggles update only the 0–2 affected rows instead of rebuilding the entire
+/// library page and search header.
+class _LibraryTrackRowSlot extends StatefulWidget {
+  const _LibraryTrackRowSlot({
+    required this.index,
+    required this.track,
+    required this.wide,
+    required this.deck,
+    required this.collections,
+    required this.onTap,
+    required this.onPlayNext,
+    required this.onRemove,
+    super.key,
+  });
+
+  final int index;
+  final LibraryTrack track;
+  final bool wide;
+  final Deck deck;
+  final CollectionStore collections;
+  final VoidCallback onTap;
+  final VoidCallback onPlayNext;
+  final VoidCallback onRemove;
+
+  @override
+  State<_LibraryTrackRowSlot> createState() => _LibraryTrackRowSlotState();
+}
+
+class _LibraryTrackRowSlotState extends State<_LibraryTrackRowSlot> {
+  bool _active = false;
+  bool _playing = false;
+  bool _favorite = false;
+  bool _listening = false;
+
+  void _subscribe() {
+    widget.deck.addListener(_onChanged);
+    widget.collections.addListener(_onChanged);
+  }
+
+  void _unsubscribe(_LibraryTrackRowSlot target) {
+    target.deck.removeListener(_onChanged);
+    target.collections.removeListener(_onChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The full-screen queue keeps the library mounted for its scroll position.
+    // Resume with the latest track and favorites before the first visible frame.
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (_listening == visible) return;
+    _listening = visible;
+    if (visible) {
+      _syncState();
+      _subscribe();
+    } else {
+      _unsubscribe(widget);
+    }
+  }
+
+  @override
+  void didUpdateWidget(_LibraryTrackRowSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_listening &&
+        (oldWidget.deck != widget.deck ||
+            oldWidget.collections != widget.collections)) {
+      _unsubscribe(oldWidget);
+      _subscribe();
+    }
+    _syncState();
+  }
+
+  @override
+  void dispose() {
+    if (_listening) _unsubscribe(widget);
+    super.dispose();
+  }
+
+  bool _syncState() {
+    final nextActive = widget.track.path == widget.deck.current?.path;
+    final nextPlaying = nextActive && widget.deck.playing;
+    final nextFavorite = widget.collections.isFavorite(widget.track);
+    if (nextActive == _active &&
+        nextPlaying == _playing &&
+        nextFavorite == _favorite) {
+      return false;
+    }
+    _active = nextActive;
+    _playing = nextPlaying;
+    _favorite = nextFavorite;
+    return true;
+  }
+
+  void _onChanged() {
+    if (_syncState()) {
+      setState(() {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CollectionTrackRow(
+      index: widget.index,
+      track: widget.track,
+      wide: widget.wide,
+      active: _active,
+      playing: _playing,
+      position: widget.deck.position,
+      onTogglePlayback: () => guard(context, widget.deck.toggle),
+      favorite: _favorite,
+      onTap: widget.onTap,
+      onToggleFavorite: () =>
+          guard(context, () => widget.collections.toggleFavorite(widget.track)),
+      onPlayNext: widget.onPlayNext,
+      onAddToPlaylist: () =>
+          showAddToPlaylistDialog(context, widget.collections, widget.track),
+      removeLabel: '从曲库移除',
+      onRemove: widget.onRemove,
+    );
+  }
+}
+
+class _ClassifierWorkspace extends StatefulWidget {
+  const _ClassifierWorkspace({
+    super.key,
+    required this.registry,
+    required this.pluginId,
+    required this.store,
+    required this.ai,
+    required this.onPlaylists,
+  });
+  final PluginRegistry registry;
+  final String pluginId;
+  final CollectionStore store;
+  final AiConnections? ai;
+  final VoidCallback onPlaylists;
+
+  @override
+  State<_ClassifierWorkspace> createState() => _ClassifierWorkspaceState();
+}
+
+class _ClassifierWorkspaceState extends State<_ClassifierWorkspace> {
+  late final MusicClassifier _controller;
+  @override
+  void initState() {
+    super.initState();
+    _controller = MusicClassifier(
+      registry: widget.registry,
+      pluginId: widget.pluginId,
+      store: widget.store,
+      ai: widget.ai,
+      english: appLanguage.value == AppLanguage.english,
+    );
+    unawaited(_controller.initialize());
+  }
+
+  @override
+  Widget build(BuildContext context) => ClassifierPage(
+    controller: _controller,
+    onAiSettings: () {
+      if (widget.ai case final ai?) unawaited(showAiConnections(context, ai));
+    },
+    onPlaylists: widget.onPlaylists,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+}

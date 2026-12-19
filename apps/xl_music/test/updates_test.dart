@@ -1,0 +1,551 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:xl_core_bridge/xl_core_bridge.dart';
+import 'package:xl_music/src/release_feed.dart';
+import 'package:xl_music/src/updates.dart';
+
+final _endpoint = Uri.parse(
+  'https://github.com/example/XLMusic/releases/latest/download/xlmusic-update.json',
+);
+
+Future<String> _fetch(List<_Response> responses) async {
+  final client = _Client(responses.iterator);
+  try {
+    return await HttpOverrides.runZoned(
+      () => Updates.fetchManifest(_endpoint),
+      createHttpClient: (_) => client,
+    );
+  } finally {
+    expect(client.closed, isTrue);
+    expect(client.replies.moveNext(), isFalse);
+  }
+}
+
+void main() {
+  _privateUpdateTests();
+  test('the displayed version and app manifest match the macOS release', () {
+    const releaseVersion = '0.5.0+18';
+    final workspaceManifest = File('apps/xl_music/pubspec.yaml');
+    final manifest = workspaceManifest.existsSync()
+        ? workspaceManifest
+        : File('pubspec.yaml');
+    expect(Updates.version, releaseVersion);
+    expect(manifest.readAsLinesSync(), contains('version: $releaseVersion'));
+  });
+
+  test('unconfigured builds make no requests', () async {
+    await HttpOverrides.runZoned(
+      () => expectLater(Updates.check(), throwsStateError),
+      createHttpClient: (_) => fail('unexpected HTTP request'),
+    );
+  }, skip: Updates.configured);
+
+  test(
+    'follows GitHub release redirects and preserves the signed text',
+    () async {
+      const body = '{"payload":"更新公告","signature":"test"}';
+      final bytes = utf8.encode(body);
+      final result = await _fetch([
+        _Response.redirect(
+          '/example/XLMusic/releases/download/v0.2.0/xlmusic-update.json',
+        ),
+        _Response.redirect(
+          'https://release-assets.githubusercontent.com/asset?x=1',
+        ),
+        _Response([
+          bytes.sublist(0, 14),
+          bytes.sublist(14),
+        ], length: bytes.length),
+      ]);
+      expect(result, body);
+    },
+  );
+
+  test('validates every redirect before issuing another request', () async {
+    for (final url in [
+      'http://github.com/file',
+      'https://github.com.evil.test/file',
+      'https://user@github.com/file',
+      'https://github.com:8080/file',
+      '//evil.test',
+      'https://github.com/file#fragment',
+      'https://localhost/file',
+    ]) {
+      await expectLater(
+        _fetch([_Response.redirect(url)]),
+        throwsFormatException,
+      );
+    }
+    await expectLater(
+      _fetch(List.generate(5, (_) => _Response.redirect('/loop'))),
+      throwsFormatException,
+    );
+  });
+
+  test('bounds streamed bytes and rejects malformed or partial data', () async {
+    const limit = 256 * 1024;
+    for (final response in [
+      _Response([], length: limit + 1),
+      _Response([
+        Uint8List(limit),
+        [1],
+      ]),
+      _Response([
+        [1],
+      ], length: 2),
+      _Response([
+        [0xff],
+      ]),
+      _Response([]),
+      _Response([
+        [1],
+      ], encoding: 'gzip'),
+    ]) {
+      await expectLater(_fetch([response]), throwsFormatException);
+    }
+    await expectLater(
+      _fetch([_Response([], statusCode: 404)]),
+      throwsA(isA<HttpException>()),
+    );
+  });
+}
+
+class _Client extends Fake implements HttpClient {
+  _Client(this.replies);
+  final Iterator<_Response> replies;
+  final requests = <(Uri, _Request)>[];
+  bool closed = false;
+  @override
+  bool autoUncompress = true;
+  @override
+  Duration? connectionTimeout;
+  @override
+  String Function(Uri)? findProxy;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    expect(findProxy!(url), 'DIRECT');
+    expect(autoUncompress, isFalse);
+    expect(connectionTimeout, isNotNull);
+    expect(replies.moveNext(), isTrue, reason: 'unexpected request to $url');
+    final request = _Request(replies.current);
+    requests.add((url, request));
+    return request;
+  }
+
+  @override
+  void close({bool force = false}) => closed = force;
+}
+
+class _Request extends Fake implements HttpClientRequest {
+  _Request(this.reply);
+  final _Response reply;
+  @override
+  final headers = _Headers();
+  @override
+  bool followRedirects = true;
+  @override
+  Future<HttpClientResponse> close() async {
+    expect(followRedirects, isFalse);
+    expect(headers.value(HttpHeaders.acceptEncodingHeader), 'identity');
+    return reply;
+  }
+}
+
+class _Headers extends Fake implements HttpHeaders {
+  final _values = <String, String>{};
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) =>
+      _values[name] = value.toString();
+  @override
+  String? value(String name) => _values[name];
+}
+
+class _Response extends Stream<List<int>> implements HttpClientResponse {
+  _Response(
+    this.chunks, {
+    this.statusCode = 200,
+    int length = -1,
+    String? encoding,
+  }) : contentLength = length {
+    if (encoding != null) {
+      headers.set(HttpHeaders.contentEncodingHeader, encoding);
+    }
+  }
+
+  factory _Response.redirect(String location) =>
+      _Response([], statusCode: 302)
+        ..headers.set(HttpHeaders.locationHeader, location);
+
+  final List<List<int>> chunks;
+  @override
+  final headers = _Headers();
+  @override
+  final int contentLength;
+  @override
+  final int statusCode;
+  @override
+  bool get isRedirect => statusCode == 302;
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => Stream.fromIterable(chunks).listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+const _repository = 'QingyChen/XLMusic';
+// This key belongs only to the signed dummy archive in fixtures. Its seed
+// was discarded at generation time. No release machine key is needed in CI.
+const _testKey = 'f+MojI41hJUiZLbuu9tmtADG1We3qMT5IZaGc+GgHFw=';
+final _token = 'github_pat_${List.filled(35, 'M').join()}';
+
+GitHubReleaseFeed _feed({
+  String current = '0.5.0+18',
+  String target = 'macos-arm64',
+}) => GitHubReleaseFeed(
+  repository: _repository,
+  publicKey: _testKey,
+  private: true,
+  current: current,
+  target: target,
+);
+
+_Response _json(Object value) => _Response([utf8.encode(jsonEncode(value))]);
+Matcher _issue(UpdateIssue expected) =>
+    throwsA(isA<UpdateException>().having((e) => e.issue, 'issue', expected));
+
+Future<T> _mockHub<T>(
+  List<_Response> replies,
+  Future<T> Function() load, {
+  void Function(_Client)? inspect,
+}) async {
+  final client = _Client(replies.iterator);
+  try {
+    return await HttpOverrides.runZoned(load, createHttpClient: (_) => client);
+  } finally {
+    expect(client.closed, isTrue);
+    expect(client.replies.moveNext(), isFalse);
+    inspect?.call(client);
+  }
+}
+
+List<_Response> _assets({
+  String? redirect,
+  int id = 910,
+  bool corrupt = false,
+  String? digest,
+  int? length,
+  bool redirectOnly = false,
+}) {
+  final dir = Directory('apps/xl_music/test').existsSync()
+      ? 'apps/xl_music/test'
+      : 'test';
+  var fixture = File('$dir/fixtures/signed-update.json').readAsStringSync();
+  if (corrupt) fixture = fixture.replaceAll('离线测试版', '离线篡改版');
+  final bytes = utf8.encode(fixture);
+  final payload = jsonDecode(jsonDecode(fixture)['payload'] as String);
+  final file = payload['assets'][0] as Map;
+  return [
+    _json({
+      'tag_name': 'v0.6.0',
+      'draft': false,
+      'prerelease': false,
+      'body': 'ignore unsigned text',
+      'assets': [
+        {
+          'state': 'uploaded',
+          'id': 808,
+          'name': 'xlmusic-update.json',
+          'size': bytes.length,
+        },
+        {
+          'state': 'uploaded',
+          'id': id,
+          'name': file['name'],
+          'size': length ?? file['sparkle']['length'],
+          'digest': digest ?? 'sha256:${file['sha256']}',
+        },
+      ],
+    }),
+    if (redirect != null) _Response.redirect(redirect),
+    if (!redirectOnly) _Response([bytes], length: bytes.length),
+  ];
+}
+
+void _privateUpdateTests() {
+  test('private access rejects credentials and repository overrides before networking', () async {
+    await HttpOverrides.runZoned(() async {
+      for (final token in [null, '', 'old-token', '$_token\n', '$_token bad']) {
+        await expectLater(
+          _feed().latest(token),
+          _issue(UpdateIssue.credential),
+        );
+      }
+      await expectLater(
+        GitHubReleaseFeed(
+          private: true,
+          repository: 'Other/Repo',
+        ).latest(_token),
+        _issue(UpdateIssue.repository),
+      );
+    }, createHttpClient: (_) => fail('unexpected network'));
+  });
+
+  test(
+    'private 404 distinguishes an empty accessible repo from denied access',
+    () async {
+      for (final allowed in [false, true]) {
+        await expectLater(
+          _mockHub(
+            [
+              _Response([], statusCode: 404),
+              allowed ? _json([]) : _Response([], statusCode: 404),
+            ],
+            () => _feed().latest(_token),
+            inspect: (c) {
+              expect(c.requests.last.$1.path, '/repos/$_repository/releases');
+              expect(c.requests.last.$1.query, 'per_page=1');
+            },
+          ),
+          _issue(allowed ? UpdateIssue.noRelease : UpdateIssue.permission),
+        );
+      }
+    },
+  );
+
+  test('private feed separates rate limiting, permission, service and asset errors', () async {
+    for (final (code, issue) in [
+      (401, UpdateIssue.permission),
+      (403, UpdateIssue.permission),
+      (429, UpdateIssue.rateLimit),
+      (503, UpdateIssue.network),
+      (200, UpdateIssue.asset),
+    ]) {
+      await expectLater(
+        _mockHub([
+          _Response([], statusCode: code),
+        ], () => _feed().latest(_token)),
+        _issue(issue),
+      );
+    }
+    final limited = _Response([], statusCode: 403)
+      ..headers.set('x-ratelimit-remaining', '0');
+    await expectLater(
+      _mockHub([limited], () => _feed().latest(_token)),
+      _issue(UpdateIssue.rateLimit),
+    );
+  });
+
+  test(
+    'a manifest redirect cannot leak the token or leave the release CDN',
+    () async {
+      for (final location in [
+        'https://api.github.com/repos/$_repository/releases/another',
+        'https://objects.githubusercontent.com.invalid/file',
+        'http://objects.githubusercontent.com/file',
+        'https://user@objects.githubusercontent.com/file',
+        'https://release-assets.githubusercontent.com:3333/file',
+        'https://release-assets.githubusercontent.com/file#fragment',
+      ]) {
+        await expectLater(
+          _mockHub(
+            _assets(redirect: location, redirectOnly: true),
+            () => _feed().latest(_token),
+            inspect: (c) => expect(c.requests, hasLength(2)),
+          ),
+          _issue(UpdateIssue.asset),
+        );
+      }
+    },
+  );
+
+  group(
+    'signed native update bridge',
+    () {
+      setUpAll(() async {
+        final bundle = Platform.environment['XL_TEST_BUNDLE_DIR'];
+        if (bundle == null) {
+          await RustLib.init();
+        } else {
+          await initializeBundledCore(executableDirectory: Directory(bundle));
+        }
+      });
+      final directory = Platform.environment['XL_TEST_PRIVATE_RELEASE_DIR'];
+      if (directory != null) {
+        test('built player verifies the staged private release with offline GitHub replies', () async {
+          expect(Updates.repo, _repository);
+          expect(Updates.private, isTrue);
+          expect(Updates.configured, isTrue);
+          final bytes = await File('$directory/xlmusic-update.json')
+              .readAsBytes();
+          final data = jsonDecode(
+            jsonDecode(utf8.decode(bytes))['payload'] as String,
+          );
+          final files = data['assets'] as List;
+          final name = files.first['name'] as String;
+          final length = await File('$directory/$name').length();
+          List<_Response> responses() => [
+            _json({
+              'draft': false,
+              'prerelease': false,
+              'tag_name': 'v${data['version']}',
+              'assets': [
+                {
+                  'state': 'uploaded',
+                  'id': 716,
+                  'name': 'xlmusic-update.json',
+                  'size': bytes.length,
+                },
+                {
+                  'state': 'uploaded',
+                  'id': 717,
+                  'name': name,
+                  'size': length,
+                  'digest': 'sha256:${files.first['sha256']}',
+                },
+              ],
+            }),
+            _Response([bytes], length: bytes.length),
+          ];
+          for (final raw in files) {
+            final target = raw['target'] as String;
+            final before = GitHubReleaseFeed(
+              current: '0.4.4+17',
+              target: target,
+            );
+            final pending = await _mockHub(
+              responses(),
+              () => before.latest(_token),
+            );
+            expect('${pending!.version}+${pending.build}', Updates.version);
+            expect(pending.name, name);
+            expect(pending.notes, isNotEmpty);
+            expect(pending.length, length);
+            final args = await _mockHub(
+              responses(),
+              () => before.installer(pending, _token),
+            );
+            expect(args['assetId'], 717);
+            expect(args['signature'], raw['sparkle']['signature']);
+            expect(
+              await _mockHub(
+                responses(),
+                () => GitHubReleaseFeed(target: target).latest(_token),
+              ),
+              isNull,
+            );
+          }
+        });
+      }
+      test('real Ed25519 verification accepts both architectures and only sends access to GitHub API', () async {
+        if (Platform.isMacOS) {
+          expect(Updates.target, isIn(['macos-arm64', 'macos-x64']));
+        }
+        for (final target in ['macos-x64', 'macos-arm64']) {
+          final feed = _feed(target: target);
+          final release = await _mockHub(
+            _assets(
+              redirect: 'https://release-assets.githubusercontent.com/demo',
+            ),
+            () => feed.latest(_token),
+            inspect: (c) {
+              expect(c.requests.map((r) => r.$1.path), [
+                '/repos/$_repository/releases/latest',
+                '/repos/$_repository/releases/assets/808',
+                '/demo',
+              ]);
+              expect(
+                c.requests[1].$2.headers.value(HttpHeaders.acceptHeader),
+                'application/octet-stream',
+              );
+              for (final (url, request) in c.requests) {
+                expect(
+                  request.headers.value(HttpHeaders.authorizationHeader),
+                  url.host == 'api.github.com' ? 'Bearer $_token' : null,
+                );
+              }
+            },
+          );
+          expect(release?.notes, '离线测试版');
+          expect(release?.build, 20);
+          expect(release?.name, 'XLMusic.zip');
+          final args = await _mockHub(
+            _assets(),
+            () => feed.installer(release!, _token),
+          );
+          expect(
+            args.keys,
+            unorderedEquals([
+              'assetId',
+              'length',
+              'build',
+              'signature',
+              'format',
+              'version',
+            ]),
+          );
+          expect(args['assetId'], 910);
+          expect(args['length'], 15);
+          expect(args['format'], 'zip');
+          expect(args.toString(), isNot(contains(_token)));
+        }
+      });
+      test('rejects altered notes, bad size or hash and release substitutions after review', () async {
+        final feed = _feed();
+        await expectLater(
+          _mockHub(_assets(corrupt: true), () => feed.latest(_token)),
+          _issue(UpdateIssue.signature),
+        );
+        for (final fixture in [
+          _assets(length: 14),
+          _assets(digest: 'sha256:wrong'),
+        ]) {
+          await expectLater(
+            _mockHub(fixture, () => feed.latest(_token)),
+            _issue(UpdateIssue.asset),
+          );
+        }
+        final release = await _mockHub(_assets(), () => feed.latest(_token));
+        await expectLater(
+          _mockHub(_assets(id: 911), () => feed.installer(release!, _token)),
+          _issue(UpdateIssue.asset),
+        );
+      });
+      test('same or older version has no install action, newer version needs higher build', () async {
+        for (final current in ['0.6.0+19', '0.7.0+21']) {
+          expect(
+            await _mockHub(
+              _assets(),
+              () => _feed(current: current).latest(_token),
+            ),
+            isNull,
+          );
+        }
+        await expectLater(
+          _mockHub(_assets(), () => _feed(current: '0.5.0+20').latest(_token)),
+          _issue(UpdateIssue.asset),
+        );
+      });
+    },
+    skip:
+        !Platform.environment.containsKey(
+              'FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR',
+            ) &&
+            !Platform.environment.containsKey('XL_TEST_BUNDLE_DIR')
+        ? 'Run scripts/xl check to build the native bridge'
+        : false,
+  );
+}

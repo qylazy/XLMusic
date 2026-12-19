@@ -1,0 +1,113 @@
+import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'account_ui.dart';
+import 'accounts/models.dart';
+import 'design.dart';
+
+/// Hover has no exit animation. Keyboard focus uses an independent outline.
+class MusicRowSurface extends StatefulWidget {
+  const MusicRowSurface({
+    required this.onTap,
+    required this.builder,
+    super.key,
+  });
+
+  final VoidCallback? onTap;
+  final Widget Function(bool hovered, bool focused) builder;
+
+  @override
+  State<MusicRowSurface> createState() => _MusicRowSurfaceState();
+}
+
+class _MusicRowSurfaceState extends State<MusicRowSurface> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final activate = widget.onTap;
+    final content = widget.builder(_hovered, activate != null && _focused);
+    return MouseRegion(
+      onEnter: (event) {
+        if (event.kind == PointerDeviceKind.mouse) {
+          setState(() => _hovered = true);
+        }
+      },
+      onExit: (_) => setState(() => _hovered = false),
+      cursor: activate == null ? MouseCursor.defer : SystemMouseCursors.click,
+      child: activate == null
+          ? content
+          : FocusableActionDetector(
+              onShowFocusHighlight: (value) => setState(() => _focused = value),
+              actions: {
+                ActivateIntent: CallbackAction<ActivateIntent>(
+                  onInvoke: (_) {
+                    activate();
+                    return null;
+                  },
+                ),
+              },
+              child: Semantics(
+                button: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: activate,
+                  child: content,
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class MusicTrackTitle extends StatelessWidget {
+  const MusicTrackTitle({
+    required this.title,
+    required this.color,
+    required this.sourceLabel,
+    this.platform,
+    super.key,
+  });
+
+  final String title;
+  final Color color;
+  final MusicPlatform? platform;
+  final String sourceLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              color: color,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.15,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Tooltip(
+          message: sourceLabel,
+          child: AccountPlatformIcon(platform: platform, size: 18),
+        ),
+      ],
+    );
+  }
+}
+
+BoxDecoration musicRowDecoration(MusicPalette p, bool hovered, bool focused) =>
+    BoxDecoration(
+      color: hovered ? p.rowHover : Colors.transparent,
+      borderRadius: actionButtonRadius,
+      border: Border.all(color: focused ? p.accent : Colors.transparent),
+    );
+
+String musicPlatformName(MusicPlatform? platform) =>
+    platform?.displayName ?? '本地音乐';

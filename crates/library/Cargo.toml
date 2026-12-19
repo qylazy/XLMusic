@@ -1,0 +1,16 @@
+[package]
+name = "xl-library"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+dunce = "1"
+lofty = "0.26"
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"

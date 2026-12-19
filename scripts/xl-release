@@ -1,0 +1,276 @@
+#!/usr/bin/env python3
+"""Prepare private XLMusic Mac updates. Only 'publish --confirm' uses GitHub."""
+import argparse
+import base64
+import json
+import mmap
+import os
+from pathlib import Path
+import plistlib
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "apps/xl_music"
+REPO = "QingyChen/XLMusic"
+MANIFEST = "xlmusic-update.json"
+TARGETS = {"arm64": "macos-arm64", "x86_64": "macos-x64"}
+VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def run(*cmd, data=b"", **env):
+    return subprocess.run(cmd, cwd=ROOT, input=data, stdout=subprocess.PIPE,
+                          env={**os.environ, **env}, check=True).stdout
+
+
+def build_signer():
+    cargo = shutil.which("cargo") or Path.home() / ".cargo/bin/cargo"
+    lines = run(cargo, "build", "--quiet", "--locked", "--offline", "--release",
+                "-p", "xl-updater", "--example", "sign_release",
+                "--message-format=json-render-diagnostics")
+    for item in map(json.loads, lines.splitlines()):
+        if (item.get("target", {}).get("name") == "sign_release" and
+                item.get("executable")):
+            return item["executable"]
+    raise ValueError("没有找到 sign_release 可执行文件")
+
+
+def check_permissions(path, info, mode):
+    require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == mode,
+            f"{path} 应由当前用户所有，权限应为 {mode:04o}")
+
+
+def read_seed(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "密钥必须是独立的普通文件")
+        check_permissions(path, info, 0o600)
+        require(info.st_size <= 64, "签名种子文件过大")
+        seed = stream.read(64).strip()
+    require(len(base64.b64decode(seed, validate=True)) == 32, "需要 32 字节的 Ed25519 种子")
+    return seed
+
+
+def write_public(path, text):
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        output = Path(temp) / path.name
+        output.write_text(text, encoding="utf-8")
+        os.replace(output, path)
+
+
+def configuration(args, signer):
+    home = args.home
+    require(not home.resolve().is_relative_to(ROOT), "发布密钥目录必须在仓库外")
+    seed_path = home / "ed25519.seed"
+    defines = home / "defines.json"
+    if args.command == "setup":
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = home.lstat()
+    require(stat.S_ISDIR(info.st_mode), "密钥目录不能是符号链接")
+    check_permissions(home, info, 0o700)
+    require(not args.xcconfig.is_symlink() and args.xcconfig.name == "XLUpdates.xcconfig",
+            "配置文件必须为普通 XLUpdates.xcconfig")
+    require(args.xcconfig.parent.is_dir(), "缺少 xcconfig 输出目录")
+    if args.command == "setup":
+        require(not any(os.path.lexists(p) for p in (seed_path, defines, args.xcconfig)),
+                "已有密钥或配置，初始化拒绝覆盖。如需重新生成公开配置，请执行 configure")
+        seed = base64.b64encode(secrets.token_bytes(32))
+    else:
+        seed = read_seed(seed_path)
+    public = run(signer, "--public-key", data=seed).decode().strip()
+    require(len(base64.b64decode(public, validate=True)) == 32, "发布公钥无效")
+    config = {"XL_GITHUB_REPO": REPO, "XL_UPDATE_PUBLIC_KEY": public, "XL_GITHUB_PRIVATE": True}
+    xcconfig = "XLMUSIC_UPDATE_PUBLIC_KEY = " + public.replace("/", "/$()") + "\n"
+    if args.command == "pack":
+        local = json.loads(defines.read_bytes())
+        require(local == config and local["XL_GITHUB_PRIVATE"] is True and
+                args.xcconfig.read_text() == xcconfig,
+                "本机配置与密钥不匹配，请执行 configure 并重新构建")
+        return public, seed
+    if args.command == "setup":
+        # Never truncate an existing seed, including a concurrent setup's key.
+        with seed_path.open("xb") as file:
+            file.write(seed + b"\n")
+            file.flush()
+            os.fsync(file.fileno())
+        require(read_seed(seed_path) == seed, "密钥写入校验失败")
+    write_public(defines, json.dumps(config, indent=2) + "\n")
+    write_public(args.xcconfig, xcconfig)
+    print(f"XL_RELEASE_PUBLIC_KEY={public}\n{defines}\n{args.xcconfig}")
+
+
+def trusted_key(args):
+    public = os.environ.get("XL_RELEASE_PUBLIC_KEY")
+    if public is None:
+        config = json.loads((args.home / "defines.json").read_bytes())
+        require(isinstance(config, dict) and config.get("XL_GITHUB_REPO") == REPO and
+                config.get("XL_GITHUB_PRIVATE") is True,
+                "发布仓库配置无效")
+        public = config["XL_UPDATE_PUBLIC_KEY"]
+    require(isinstance(public, str) and len(base64.b64decode(public, validate=True)) == 32,
+            "发布公钥无效")
+    return public
+
+
+def verify_player_config(binary, public):
+    # The Runner can be configured even when Flutter was built without the
+    # public Dart defines. Do not sign a baseline that cannot find updates.
+    with binary.open("rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        require(all(image.find(value.encode("ascii")) >= 0 for value in (public, REPO)),
+                "播放器缺少更新配置，请用 scripts/xl build macos --release 重新构建")
+
+
+def bundle_info(app, public):
+    require(app.name == "XLMusic.app" and app.is_dir() and not app.is_symlink(),
+            "需要已完成代码签名的 XLMusic.app")
+    contents = app / "Contents"
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    require(info["CFBundleIdentifier"] == "com.xinglanzhenke.xlMusic" and
+            info["CFBundlePackageType"] == "APPL" and info["CFBundleExecutable"] == "XLMusic",
+            "应用标识或主程序不符")
+    version, build = info["CFBundleShortVersionString"], info["CFBundleVersion"]
+    require(isinstance(version, str) and re.fullmatch(VERSION, version) and
+            isinstance(build, str) and re.fullmatch(r"[1-9][0-9]*", build) and int(build) < 2**63,
+            "需要三段版本号和正整数构建号")
+    require(info.get("SUPublicEDKey") == public, "应用没有内置正确的更新公钥，请重新构建")
+    require(info.get("SUVerifyUpdateBeforeExtraction") is True and
+            info.get("SUEnableInstallerLauncherService") is True, "Sparkle 安装或验签配置缺失")
+    framework = contents / "Frameworks/Sparkle.framework"
+    sparkle = plistlib.loads((framework / "Resources/Info.plist").read_bytes())
+    require(sparkle.get("CFBundleIdentifier") == "org.sparkle-project.Sparkle" and
+            sparkle.get("CFBundleShortVersionString") == "2.11.0" and
+            (framework / "Versions/B/XPCServices/Installer.xpc").is_dir(),
+            "缺少 Sparkle 2.11.0 或安装服务")
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
+    verify_player_config(contents / "Frameworks/App.framework/App", public)
+    archs = set(run("/usr/bin/lipo", "-archs", contents / "MacOS/XLMusic").decode().split())
+    require(archs and archs <= TARGETS.keys(), "不支持的 Mac 架构")
+    targets = sorted(TARGETS[arch] for arch in archs)
+    return version, int(build), targets
+
+
+def archive_name(version, build, targets):
+    platform = "macos-universal" if len(targets) == 2 else targets[0]
+    return f"XLMusic-{version}-{build}-{platform}.zip"
+
+
+def verify(folder, signer, public):
+    manifest = folder / MANIFEST
+    require(manifest.is_file() and not manifest.is_symlink(), "缺少普通文件 xlmusic-update.json")
+    release = json.loads(run(signer, "--verify", REPO, manifest, XL_RELEASE_PUBLIC_KEY=public))
+    assets = release["assets"]
+    require(all(item.get("sparkle") and item["target"] in TARGETS.values() for item in assets),
+            "此命令只校验带 Sparkle 签名的 Mac 私有发布包")
+    require(len({item["name"] for item in assets}) == 1, "每次发布只能包含一个 Mac ZIP")
+    archive = folder / assets[0]["name"]
+    with tempfile.TemporaryDirectory(prefix="xlmusic-check-") as extracted:
+        run("/usr/bin/ditto", "-x", "-k", archive, extracted)
+        version, build, targets = bundle_info(Path(extracted) / "XLMusic.app", public)
+    require(version == release["version"] and
+            all(item["sparkle"]["build"] == build for item in assets) and
+            sorted(item["target"] for item in assets) == targets and
+            archive.name == archive_name(version, build, targets),
+            "安装包内应用的版本、构建号、名称或架构与清单不符")
+    print(f"校验通过 · {archive.name} · {archive.stat().st_size} 字节 · {', '.join(targets)}")
+    return release
+
+
+def make_release(args, signer):
+    public, seed = configuration(args, signer)
+    app = args.app.absolute()
+    version, build, targets = bundle_info(app, public)
+    expected = re.search(r"^version:\s*(\S+)", (APP / "pubspec.yaml").read_text(), re.MULTILINE)
+    require(expected and expected[1] == f"{version}+{build}", "版本或构建号与 pubspec.yaml 不符")
+    folder = (args.output or ROOT / "dist/private-releases" / f"v{version}").resolve()
+    for protected in (app.resolve(), args.home.resolve()):
+        require(not folder.is_relative_to(protected), "输出目录不能位于应用或密钥目录中")
+    notes = f"XLMusic {version} ({build})"
+    if args.notes:
+        require(args.home.resolve() not in args.notes.resolve().parents, "公告不能来自密钥目录")
+        require(args.notes.is_file() and args.notes.stat().st_size <= 256 * 1024, "公告文件无效或过大")
+        notes = args.notes.read_text(encoding="utf-8")
+        require(seed.decode() not in notes, "公告含签名密钥")
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        staging = Path(tmp)
+        archive = staging / archive_name(version, build, targets)
+        run("/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive)
+        text = staging / "notes.txt"
+        text.write_text(notes, encoding="utf-8")
+        manifest = staging / MANIFEST
+        package_args = [f"{target}={archive}" for target in targets]
+        manifest.write_bytes(run(signer, REPO, version, text, *package_args, data=seed,
+                                 XL_RELEASE_PUBLIC_KEY=public, XL_RELEASE_BUILD=str(build)))
+        verify(staging, signer, public)
+        os.replace(archive, folder / archive.name)
+        os.replace(manifest, folder / MANIFEST)
+    print(f"{folder / MANIFEST}\n{folder / archive.name}")
+
+
+def publish(folder, release, commit):
+    # Only this explicit subcommand may contact GitHub. Never overwrite a release.
+    gh = shutil.which("gh")
+    require(gh, "请先安装并登录 GitHub CLI")
+    env = dict(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
+    private = run(gh, "repo", "view", REPO, "--json", "isPrivate", "--jq", ".isPrivate", **env)
+    require(private.strip() == b"true", "未能确认远端仓库仍为私有，已停止")
+    tag = f'v{release["version"]}'
+    result = run(gh, "release", "create", tag, "--repo", REPO, "--target", commit,
+                 "--title", f"XLMusic {tag}", "--latest", "--notes-file", "-",
+                 folder / MANIFEST, folder / release["assets"][0]["name"],
+                 data=release["notes"].encode(), **env)
+    print(result.decode().strip())
+
+
+def main():
+    os.umask(0o077)
+    for name in ("XL_RELEASE_SEED", "XL_RELEASE_BUILD"):
+        os.environ.pop(name, None)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", type=Path,
+                        default=Path.home() / "Library/Application Support/XLMusic-Release")
+    parser.add_argument("--xcconfig", type=Path,
+                        default=APP / "macos/Flutter/XLUpdates.xcconfig")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("setup", help="首次生成发布密钥和公开构建配置")
+    sub.add_parser("configure", help="使用已有密钥重新生成公开构建配置")
+    pack = sub.add_parser("pack", help="从已签名的 XLMusic.app 生成和验证私有更新包")
+    pack.add_argument("app", type=Path)
+    pack.add_argument("--output", type=Path)
+    pack.add_argument("--notes", type=Path)
+    for name in ("verify", "publish"):
+        command = sub.add_parser(name, allow_abbrev=False,
+                                 help="离线校验" if name == "verify" else "手动发布到私有仓库")
+        command.add_argument("directory", type=Path)
+        if name == "publish":
+            command.add_argument("--confirm", action="store_true", required=True)
+            command.add_argument("--commit", required=True, help="已推送到私有仓库的完整提交 SHA")
+    args = parser.parse_args()
+    if args.command == "publish":
+        require(re.fullmatch(r"[0-9a-f]{40}", args.commit), "请提供完整提交 SHA")
+    signer = build_signer()
+    if args.command in ("setup", "configure"):
+        configuration(args, signer)
+    elif args.command == "pack":
+        make_release(args, signer)
+    else:
+        release = verify(args.directory.resolve(), signer, trusted_key(args))
+        if args.command == "publish":
+            publish(args.directory.resolve(), release, args.commit)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, plistlib.InvalidFileException, subprocess.CalledProcessError) as error:
+        sys.exit(f"xl-release · {error}")

@@ -1,0 +1,12 @@
+name: xl_core_bridge
+description: Typed Dart bindings and native build hooks for the XLMusic core.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter_rust_bridge: 2.13.0
+  flutter_rust_bridge_hooks: 2.13.0
+dev_dependencies:
+  test: ^1.29.0

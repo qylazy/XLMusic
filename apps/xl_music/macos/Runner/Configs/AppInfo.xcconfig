@@ -1,0 +1,19 @@
+// Application-level settings for the Runner target.
+//
+// This may be replaced with something auto-generated from metadata (e.g., pubspec.yaml) in the
+// future. If not, the values below would default to using the project name when this becomes a
+// 'flutter create' template.
+
+// The application's name. By default this is also the title of the Flutter window.
+PRODUCT_NAME = XLMusic
+
+// The application's bundle identifier
+PRODUCT_BUNDLE_IDENTIFIER = com.xinglanzhenke.xlMusic
+
+// The copyright displayed in application information
+PRODUCT_COPYRIGHT = Copyright © 2026 com.xinglanzhenke. All rights reserved.
+
+// Local and CI builds work without signing material. Only the release public
+// key belongs here. Never put private keys or GitHub credentials in the app.
+XLMUSIC_UPDATE_PUBLIC_KEY =
+#include? "../../Flutter/XLUpdates.xcconfig"

@@ -1,0 +1,13 @@
+name: xl_lyrics
+description: XLMusic lyrics source contracts, match policy, timeline and optional adapters.
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: ^3.14.0
+dependencies:
+  crypto: ^3.0.8
+  path: ^1.9.1
+  xml: ^7.2.0
+dev_dependencies:
+  test: ^1.29.0

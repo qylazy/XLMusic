@@ -1,0 +1,15 @@
+[package]
+name = "xl-plugin-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.23"
+ed25519-dalek = "3"
+rquickjs = { version = "0.15", default-features = false, features = ["std"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+url = "2"

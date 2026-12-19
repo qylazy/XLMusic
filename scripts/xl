@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Optional, isolated tool prefix. A regular Flutter / Rust installation works too.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+prefix="${XLMUSIC_TOOLS:-$HOME/.local/share/xlmusic}"
+if [[ -x "$prefix/flutter/bin/flutter" ]]; then
+  export FLUTTER_ROOT="$prefix/flutter"
+  export PATH="$prefix/flutter/bin:$prefix/bin:$PATH"
+fi
+if [[ -x "$prefix/bin/pod" && -d "$prefix/gems" ]]; then
+  export GEM_HOME="$prefix/gems"
+  portable="/opt/homebrew/Library/Homebrew/vendor/portable-ruby/current/bin"
+  if [[ -x "$portable/ruby" ]]; then export PATH="$portable:$PATH"; fi
+fi
+export PATH="$HOME/.cargo/bin:$PATH"
+export COCOAPODS_DISABLE_STATS=true FLUTTER_SUPPRESS_ANALYTICS=true
+case "${1:-help}" in
+  deps)
+    shift
+    for option in "$@"; do
+      if [[ "$option" == --offline ]]; then export CARGO_NET_OFFLINE=true; fi
+    done
+    cargo fetch --locked
+    cd apps/xl_music
+    flutter pub get "$@"
+    ;;
+  check)
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo test --workspace --locked
+    cargo build --locked -p xl_core -p xl-source-worker
+    node --test sdk/typescript/*.test.mjs
+    python3 crates/updater/tests/test_local_release.py
+    dart analyze --fatal-infos
+    export FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR="${CARGO_TARGET_DIR:-$root/target}/debug"
+    (cd packages/core_bridge && dart test --reporter expanded)
+    (cd packages/lyrics && dart test --reporter expanded)
+    (cd apps/xl_music && flutter test --no-pub --reporter expanded test tool/layout_test.dart)
+    ;;
+  audio-check)
+    cargo test --locked -p xl-library --test library -- --include-ignored
+    cargo build --locked -p xl_core
+    dart apps/xl_music/tool/check_decoder.dart
+    export FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR="${CARGO_TARGET_DIR:-$root/target}/debug"
+    cd apps/xl_music
+    flutter test --no-pub --reporter expanded tool/deck_test.dart
+    ;;
+  mac-check)
+    shift
+    exec "$root/scripts/check-macos.sh" "$@"
+    ;;
+  bridge)
+    cd packages/core_bridge
+    flutter_rust_bridge_codegen generate
+    cargo fmt -p xl_core
+    ;;
+  build)
+    cd apps/xl_music
+    # Release machines pair the native Sparkle configuration with the
+    # public Dart settings created by xl-release. Never load the seed here.
+    if [[ "${2:-}" == macos && "$(uname -s)" == Darwin &&
+          " $* " != *" --debug "* && " $* " != *" --profile "* &&
+          " $* " != *" --dart-define-from-file"* &&
+          " $* " != *"XL_GITHUB_"* && " $* " != *"XL_UPDATE_PUBLIC_KEY"* &&
+          -f macos/Flutter/XLUpdates.xcconfig ]]; then
+      defines="$HOME/Library/Application Support/XLMusic-Release/defines.json"
+      if [[ -f "$defines" ]]; then
+        set -- "$@" "--dart-define-from-file=$defines"
+      fi
+    fi
+    # A consistent Developer ID gives successive local macOS builds the same
+    # signing requirement. Leave Debug, CI and explicitly supplied configs alone.
+    if [[ "${2:-}" == macos && "$(uname -s)" == Darwin && -z "${XCODE_XCCONFIG_FILE:-}" &&
+          " $* " != *" --debug "* && " $* " != *" --profile "* ]]; then
+      identity="${XLMUSIC_MACOS_SIGNING_IDENTITY:-$(security find-identity -v -p codesigning |
+        awk '/"Developer ID Application:/ { identity = $2; count++ } END { if (count == 1) print identity }')}"
+      if [[ -n "$identity" && "$identity" != "-" ]]; then
+        if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+          printf 'XLMUSIC_MACOS_SIGNING_IDENTITY must be a certificate fingerprint or -\n' >&2
+          exit 2
+        fi
+        config=$(mktemp "${TMPDIR:-/tmp}/xlmusic-signing.XXXXXX")
+        trap 'rm -f -- "$config"' EXIT
+        printf 'CODE_SIGN_IDENTITY = %s\nCODE_SIGN_STYLE = Manual\nOTHER_CODE_SIGN_FLAGS = --timestamp=none\n' "$identity" > "$config"
+        export XCODE_XCCONFIG_FILE="$config"
+        flutter "$@"
+        exit
+      fi
+    fi
+    exec flutter "$@"
+    ;;
+  run)
+    cd apps/xl_music
+    exec flutter "$@"
+    ;;
+  *)
+    echo 'Usage: scripts/xl {deps [--offline]|check|audio-check|mac-check|bridge|run -d macos|build macos --debug}'
+    ;;
+esac

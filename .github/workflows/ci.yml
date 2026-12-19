@@ -1,0 +1,73 @@
+name: XLMusic
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos, os: macos-latest, args: 'macos --debug', bundle: 'macos/Build/Products/Debug/XLMusic.app/Contents/MacOS' }
+          - { platform: ios, os: macos-latest, args: 'ios --simulator --debug' }
+          - { platform: linux, os: ubuntu-24.04, args: 'linux --debug', bundle: 'linux/x64/debug/bundle' }
+          - { platform: windows, os: windows-latest, args: 'windows --debug', bundle: 'windows/x64/runner/Debug' }
+          - { platform: android, os: ubuntu-24.04, args: 'apk --debug --target-platform android-arm64' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - uses: actions/setup-node@v6
+        if: matrix.platform == 'macos'
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v6
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libasound2-dev
+      - if: matrix.platform == 'android'
+        run: sdkmanager "ndk;28.2.13676358" "platforms;android-36"
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - run: rustup default 1.100.1
+      - run: flutter pub get --enforce-lockfile
+        working-directory: apps/xl_music
+      - if: matrix.platform == 'macos'
+        run: scripts/xl check
+      - run: flutter build ${{ matrix.args }} --no-pub
+        working-directory: apps/xl_music
+      - name: Test the packaged desktop library and worker
+        if: matrix.bundle != ''
+        shell: bash
+        env:
+          XL_TEST_BUNDLE_DIR: ${{ github.workspace }}/apps/xl_music/build/${{ matrix.bundle }}
+        run: |
+          (cd packages/core_bridge && dart test --reporter expanded)
+          if [[ "${{ matrix.platform }}" == macos ]]; then
+            test -x "$XL_TEST_BUNDLE_DIR/xl-source-worker"
+            codesign --verify --deep --strict "$XL_TEST_BUNDLE_DIR/../.."
+          else
+            if [[ "${{ matrix.platform }}" == windows ]]; then
+              test -f "$XL_TEST_BUNDLE_DIR/libmpv-2.dll"
+            fi
+            (cd apps/xl_music && flutter test --no-pub test/sources_test.dart --reporter expanded)
+          fi

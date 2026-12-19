@@ -1,0 +1,273 @@
+import 'package:test/test.dart';
+import 'package:xl_lyrics/xl_lyrics.dart';
+
+const _plain = '[00:01]A B\n[00:04]C';
+const _units = [
+  LyricWord(text: 'A ', startMs: 1000, endMs: 1450),
+  LyricWord(text: 'B', startMs: 1750, endMs: 2100),
+];
+const _timed = LyricPayload(text: _plain, wordTimings: {1000: _units});
+
+class _Version implements LyricProvider {
+  _Version(
+    this.source,
+    this.payload, {
+    this.duration = 200000,
+    this.title = 'Sky',
+    this.album = 'Light',
+  });
+  @override
+  final LyricSource source;
+  final LyricPayload payload;
+  final int duration;
+  final String title;
+  final String album;
+  int calls = 0;
+  @override
+  Set<String> get hosts => const {'fixture.invalid'};
+  @override
+  Future<List<LyricCandidate>> search(LyricHttp http, LyricQuery query) async =>
+      [
+        LyricCandidate(
+          source: source,
+          id: '1',
+          title: title,
+          artist: 'Mira',
+          album: album,
+          durationMs: duration,
+        ),
+      ];
+  @override
+  Future<LyricPayload> fetch(LyricHttp http, LyricCandidate candidate) async {
+    calls++;
+    return payload;
+  }
+}
+
+class _SeveralVersions extends _Version {
+  _SeveralVersions() : super(LyricSource.netease, _timed);
+
+  @override
+  Future<List<LyricCandidate>> search(LyricHttp http, LyricQuery query) async =>
+      [
+        ...await super.search(http, query),
+        for (final (id, drift) in [('2', 0), ('3', 0), ('4', 2000)])
+          LyricCandidate(
+            source: source,
+            id: id,
+            title: title,
+            artist: 'Mira',
+            album: album,
+            durationMs: duration + drift,
+          ),
+      ];
+
+  @override
+  Future<LyricPayload> fetch(LyricHttp http, LyricCandidate candidate) async =>
+      candidate.id == '4' ? _timed : const LyricPayload(text: _plain);
+}
+
+void main() {
+  test('translation and LRC offsets retain real word intervals and pauses', () {
+    final timeline = LyricTimeline.parse(
+      const LyricPayload(
+        text: '[offset:+300]\n$_plain',
+        translation: '[00:01]甲乙\n[00:04]丙',
+        wordTimings: {1000: _units},
+      ),
+    );
+    expect(timeline.timingLabel, '逐词');
+    final line = timeline.lines.first;
+    expect(line.translation, '甲乙');
+    expect(line.timeMs, 700);
+    expect(line.words.first.startMs, 700);
+    expect(line.words.first.endMs, 1150);
+    expect(line.words.last.startMs, 1450);
+    expect(line.words.last.endMs, 1800);
+    expect(line.words.map((w) => w.text).join(), line.text);
+    expect(() => line.words.clear(), throwsUnsupportedError);
+    expect(timeline.lines.last.words, isEmpty);
+  });
+
+  test(
+    'enhanced LRC takes explicit starts and endings, never invents timing',
+    () {
+      final t = LyricTimeline.parse(
+        const LyricPayload(
+          text:
+              '[00:01]<00:01.010>One <00:01.55>two<00:02>\n'
+              '[00:04]三<00:04.4>四\n'
+              '[00:05]<00:05>未<00:06>完',
+        ),
+      );
+      expect(t.lines.first.words.map((w) => w.startMs), [1010, 1550]);
+      expect(t.lines.first.words.last.endMs, 2000);
+      expect(t.lines[1].words.last.endMs, 5000);
+      expect(t.lines.last.words, isEmpty);
+      expect(t.lines.last.text, '未完');
+    },
+  );
+
+  test('invalid text, shifted lines, reversed, overlapping or oversized spans keep plain LRC', () {
+    for (final words in [
+      [_units.first],
+      _units.reversed.toList(),
+      [_units.first, const LyricWord(text: '错', startMs: 1750, endMs: 2100)],
+      [_units.first, const LyricWord(text: 'B', startMs: 1400, endMs: 2300)],
+      [_units.first, const LyricWord(text: 'B', startMs: 1750, endMs: 1700)],
+      [_units.first, const LyricWord(text: 'B', startMs: 1750, endMs: 7600)],
+      [const LyricWord(text: 'A ', startMs: 900, endMs: 1234), _units.last],
+      List.filled(515, _units.first),
+    ]) {
+      final t = LyricTimeline.parse(
+        LyricPayload(text: _plain, wordTimings: {1000: words}),
+      );
+      expect(t.lines.first.text, 'A B');
+      expect(t.timingLabel, '逐行');
+      expect(t.wordSynced, isFalse);
+    }
+    expect(LyricTimeline.parse(_timed, durationMs: 1600).wordSynced, isFalse);
+    expect(
+      LyricTimeline.parse(const LyricPayload(text: 'abc')).timingLabel,
+      '纯文本',
+    );
+    expect(
+      LyricTimeline.parse(const LyricPayload(instrumental: true)).timingLabel,
+      '纯音乐',
+    );
+  });
+
+  Future<ResolvedLyrics?> pick(
+    List<_Version> providers, {
+    LyricSource? preferred,
+  }) async {
+    const query = LyricQuery(
+      title: 'Sky',
+      artist: 'Mira',
+      album: 'Light',
+      durationMs: 200000,
+    );
+    final lookup = LyricLookup();
+    addTearDown(lookup.close);
+    final hits = rankLyrics(query, await lookup.search(providers, query));
+    return resolveLyrics(
+      lookup,
+      {for (final p in providers) p.source: p},
+      hits,
+      query.durationMs,
+      preferredSource: preferred,
+    );
+  }
+
+  test(
+    'selects a usable 95-point candidate when versions are ambiguous',
+    () async {
+      final one = _Version(
+        LyricSource.lrclib,
+        const LyricPayload(text: _plain),
+        album: 'Album 1',
+      );
+      final two = _Version(LyricSource.kugou, _timed, album: 'Album 2');
+      final result = await pick([one, two]);
+      expect(result?.match.score, 95);
+      expect(result?.match.candidate.source, LyricSource.kugou);
+      expect(result?.match.eligible, isFalse);
+      expect(result?.timeline.usable, isTrue);
+    },
+  );
+
+  test(
+    'verified 95-point words beat 100-point lines for the same recording',
+    () async {
+      final line = _Version(
+        LyricSource.qq,
+        const LyricPayload(text: _plain, translation: '[00:01]甲乙\n[00:04]丙'),
+      );
+      final word = _Version(LyricSource.soda, _timed, duration: 203000);
+      final result = await pick([line, word], preferred: LyricSource.qq);
+      expect(result?.match.score, 95);
+      expect(result?.match.candidate.source, LyricSource.soda);
+      expect(result?.timeline.wordSynced, isTrue);
+    },
+  );
+
+  test('uses the preferred source when timing coverage is equal', () async {
+    final qq = _Version(LyricSource.qq, _timed, duration: 203000);
+    final soda = _Version(LyricSource.soda, _timed);
+    final result = await pick([soda, qq], preferred: LyricSource.qq);
+    expect(result?.match.candidate.source, LyricSource.qq);
+  });
+
+  test(
+    'keeps available translations when verified line timing is equivalent',
+    () async {
+      final qq = _Version(LyricSource.qq, const LyricPayload(text: _plain));
+      final netease = _Version(
+        LyricSource.netease,
+        const LyricPayload(text: _plain, translation: '[00:01]甲乙\n[00:04]丙'),
+      );
+      final result = await pick([qq, netease], preferred: LyricSource.qq);
+      expect(result?.match.candidate.source, LyricSource.netease);
+      expect(result?.timeline.lines.first.translation, '甲乙');
+    },
+  );
+
+  test(
+    'keeps looking for word timing after three verified line results',
+    () async {
+      final provider = _SeveralVersions();
+      const query = LyricQuery(
+        title: 'Sky',
+        artist: 'Mira',
+        album: 'Light',
+        durationMs: 200000,
+      );
+      final lookup = LyricLookup();
+      addTearDown(lookup.close);
+      final matches = await lookup.searchMatches([provider], query);
+      final result = await resolveLyrics(
+        lookup,
+        {provider.source: provider},
+        matches,
+        query.durationMs,
+      );
+      expect(result?.match.candidate.id, '4');
+      expect(result?.timeline.wordSynced, isTrue);
+    },
+  );
+
+  test(
+    'a competing duration disqualifies a word version before fetch',
+    () async {
+      final conflicting = _Version(LyricSource.soda, _timed, duration: 204500);
+      final line = _Version(LyricSource.qq, const LyricPayload(text: _plain));
+      final result = await pick([conflicting, line]);
+      expect(conflicting.calls, 0);
+      expect(result?.timeline.timingLabel, '逐行');
+    },
+  );
+
+  test(
+    'low confidence, wrong versions, and invalid timing cannot displace lines',
+    () async {
+      final rejected = _Version(LyricSource.soda, _timed, duration: 210000);
+      final live = _Version(LyricSource.netease, _timed, title: 'Sky (Live)');
+      final bad = _Version(
+        LyricSource.amll,
+        const LyricPayload(
+          text: '[00:01]X Y\n[00:04]Z',
+          wordTimings: {1000: _units},
+        ),
+      );
+      final line = _Version(
+        LyricSource.qq,
+        const LyricPayload(text: _plain, translation: '[00:01]甲乙\n[00:04]丙'),
+      );
+      final result = await pick([rejected, live, bad, line]);
+      expect(rejected.calls, 0);
+      expect(live.calls, 0);
+      expect(result?.match.candidate.source, LyricSource.qq);
+      expect(result?.timeline.timingLabel, '逐行');
+    },
+  );
+}
