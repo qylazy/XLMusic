@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 abstract final class Updates {
-  static const version = '0.5.0+18';
+  static const version = '0.5.1+19';
   static const private = bool.fromEnvironment('XL_GITHUB_PRIVATE');
   static String get target => Abi.current().toString().replaceFirst('_', '-');
   static const repo = String.fromEnvironment('XL_GITHUB_REPO');

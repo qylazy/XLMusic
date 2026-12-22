@@ -74,7 +74,7 @@ class LocalRelease(unittest.TestCase):
         public = "+7sb8VYG9Vrf//Bw5Kv/j10mMZEst3wiReFyaErJmgA="
         self.assertEqual(json.loads(self.config.read_bytes()), {
             "XL_GITHUB_REPO": REPO,
-            "XL_GITHUB_PRIVATE": True,
+            "XL_GITHUB_PRIVATE": False,
             "XL_UPDATE_PUBLIC_KEY": public,
         })
         self.assertEqual(self.xcconfig.read_text(),

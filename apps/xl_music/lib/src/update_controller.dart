@@ -74,6 +74,17 @@ final class UpdateController extends ChangeNotifier {
     try {
       if (await _file.length() < 4096) {
         final saved = jsonDecode(await _file.readAsString());
+        // Retain an opt-out when migrating the official private channel.
+        if (saved is Map &&
+            !private &&
+            repository == 'qylazy/XLMusic' &&
+            saved['private'] == true &&
+            const {
+              'QingyChen/XLMusic',
+              'qylazy/XLMusic',
+            }.contains(saved['repo'])) {
+          _automatic = saved['automatic'] != false;
+        }
         if (saved is Map &&
             saved['repo'] == repository &&
             saved['private'] == private) {
@@ -132,7 +143,10 @@ final class UpdateController extends ChangeNotifier {
   void _schedule() {
     _timer?.cancel();
     if (!_automatic || _disposed || !connected || !_loaded) return;
-    final delay = _checked?.add(interval).difference(_clock()) ?? Duration.zero;
+    final retry =
+        _issue == UpdateIssue.network || _issue == UpdateIssue.rateLimit;
+    final cadence = retry ? const Duration(hours: 1) : interval;
+    final delay = _checked?.add(cadence).difference(_clock()) ?? Duration.zero;
     _timer = Timer(delay < startupDelay ? startupDelay : delay, () {
       if (!busy) {
         unawaited(check(background: true));

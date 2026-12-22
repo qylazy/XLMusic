@@ -6,7 +6,7 @@
 
 一款免费开源、无广告、本地优先的跨平台音乐播放器。用一个曲库整理本地音乐和多个平台的歌单，跟着同步歌词听歌，也可以让 XL Sense 根据你的听歌习惯选歌。
 
-[开始使用](#开始使用) · [更新记录](docs/releases/0.5.0.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
+[开始使用](#开始使用) · [更新记录](docs/releases/0.5.1.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
 
 **官方版永久免费，无广告，无会员。** 导入自己的音乐即可离线播放，无需注册。XLMusic 不提供未经授权的音乐资源。音乐平台和 AI 服务由你自行连接，相关权限、订阅和费用由对应服务决定。
 
@@ -18,7 +18,7 @@
 
 截图使用演示曲目，由应用界面测试离屏生成。
 
-**项目状态**　技术验证版。macOS、Windows、Linux、iOS 和 Android 共用 Flutter 界面与 Rust 曲库核心。平台账号、桌面集成与插件的支持范围因系统而异。当前提供源码构建说明，私有更新需要单独配置。
+**项目状态**　技术验证版。macOS、Windows、Linux、iOS 和 Android 共用 Flutter 界面与 Rust 曲库核心。平台账号、桌面集成与插件的支持范围因系统而异。[下载 macOS 通用版](https://github.com/qylazy/XLMusic/releases/latest)。解压 ZIP 并将 XLMusic 拖入「应用程序」。旧私有测试版请手动升级一次，之后可在应用内更新。
 
 ## 可以做什么
 
@@ -94,7 +94,7 @@ Rust 桥接入口位于 [crates/core/src/api](crates/core/src/api/mod.rs)。修�
 
 ## 参与项目
 
-先看[架构说明](docs/architecture.md)和[贡献指南](CONTRIBUTING.md)。普通问题请附复现步骤，涉及凭据、隐私或漏洞时请按[安全反馈](SECURITY.md)处理。维护者可参考 [macOS 构建](docs/macos-release.md)和[私有更新](docs/private-releases.md)。
+先看[架构说明](docs/architecture.md)和[贡献指南](CONTRIBUTING.md)。普通问题请附复现步骤，涉及凭据、隐私或漏洞时请按[安全反馈](SECURITY.md)处理。维护者可参考 [macOS 构建](docs/macos-release.md)和[应用内更新](docs/releases.md)。
 
 ## 许可与致谢
 

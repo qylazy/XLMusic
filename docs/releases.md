@@ -1,17 +1,10 @@
-# XLMusic 私有 macOS 更新
+# macOS 公开发布与应用内更新
 
-`scripts/xl-release` 用于 `qylazy/XLMusic` 的私有 GitHub Releases。初次安装需手动装入已配置公钥且内含 Sparkle 2.11.0 的应用。之后可从应用内检查并安装新包。Mac 的应用代码签名与更新包 Ed25519 签名各自独立，需分别通过校验。
+官方构建读取 [qylazy/XLMusic 的最新正式版](https://github.com/qylazy/XLMusic/releases/latest)，无需令牌。测试版、草稿和未经签名验证的版本不会触发安装。旧私有测试版请手动安装一次公开版。已停用自动检查的用户会保留该选择，旧令牌不会用于公开下载。
 
-命令在仓库根目录执行。准备好 Python 3.9 或更新版本、Xcode 命令行工具、Rust 和项目依赖。本地命令用 `cargo build --release --locked --offline` 编译签名工具。依赖未缓存时先在可信的开发环境执行 `cargo fetch --locked`。只在手动发布时需要已登录的 GitHub CLI，账号必须有目标私有仓库的发布权限。
+在「设置 → 关于与更新」手动检查或调整自动检查。默认每 24 小时检查一次，到期后启动约 15 秒检查。网络错误或限流时，应用运行期间一小时后重试。发现新版本只通知，点击「下载并安装」才会重新核对签名清单和资产，再交给 Sparkle 验签、安装。未配置更新公钥的开发构建只显示版本。
 
-## 播放器里如何使用
-
-1. 首次安装已配置更新的版本后，打开「设置 → 应用管理 → 关于与更新 → 连接私有仓库」。
-2. 点「前往 GitHub 创建」。在 [GitHub 细粒度令牌设置](https://github.com/settings/personal-access-tokens/new) 中选择资源所有者 `qylazy`，仅授权 `XLMusic` 一个仓库，将 [Contents 权限](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) 设为只读。按使用需要设置有效期，将生成的令牌只填入播放器，点「验证并保存」。请勿粘贴到聊天、代码或发布公告。Git 推送密钥和更新签名密钥均不用于读取发布附件。
-3. 播放器在验证仓库访问权限后，才通过 macOS 原生凭据存储保存令牌。私有仓库还没有正式 Release 时会单独提示。之后可以点「管理连接」替换过期令牌，或断开连接并移除本机凭据。
-4. 开启自动检查后，每 24 小时检查一次。超过 24 小时未运行时，在下次启动约 15 秒后检查。关闭开关后仍可手动检查。检查只获取版本和签名清单。点「下载并安装」后会重新核对发行信息，再交给 Sparkle 下载、验签和安装。切换账号、签名失败、取消安装等情形均可回到该页检查状态。
-
-还未连接时不会向私有仓库发送自动检查请求。未配置仓库与公钥的开发版仅显示版本。旧安装版要先手动安装一次含此功能的基线包。本地打包不会在 GitHub 上创建 Release。
+发布需准备 macOS、Xcode、Flutter、Rust、Python 3.9+ 及 Developer ID Application 证书。下列命令从仓库根目录执行。维护者可用 GitHub 网页或已登录的 GitHub CLI 上传附件。
 
 ## 1. 首次设置
 
@@ -24,7 +17,7 @@ scripts/xl-release setup
 | 文件 | 用途 |
 | --- | --- |
 | `~/Library/Application Support/XLMusic-Release/ed25519.seed` | 标准 Base64 编码的私有种子。目录权限 `0700`，文件权限 `0600`，仅放在工作区外。 |
-| `~/Library/Application Support/XLMusic-Release/defines.json` | Flutter 构建参数，包含 `XL_GITHUB_REPO`、`XL_UPDATE_PUBLIC_KEY`、`XL_GITHUB_PRIVATE: true`。 |
+| `~/Library/Application Support/XLMusic-Release/defines.json` | Flutter 构建参数，包含 `XL_GITHUB_REPO`、`XL_UPDATE_PUBLIC_KEY`、`XL_GITHUB_PRIVATE: false`。 |
 | `apps/xl_music/macos/Flutter/XLUpdates.xcconfig` | Xcode 的 `XLMUSIC_UPDATE_PUBLIC_KEY`，编译后对应应用 `Info.plist` 的 `SUPublicEDKey`。 |
 
 Flutter 和 Sparkle 使用完全相同的 32 字节公钥。标准 Base64 保留末尾的 `=`。生成 xcconfig 时，每个 `/` 都写成 `/$()`，防止连续的 `//` 被当成注释。Xcode 展开变量后应恢复原始值。`defines.json` 和 `XL_RELEASE_PUBLIC_KEY` 始终使用未转义的 Base64。
@@ -41,31 +34,39 @@ scripts/xl-release configure
 
 ## 2. 构建并打包
 
-每次发布同时递增三段式版本号与正整数构建号，保持 `apps/xl_music/pubspec.yaml`、应用内版本和构建产物一致。例如从 `0.4.4+17` 升至 `0.5.0+18`。更新比较使用 SemVer，单独递增 `+17` 部分不会触发新版提示。
+将 `NOTARY_PROFILE` 设置为本机公证配置名，并按实际版本调整公告路径。
+
+每次发布同时递增三段式版本号与正整数构建号，保持 `apps/xl_music/pubspec.yaml`、应用内版本和构建产物一致。例如从 `0.5.0+18` 升至 `0.5.1+19`。更新比较使用 SemVer，单独递增 `+18` 部分不会触发新版提示。
 
 ```bash
 release_home="$HOME/Library/Application Support/XLMusic-Release"
-scripts/xl build macos --release --no-pub \
+XLMUSIC_DISTRIBUTION=1 scripts/xl build macos --release --no-pub \
   --dart-define-from-file="$release_home/defines.json"
 
 app="apps/xl_music/build/macos/Build/Products/Release/XLMusic.app"
 scripts/verify-macos.sh "$app"
-scripts/xl-release pack "$app"
+ditto -c -k --keepParent "$app" "$release_home/notary.zip"
+xcrun notarytool submit "$release_home/notary.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+# 仅在 Apple 返回 Accepted 后继续
+xcrun stapler staple "$app"
+xcrun stapler validate "$app"
+spctl --assess --type execute "$app"
+scripts/xl-release pack "$app" --notes docs/releases/0.5.1.md
 ```
 
 默认目录下已同时生成 `XLUpdates.xcconfig` 和 `defines.json` 时，`scripts/xl build macos --release` 会自动加载公开配置。显式指定 `--dart-define-from-file`、仓库或公钥时，使用传入的值。直接用 Flutter 命令时需显式传入配置。
 
 `scripts/verify-macos.sh` 是项目的 Universal 构建检查，覆盖辅助程序、架构、签名与授权配置。完成所需的代码签名和公证流程后再打包。`pack` 不修改输入应用，不负责申请证书、重签名或公证。
 
-`pack` 会比对版本、构建号、应用标识、内置公钥和 Sparkle 2.11.0 安装服务，检查主程序架构及嵌套代码签名。随后通过 `ditto -c -k --sequesterRsrc --keepParent` 保留应用根目录打包，对 ZIP 和清单签名，在临时目录验签、解包并重新核对应用。可选 `--notes FILE` 指定 UTF-8 公告，`--output DIR` 指定独立输出目录。默认目录为 `dist/private-releases/v<版本号>/`。相同版本可在发布前重复打包，本地同名 ZIP 和清单会在校验成功后替换。
+`pack` 会比对版本、构建号、应用标识、内置公钥和 Sparkle 2.11.0 安装服务，检查主程序架构及嵌套代码签名。随后通过 `ditto -c -k --sequesterRsrc --keepParent` 保留应用根目录打包，对 ZIP 和清单签名，在临时目录验签、解包并重新核对应用。可选 `--notes FILE` 指定 UTF-8 公告，`--output DIR` 指定独立输出目录。默认目录为 `dist/releases/v<版本号>/`。相同版本可在发布前重复打包，本地同名 ZIP 和清单会在校验成功后替换。
 
-以 `0.5.0+18` Universal 构建为例，产物为 `xlmusic-update.json` 和 `XLMusic-0.5.0-18-macos-universal.zip`。清单的 `macos-arm64` 和 `macos-x64` 两条记录复用同一份 ZIP。无需上传两次。请保留生成的文件名和原始字节，别在签名后重新压缩。
+以 `0.5.1+19` Universal 构建为例，产物为 `xlmusic-update.json` 和 `XLMusic-0.5.1-19-macos-universal.zip`。清单的 `macos-arm64` 和 `macos-x64` 两条记录复用同一份 ZIP。无需上传两次。请保留生成的文件名和原始字节，别在签名后重新压缩。
 
 ## 3. 独立复核
 
 ```bash
 version=$(awk '$1 == "version:" {split($2, v, "+"); print v[1]}' apps/xl_music/pubspec.yaml)
-dir="dist/private-releases/v$version"
+dir="dist/releases/v$version"
 scripts/xl-release verify "$dir"
 ```
 
@@ -79,26 +80,27 @@ scripts/xl-release verify "$dir"
 app="$PWD/apps/xl_music/build/macos/Build/Products/Release/XLMusic.app"
 scripts/test-macos-helpers.sh "$app"
 export XL_TEST_BUNDLE_DIR="$app/Contents/MacOS"
-export XL_TEST_PRIVATE_RELEASE_DIR="$PWD/$dir"
+export XL_TEST_RELEASE_DIR="$PWD/$dir"
 (
   cd apps/xl_music
   flutter test --no-pub --dart-define-from-file="$HOME/Library/Application Support/XLMusic-Release/defines.json" \
     test/updates_test.dart test/update_controller_test.dart
 )
-unset XL_TEST_BUNDLE_DIR XL_TEST_PRIVATE_RELEASE_DIR
+# 发布后可在应用目录用相同的 flutter test 参数运行 tool/public_update_test.dart，匿名下载并核验最新安装包，不启动安装。
+unset XL_TEST_BUNDLE_DIR XL_TEST_RELEASE_DIR
 ```
 
 Mac 版的 `xl-source-worker` 签有沙箱继承权限。请使用上述宿主验证打包的程序。直接从没有沙箱的 Flutter 测试进程启动此文件会被系统拒绝。常规插件单元测试通过 `scripts/xl check` 构建并使用调试版子进程。
 
 ## 4. 显式发布
 
-确认目标版本、公告、Git 提交和签名后再执行以下命令。示例假设当前提交已推送到该私有仓库，且与构建内容一致。命令不会替你提交或推送代码。
+确认目标版本、公告、Git 提交和签名后再执行以下命令。示例假设当前提交已推送到该公开仓库，且与构建内容一致。命令不会替你提交或推送代码。
 
 ```bash
 scripts/xl-release publish "$dir" --commit "$(git rev-parse HEAD)" --confirm
 ```
 
-只有此子命令在显式确认后才使用 `gh`。它会先做本地复核，再检查远端仓库仍为私有，随后创建 `v<版本号>` 的最新正式 Release，上传清单和对应 ZIP。已有同名 Release 时不会强行替换。对已发布版本的修复应递增版本并重新构建。发布完成后在有权限的测试账号上用上一版应用验证更新。
+只有此子命令在显式确认后才使用 `gh`。它会先做本地复核，再检查远端仓库已公开，随后创建 `v<版本号>` 的最新正式 Release，上传清单和对应 ZIP。已有同名 Release 时不会强行替换。对已发布版本的修复应递增版本并重新构建。发布完成后在无需登录的环境中用上一版应用验证更新。
 
 ## Rust 协议和 CI
 

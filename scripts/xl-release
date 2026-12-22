@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare private XLMusic Mac updates. Only 'publish --confirm' uses GitHub."""
+"""Prepare public XLMusic Mac updates. Only 'publish --confirm' uses GitHub."""
 import argparse
 import base64
 import json
@@ -89,11 +89,11 @@ def configuration(args, signer):
         seed = read_seed(seed_path)
     public = run(signer, "--public-key", data=seed).decode().strip()
     require(len(base64.b64decode(public, validate=True)) == 32, "发布公钥无效")
-    config = {"XL_GITHUB_REPO": REPO, "XL_UPDATE_PUBLIC_KEY": public, "XL_GITHUB_PRIVATE": True}
+    config = {"XL_GITHUB_REPO": REPO, "XL_UPDATE_PUBLIC_KEY": public, "XL_GITHUB_PRIVATE": False}
     xcconfig = "XLMUSIC_UPDATE_PUBLIC_KEY = " + public.replace("/", "/$()") + "\n"
     if args.command == "pack":
         local = json.loads(defines.read_bytes())
-        require(local == config and local["XL_GITHUB_PRIVATE"] is True and
+        require(local == config and local["XL_GITHUB_PRIVATE"] is False and
                 args.xcconfig.read_text() == xcconfig,
                 "本机配置与密钥不匹配，请执行 configure 并重新构建")
         return public, seed
@@ -114,7 +114,7 @@ def trusted_key(args):
     if public is None:
         config = json.loads((args.home / "defines.json").read_bytes())
         require(isinstance(config, dict) and config.get("XL_GITHUB_REPO") == REPO and
-                config.get("XL_GITHUB_PRIVATE") is True,
+                config.get("XL_GITHUB_PRIVATE") is False,
                 "发布仓库配置无效")
         public = config["XL_UPDATE_PUBLIC_KEY"]
     require(isinstance(public, str) and len(base64.b64decode(public, validate=True)) == 32,
@@ -170,7 +170,7 @@ def verify(folder, signer, public):
     release = json.loads(run(signer, "--verify", REPO, manifest, XL_RELEASE_PUBLIC_KEY=public))
     assets = release["assets"]
     require(all(item.get("sparkle") and item["target"] in TARGETS.values() for item in assets),
-            "此命令只校验带 Sparkle 签名的 Mac 私有发布包")
+            "此命令只校验带 Sparkle 签名的 Mac 公开发布包")
     require(len({item["name"] for item in assets}) == 1, "每次发布只能包含一个 Mac ZIP")
     archive = folder / assets[0]["name"]
     with tempfile.TemporaryDirectory(prefix="xlmusic-check-") as extracted:
@@ -191,7 +191,7 @@ def make_release(args, signer):
     version, build, targets = bundle_info(app, public)
     expected = re.search(r"^version:\s*(\S+)", (APP / "pubspec.yaml").read_text(), re.MULTILINE)
     require(expected and expected[1] == f"{version}+{build}", "版本或构建号与 pubspec.yaml 不符")
-    folder = (args.output or ROOT / "dist/private-releases" / f"v{version}").resolve()
+    folder = (args.output or ROOT / "dist/releases" / f"v{version}").resolve()
     for protected in (app.resolve(), args.home.resolve()):
         require(not folder.is_relative_to(protected), "输出目录不能位于应用或密钥目录中")
     notes = f"XLMusic {version} ({build})"
@@ -223,7 +223,7 @@ def publish(folder, release, commit):
     require(gh, "请先安装并登录 GitHub CLI")
     env = dict(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
     private = run(gh, "repo", "view", REPO, "--json", "isPrivate", "--jq", ".isPrivate", **env)
-    require(private.strip() == b"true", "未能确认远端仓库仍为私有，已停止")
+    require(private.strip() == b"false", "未能确认远端仓库已公开，已停止")
     tag = f'v{release["version"]}'
     result = run(gh, "release", "create", tag, "--repo", REPO, "--target", commit,
                  "--title", f"XLMusic {tag}", "--latest", "--notes-file", "-",
@@ -244,17 +244,17 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup", help="首次生成发布密钥和公开构建配置")
     sub.add_parser("configure", help="使用已有密钥重新生成公开构建配置")
-    pack = sub.add_parser("pack", help="从已签名的 XLMusic.app 生成和验证私有更新包")
+    pack = sub.add_parser("pack", help="从已签名的 XLMusic.app 生成和验证公开更新包")
     pack.add_argument("app", type=Path)
     pack.add_argument("--output", type=Path)
     pack.add_argument("--notes", type=Path)
     for name in ("verify", "publish"):
         command = sub.add_parser(name, allow_abbrev=False,
-                                 help="离线校验" if name == "verify" else "手动发布到私有仓库")
+                                 help="离线校验" if name == "verify" else "手动发布到公开仓库")
         command.add_argument("directory", type=Path)
         if name == "publish":
             command.add_argument("--confirm", action="store_true", required=True)
-            command.add_argument("--commit", required=True, help="已推送到私有仓库的完整提交 SHA")
+            command.add_argument("--commit", required=True, help="已推送到公开仓库的完整提交 SHA")
     args = parser.parse_args()
     if args.command == "publish":
         require(re.fullmatch(r"[0-9a-f]{40}", args.commit), "请提供完整提交 SHA")

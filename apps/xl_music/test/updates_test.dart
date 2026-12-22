@@ -28,7 +28,7 @@ Future<String> _fetch(List<_Response> responses) async {
 void main() {
   _privateUpdateTests();
   test('the displayed version and app manifest match the macOS release', () {
-    const releaseVersion = '0.5.0+18';
+    const releaseVersion = '0.5.1+19';
     final workspaceManifest = File('apps/xl_music/pubspec.yaml');
     final manifest = workspaceManifest.existsSync()
         ? workspaceManifest
@@ -213,7 +213,7 @@ const _testKey = 'wTtAp/zOeEeuCE4Lt2N1i1IEgUoYZ5UbSiSLjlq90sI=';
 final _token = 'github_pat_${List.filled(35, 'M').join()}';
 
 GitHubReleaseFeed _feed({
-  String current = '0.5.0+18',
+  String current = '0.5.1+19',
   String target = 'macos-arm64',
 }) => GitHubReleaseFeed(
   repository: _repository,
@@ -383,11 +383,11 @@ void _privateUpdateTests() {
           await initializeBundledCore(executableDirectory: Directory(bundle));
         }
       });
-      final directory = Platform.environment['XL_TEST_PRIVATE_RELEASE_DIR'];
+      final directory = Platform.environment['XL_TEST_RELEASE_DIR'];
       if (directory != null) {
-        test('built player verifies the staged private release with offline GitHub replies', () async {
+        test('built player verifies the staged public release with offline GitHub replies', () async {
           expect(Updates.repo, _repository);
-          expect(Updates.private, isTrue);
+          expect(Updates.private, isFalse);
           expect(Updates.configured, isTrue);
           final bytes = await File('$directory/xlmusic-update.json')
               .readAsBytes();
@@ -423,22 +423,28 @@ void _privateUpdateTests() {
           for (final raw in files) {
             final target = raw['target'] as String;
             final before = GitHubReleaseFeed(
-              current: '0.4.4+17',
+              current: '0.5.0+18',
               target: target,
             );
             final pending = await _mockHub(
               responses(),
-              () => before.latest(_token),
+              () => before.latest(null),
             );
             expect('${pending!.version}+${pending.build}', Updates.version);
             expect(pending.name, name);
             expect(pending.notes, isNotEmpty);
             expect(pending.length, length);
             final args = await _mockHub(
-              responses(),
-              () => before.installer(pending, _token),
+              [...responses(), _Response.redirect('https://release-assets.githubusercontent.com/test?sig=test')],
+              () => before.installer(pending, null),
+              inspect: (client) {
+                for (final (_, request) in client.requests) {
+                  expect(request.headers.value(HttpHeaders.authorizationHeader), isNull);
+                }
+              },
             );
-            expect(args['assetId'], 717);
+            expect(args['url'], 'https://release-assets.githubusercontent.com/test?sig=test');
+            expect(args.containsKey('assetId'), isFalse);
             expect(args['signature'], raw['sparkle']['signature']);
             expect(
               await _mockHub(

@@ -27,6 +27,6 @@ printf '%s' "$XL_RELEASE_SEED" | target/debug/examples/sign_release \
 
 清单外层包含 `payload` 字符串和 `signature`。签名覆盖 `XLMusic/manifest/v1\n` 加原始 payload 的 UTF-8 字节。payload 内的每个安装包另有独立签名，覆盖 `XLMusic/package/v1\n` 加 64 位小写十六进制 SHA-256 文本。两个前缀末尾均为单个 LF，签名均为标准 Base64。签名工具在输出前会使用预设公钥逐平台复核。
 
-## Mac 私有发布
+## Mac 公开发布
 
-[私有发布指南](../../docs/private-releases.md) 包含密钥初始化、Flutter 和 Xcode 配置、Sparkle 2.11.0 打包、离线验签与显式发布步骤。设置正整数 `XL_RELEASE_BUILD` 时，签名器为 Mac 资产附加构建号、字节数和直接覆盖整个 ZIP 的 Ed25519 签名。客户端可通过 `Update::sparkle()` 读取已验证清单中的附加信息。旧清单继续使用已有校验流程。
+[公开发布指南](../../docs/releases.md) 包含密钥初始化、Flutter 和 Xcode 配置、Sparkle 2.11.0 打包、离线验签与显式发布步骤。设置正整数 `XL_RELEASE_BUILD` 时，签名器为 Mac 资产附加构建号、字节数和直接覆盖整个 ZIP 的 Ed25519 签名。客户端可通过 `Update::sparkle()` 读取已验证清单中的附加信息。旧清单继续使用已有校验流程。

@@ -1,8 +1,8 @@
 # XLMusic macOS 发布流程
 
-## 0.5.0 私有更新基线
+## 0.5.1 应用内更新基线
 
-本地构建为 `0.5.0+18`。首次从旧版升级需要安装已签名的 `XLMusic-0.5.0-18-macos-universal.zip` 中的应用。以后的版本通过私有 GitHub Releases 分发，播放器会验证清单与安装包签名。详见[私有发布与安装](private-releases.md)和[本版说明](releases/0.5.0.md)。
+本地构建为 `0.5.1+19`。首次从旧版升级需要安装已签名的 `XLMusic-0.5.1-19-macos-universal.zip` 中的应用。以后的版本通过公开 GitHub Releases 分发，播放器会验证清单与安装包签名。详见[公开发布与安装](releases.md)和[本版说明](releases/0.5.1.md)。
 
 ## 0.4.4 瓷白 XL 唱片图标
 

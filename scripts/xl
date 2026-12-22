@@ -82,7 +82,12 @@ case "${1:-help}" in
         fi
         config=$(mktemp "${TMPDIR:-/tmp}/xlmusic-signing.XXXXXX")
         trap 'rm -f -- "$config"' EXIT
-        printf 'CODE_SIGN_IDENTITY = %s\nCODE_SIGN_STYLE = Manual\nOTHER_CODE_SIGN_FLAGS = --timestamp=none\n' "$identity" > "$config"
+        timestamp=--timestamp=none
+        if [[ "${XLMUSIC_DISTRIBUTION:-0}" == 1 ]]; then
+          timestamp=--timestamp
+          printf 'ENABLE_HARDENED_RUNTIME = YES\n' > "$config"
+        fi
+        printf 'CODE_SIGN_IDENTITY = %s\nCODE_SIGN_STYLE = Manual\nOTHER_CODE_SIGN_FLAGS = %s\n' "$identity" "$timestamp" >> "$config"
         export XCODE_XCCONFIG_FILE="$config"
         flutter "$@"
         exit
