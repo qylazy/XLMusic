@@ -42,6 +42,7 @@ _TrackAuthorization _authorizePlayback(Map<String, dynamic> body, String id) {
         ],
       }
       when _id(songId) == id && _id(privilegeId) == id && duration > 0) {
+    if (status == -200 && bitrate == 0) throw qrStreamVersionUnavailable;
     if (status < 0 || bitrate <= 0) throw qrStreamNotAuthorized;
 
     var maxBitrate = bitrate;

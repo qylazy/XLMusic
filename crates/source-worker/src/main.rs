@@ -7,7 +7,8 @@ use std::io::{self, Read, Write};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use xl_plugin_runtime::{
-    CatalogRequest, ClassifyRequest, catalog, classify, describe, inspect, resolve_track,
+    Candidate, CatalogRequest, ClassifyRequest, catalog, classify, describe, inspect, rank,
+    resolve_track,
 };
 
 const MAX_BYTES: usize = 540 * 1024;
@@ -30,6 +31,10 @@ enum Request {
         package: String,
         #[serde(flatten)]
         request: ClassifyRequest,
+    },
+    Rank {
+        package: String,
+        candidates: Vec<Candidate>,
     },
     Resolve {
         package: String,
@@ -71,6 +76,10 @@ fn run() -> Result<Value, String> {
         _ => {}
     }
     match request {
+        Request::Rank {
+            package,
+            candidates,
+        } => rank(&package, &candidates),
         Request::Inspect { package } => Ok(json!(inspect(&package)?)),
         Request::Describe { package } => describe(&package),
         Request::Classify { package, request } => classify(&package, &request),

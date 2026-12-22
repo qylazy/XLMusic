@@ -14,6 +14,16 @@ typedef _PlaybackSnapshot = ({
   _PlaybackCursor cursor,
 });
 
+// Keep original row numbers until both file access and account checks finish.
+// Duplicate tracks are distinct occurrences, including in the play-next list.
+typedef _StoredPlayback = ({
+  List<LibraryTrack?> local,
+  Map<int, Object?> cloud,
+  Set<String> sources,
+  _PlaybackCursor cursor,
+  String? generation,
+});
+
 class _PlaybackStore {
   _PlaybackStore(Directory root)
     : file = File(p.join(root.path, 'playback.json')),
@@ -22,14 +32,18 @@ class _PlaybackStore {
   final File file;
   final File cursorFile;
   static final _generationPattern = RegExp(r'^[0-9a-f]{32}$');
-  ({List<LibraryTrack> tracks, String generation})? _saved;
+  ({List<LibraryTrack> tracks, String generation, List<int>? originalIndices})?
+  _saved;
   ({_PlaybackSnapshot snapshot, bool full})? _pending;
   Future<void>? _writing;
 
-  Future<_PlaybackSnapshot?> read() async {
+  Future<_StoredPlayback?> read() async {
     try {
       final data = jsonDecode(await file.readAsString());
-      if (data is! Map<String, dynamic> || data['version'] != 1) return null;
+      if (data is! Map<String, dynamic> ||
+          !(data['version'] == 1 || data['version'] == 2)) {
+        return null;
+      }
       final rows = data['tracks'] as List<dynamic>;
       final baseNext = data['next'] as List<dynamic>? ?? const [];
       final value = data['generation'];
@@ -39,52 +53,50 @@ class _PlaybackStore {
       final state = generation == null
           ? data
           : await _readCursor(generation, rows.length, baseNext) ?? data;
-      final tracks = <LibraryTrack>[];
-      final indexMap = <int, int>{};
-      final oldIndex = (state['index'] as int? ?? 0).clamp(0, rows.length);
-      int? selected;
+      final local = List<LibraryTrack?>.filled(rows.length, null);
+      final cloud = <int, Object?>{};
+      final sources = <String>{};
       // Limit simultaneous stat calls for a large queue.
       const batchSize = 128;
       for (var start = 0; start < rows.length; start += batchSize) {
         final end = min(start + batchSize, rows.length);
-        final batch = await Future.wait([
-          for (var i = start; i < end; i++) _restoreTrack(rows[i]),
-        ]);
-        for (var i = 0; i < batch.length; i++) {
-          final track = batch[i];
-          if (track == null) continue;
-          final original = start + i;
-          if (original >= oldIndex) selected ??= tracks.length;
-          indexMap[original] = tracks.length;
-          tracks.add(track);
+        final batch = <Future<void>>[];
+        for (var i = start; i < end; i++) {
+          final row = rows[i];
+          if (data['version'] == 2 && row is Map && row.containsKey('cloud')) {
+            cloud[i] = row['cloud'];
+            if (row['cloud'] case {'platform': String name}) sources.add(name);
+          } else {
+            batch.add(
+              _restoreTrack(row).then((track) {
+                local[i] = track;
+              }),
+            );
+          }
         }
+        await Future.wait(batch);
       }
-      final savedVolume = state['volume'] as num? ?? 100;
-      final restoredSelection = indexMap.containsKey(oldIndex);
-      final restoredTracks = List<LibraryTrack>.unmodifiable(tracks);
-      final cursor = (
-        index: selected ?? max(0, tracks.length - 1),
-        next: [
-          for (final row in (state['next'] as List<dynamic>? ?? const []))
-            if (indexMap[row] case final int mapped) mapped,
-        ],
-        mode: PlayMode.values.asNameMap()[state['mode']] ?? PlayMode.sequential,
-        volume: savedVolume.toDouble().clamp(0.0, 100.0),
-        duration: Duration(
-          milliseconds: restoredSelection
-              ? max(0, state['durationMs'] as int? ?? 0)
-              : 0,
-        ),
-        position: Duration(
-          milliseconds: restoredSelection
-              ? max(0, state['positionMs'] as int? ?? 0)
-              : 0,
+      return (
+        local: local,
+        cloud: cloud,
+        sources: sources,
+        generation: generation,
+        cursor: (
+          index: state['index'] as int? ?? 0,
+          next: (state['next'] as List<dynamic>? ?? const [])
+              .whereType<int>()
+              .toList(),
+          mode:
+              PlayMode.values.asNameMap()[state['mode']] ?? PlayMode.sequential,
+          volume: (state['volume'] as num? ?? 100).toDouble().clamp(0.0, 100.0),
+          duration: Duration(
+            milliseconds: max(0, state['durationMs'] as int? ?? 0),
+          ),
+          position: Duration(
+            milliseconds: max(0, state['positionMs'] as int? ?? 0),
+          ),
         ),
       );
-      if (generation != null && tracks.length == rows.length) {
-        _saved = (tracks: restoredTracks, generation: generation);
-      }
-      return (tracks: restoredTracks, cursor: cursor);
     } on FileSystemException {
       return null;
     } on FormatException {
@@ -92,6 +104,54 @@ class _PlaybackStore {
     } on TypeError {
       return null;
     }
+  }
+
+  ({List<LibraryTrack> tracks, _PlaybackCursor cursor, bool selectionFound})
+  resolve(
+    _StoredPlayback saved,
+    TransientTrack? Function(Object?)? resolveCloud,
+  ) {
+    final tracks = <LibraryTrack>[];
+    final indices = <int, int>{};
+    final cursor = saved.cursor;
+    int? selected;
+    for (var i = 0; i < saved.local.length; i++) {
+      final track =
+          saved.local[i] ??
+          (saved.cloud.containsKey(i)
+              ? resolveCloud?.call(saved.cloud[i])
+              : null);
+      if (track == null) continue;
+      if (i >= cursor.index) selected ??= tracks.length;
+      indices[i] = tracks.length;
+      tracks.add(track);
+    }
+    final restored = List<LibraryTrack>.unmodifiable(tracks);
+    final generation = saved.generation;
+    if (generation != null) {
+      // A volume or progress update must not permanently remove songs on
+      // an offline drive or a temporarily unavailable music service.
+      _saved = (
+        tracks: restored,
+        generation: generation,
+        originalIndices: tracks.length == saved.local.length
+            ? null
+            : indices.keys.toList(),
+      );
+    }
+    final present = indices.containsKey(cursor.index);
+    return (
+      tracks: restored,
+      cursor: (
+        index: selected ?? max(0, tracks.length - 1),
+        next: [for (final n in cursor.next) ?indices[n]],
+        mode: cursor.mode,
+        volume: cursor.volume,
+        duration: present ? cursor.duration : Duration.zero,
+        position: present ? cursor.position : Duration.zero,
+      ),
+      selectionFound: present,
+    );
   }
 
   Future<Map<String, dynamic>?> _readCursor(
@@ -184,16 +244,20 @@ class _PlaybackStore {
         _pending = null;
         try {
           final saved = _saved;
-          if (full ||
-              saved == null ||
-              !identical(snapshot.tracks, saved.tracks)) {
+          if (saved == null ||
+              !identical(snapshot.tracks, saved.tracks) ||
+              (full && saved.originalIndices == null)) {
             final random = Random.secure();
             final generation = [
               for (var i = 0; i < 16; i++)
                 random.nextInt(256).toRadixString(16).padLeft(2, '0'),
             ].join();
             await _writePlaybackSnapshot(file.path, generation, snapshot);
-            _saved = (tracks: snapshot.tracks, generation: generation);
+            _saved = (
+              tracks: snapshot.tracks,
+              generation: generation,
+              originalIndices: null,
+            );
             // A leftover cursor is already invalid after the full commit.
             try {
               await cursorFile.delete();
@@ -203,7 +267,13 @@ class _PlaybackStore {
           } else {
             await _replacePlaybackFile(
               cursorFile.path,
-              jsonEncode(_cursorJson(saved.generation, snapshot.cursor)),
+              jsonEncode(
+                _cursorJson(
+                  saved.generation,
+                  snapshot.cursor,
+                  saved.originalIndices,
+                ),
+              ),
             );
           }
         } on FileSystemException catch (error) {
@@ -216,11 +286,17 @@ class _PlaybackStore {
   }
 }
 
-Map<String, Object> _cursorJson(String generation, _PlaybackCursor data) => {
+Map<String, Object> _cursorJson(
+  String generation,
+  _PlaybackCursor data, [
+  List<int>? original,
+]) => {
   'version': 1,
   'generation': generation,
-  'index': data.index,
-  'next': data.next,
+  'index': original?[data.index] ?? data.index,
+  'next': original == null
+      ? data.next
+      : [for (final i in data.next) original[i]],
   'mode': data.mode.name,
   'volume': data.volume,
   'durationMs': data.duration.inMilliseconds,
@@ -231,20 +307,53 @@ Future<void> _writePlaybackSnapshot(
   String path,
   String generation,
   _PlaybackSnapshot snapshot,
+) {
+  // No transient track may cross the isolate boundary. Its resolver closes
+  // over the live player, login session and private download location.
+  final rows = <Object>[];
+  var mixed = false;
+  for (final track in snapshot.tracks) {
+    if (track is TransientTrack) {
+      mixed = true;
+      final row = track.musicRow;
+      final account = track.historyAccount;
+      // A gap preserves the cursor even if an item has no stable identity.
+      rows.add({
+        'cloud': row == null || account == null
+            ? null
+            : cloudTrackReference(row, account, track.durationMs),
+      });
+    } else {
+      rows.add(track);
+    }
+  }
+  return _writeRows(path, generation, snapshot.cursor, rows, mixed);
+}
+
+Future<void> _writeRows(
+  String path,
+  String generation,
+  _PlaybackCursor cursor,
+  List<Object> rows,
+  bool mixed,
 ) => Isolate.run(
   () => _replacePlaybackFile(
     path,
     jsonEncode({
-      ..._cursorJson(generation, snapshot.cursor),
+      ..._cursorJson(generation, cursor),
+      if (mixed) 'version': 2,
       'tracks': [
-        for (final track in snapshot.tracks)
-          {
-            'path': track.path,
-            'title': track.title,
-            'artist': track.artist,
-            'album': track.album,
-            'durationMs': track.durationMs,
-          },
+        for (final track in rows)
+          if (track is LibraryTrack)
+            {
+              'path': track.path,
+              'title': track.title,
+              'artist': track.artist,
+              'album': track.album,
+              'durationMs': track.durationMs,
+            }
+          else
+            track,
       ],
     }),
   ),

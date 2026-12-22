@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'accounts/models.dart' show MusicPlatform;
+import 'cloud_track_reference.dart';
 import 'diagnostic_log.dart';
 import 'mac_audio_fallback.dart';
 import 'unified_music.dart';
@@ -23,6 +24,34 @@ part 'playback_store.dart';
 part 'playback_transition.dart';
 
 enum PlayMode { sequential, shuffle, repeatAll, repeatOne }
+
+/// What ended the foreground listen. A normal pause is not an end.
+enum PlaybackEndReason {
+  skipped,
+  replaced,
+  completed,
+  failed,
+  interrupted,
+  removed,
+}
+
+typedef PlaybackEnd = ({LibraryTrack track, PlaybackEndReason reason});
+
+/// Owns only the untouched tail of one append. Undo never starts playback.
+final class QueueAppend {
+  QueueAppend._(this.tracks, this._undo, this._ownsTail);
+
+  final List<LibraryTrack> tracks;
+  Future<int> Function()? _undo;
+  final bool Function() _ownsTail;
+  bool get canUndo => _undo != null && _ownsTail();
+
+  Future<int> undo() async {
+    final action = _undo;
+    _undo = null;
+    return action == null ? 0 : await action();
+  }
+}
 
 /// A cloud queue row exposes display metadata and a session-only handle.
 /// The resolver transfers ownership of its temporary file to the deck.
@@ -87,6 +116,7 @@ abstract class Deck extends ChangeNotifier {
   int index = 0;
   bool playing = false;
   bool fadePlayback = false;
+  bool skipOnFailure = false;
   bool smartTransition = false;
   int transitionSeconds = 4;
   double volume = 100;
@@ -94,8 +124,31 @@ abstract class Deck extends ChangeNotifier {
   Duration duration = Duration.zero;
   final position = ValueNotifier(Duration.zero);
   final errors = StreamController<String>.broadcast();
+  final _ends = StreamController<PlaybackEnd>.broadcast(sync: true);
+
+  /// Before listeners see a new selection, give them the old listen's outcome.
+  Stream<PlaybackEnd> get ends => _ends.stream;
+  bool get seeking => false;
+
+  @protected
+  void reportEnd(LibraryTrack track, PlaybackEndReason reason) {
+    if (!_ends.isClosed) _ends.add((track: track, reason: reason));
+  }
+
   LibraryTrack? get current =>
       index >= 0 && index < tracks.length ? tracks[index] : null;
+
+  /// Preview natural playback without advancing the queue.
+  LibraryTrack? get upcomingTrack {
+    if (current == null ||
+        mode == PlayMode.shuffle ||
+        mode == PlayMode.repeatOne) {
+      return null;
+    }
+    if (index + 1 < tracks.length) return tracks[index + 1];
+    return mode == PlayMode.repeatAll ? tracks.first : null;
+  }
+
   Future<void> open(List<LibraryTrack> items, int start);
   Future<void> toggle();
   Future<void> jump(int index);
@@ -117,6 +170,39 @@ abstract class Deck extends ChangeNotifier {
     queue.insert(queue.isEmpty ? 0 : index + 1, track);
     tracks = List.unmodifiable(queue);
     notifyListeners();
+  }
+
+  /// Extend a running queue without replacing it or consuming "play next".
+  /// A caller doing asynchronous retrieval can also guard its own generation.
+  Future<QueueAppend?> appendTracks(
+    List<LibraryTrack> items, {
+    bool Function()? stillValid,
+    int limit = 1000,
+  }) async {
+    if (_ends.isClosed ||
+        current == null ||
+        tracks.length >= limit ||
+        items.isEmpty ||
+        stillValid?.call() == false) {
+      return null;
+    }
+    final added = List<LibraryTrack>.unmodifiable(
+      items.take(limit - tracks.length),
+    );
+    final start = tracks.length;
+    final updated = tracks = List<LibraryTrack>.unmodifiable([
+      ...tracks,
+      ...added,
+    ]);
+    notifyListeners();
+    return QueueAppend._(added, () async {
+      if (_ends.isClosed || !identical(tracks, updated)) return 0;
+      final keep = max(start, index + 1);
+      if (keep >= tracks.length) return 0;
+      tracks = List.unmodifiable(updated.take(keep));
+      notifyListeners();
+      return updated.length - keep;
+    }, () => identical(tracks, updated) && index + 1 < tracks.length);
   }
 
   /// Moves this queue occurrence directly after the current entry.
@@ -181,6 +267,7 @@ abstract class Deck extends ChangeNotifier {
 
   @override
   void dispose() {
+    _ends.close();
     position.dispose();
     errors.close();
     super.dispose();

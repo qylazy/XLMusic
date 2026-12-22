@@ -150,10 +150,10 @@ class _TransportState extends State<Transport> {
         SizedBox(width: narrow ? 10 : 16),
         Flexible(
           child: AnimatedSwitcher(
-            duration: Motion.duration(context, Motion.normal),
+            duration: Motion.duration(context, Motion.page),
             reverseDuration: Motion.duration(context, Motion.fast),
-            switchInCurve: Motion.easeOut,
-            switchOutCurve: Motion.easeOut.flipped,
+            switchInCurve: Motion.emphasized,
+            switchOutCurve: Curves.easeInCubic,
             layoutBuilder: (currentChild, previousChildren) => Stack(
               alignment: Alignment.centerLeft,
               children: [...previousChildren, ?currentChild],
@@ -165,7 +165,7 @@ class _TransportState extends State<Transport> {
               final slide = Tween<Offset>(
                 begin: Offset(
                   0,
-                  isIncoming ? 0.24 * slideSign : -0.18 * slideSign,
+                  isIncoming ? 0.34 * slideSign : -0.22 * slideSign,
                 ),
                 end: Offset.zero,
               ).animate(animation);
@@ -257,16 +257,14 @@ class NowPlayingControls extends StatelessWidget {
       deck: deck,
       queue: onQueue == null
           ? null
-          : IconButton(
+          : _RightControls(
               key: const ValueKey('now-playing-queue-button'),
-              tooltip: tr(context, '打开播放队列', 'Open playback queue'),
-              style: IconButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: const Size.square(36),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              icon: const Icon(playbackQueueIcon, size: 22),
-              onPressed: onQueue,
+              count: deck.tracks.length,
+              accentColor: context.palette.accent,
+              accentInk: context.palette.accentInk,
+              queueActive: false,
+              onQueue: onQueue!,
+              compact: MediaQuery.sizeOf(context).width < 760,
             ),
     ),
   );
@@ -293,10 +291,10 @@ class _TransportArtwork extends StatelessWidget {
       child: SizedBox.square(
         dimension: size,
         child: AnimatedSwitcher(
-          duration: Motion.duration(context, Motion.normal),
+          duration: Motion.duration(context, Motion.page),
           reverseDuration: Motion.duration(context, Motion.fast),
-          switchInCurve: Motion.easeOut,
-          switchOutCurve: Motion.easeOut.flipped,
+          switchInCurve: Motion.emphasized,
+          switchOutCurve: Curves.easeInCubic,
           transitionBuilder: (child, animation) {
             if (Motion.reduced(context)) return child;
             final incoming = child.key == ValueKey(item?.path);
@@ -304,10 +302,16 @@ class _TransportArtwork extends StatelessWidget {
               opacity: animation,
               child: SlideTransition(
                 position: Tween<Offset>(
-                  begin: Offset(incoming ? .12 * slideDirection : 0, 0),
+                  begin: Offset(incoming ? .18 * slideDirection : 0, 0),
                   end: Offset.zero,
                 ).animate(animation),
-                child: child,
+                child: ScaleTransition(
+                  scale: Tween<double>(
+                    begin: incoming ? .90 : .96,
+                    end: 1.0,
+                  ).animate(animation),
+                  child: child,
+                ),
               ),
             );
           },
@@ -579,12 +583,14 @@ class _TransportButton extends StatefulWidget {
     required this.size,
     required this.child,
     required this.onPressed,
+    this.nudgeX = 0,
   });
 
   final String tooltip;
   final double size;
   final Widget child;
   final VoidCallback? onPressed;
+  final double nudgeX;
 
   @override
   State<_TransportButton> createState() => _TransportButtonState();
@@ -592,11 +598,18 @@ class _TransportButton extends StatefulWidget {
 
 class _TransportButtonState extends State<_TransportButton> {
   bool _hovered = false;
+  int _pulse = 0;
+
+  void _handleTap() {
+    if (widget.nudgeX != 0) setState(() => _pulse++);
+    widget.onPressed?.call();
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     final enabled = widget.onPressed != null;
+    final reduced = Motion.reduced(context);
     return Tooltip(
       message: widget.tooltip,
       child: Semantics(
@@ -605,8 +618,9 @@ class _TransportButtonState extends State<_TransportButton> {
         label: widget.tooltip,
         child: TactilePress(
           enabled: enabled,
-          onTap: widget.onPressed,
-          pressedScale: .96,
+          onTap: enabled ? _handleTap : null,
+          pressedScale: .92,
+          hoverScale: 1.06,
           onHoverChanged: (v) => setState(() => _hovered = v),
           child: AnimatedContainer(
             duration: Motion.duration(context, Motion.fast),
@@ -616,7 +630,108 @@ class _TransportButtonState extends State<_TransportButton> {
               color: p.accent.withValues(alpha: _hovered && enabled ? .16 : 0),
               borderRadius: BorderRadius.circular(11),
             ),
-            child: Center(child: widget.child),
+            child: widget.nudgeX == 0 || reduced
+                ? Center(child: widget.child)
+                : TweenAnimationBuilder<double>(
+                    key: ValueKey(_pulse),
+                    tween: Tween(begin: _pulse == 0 ? 0.0 : 1.0, end: 0.0),
+                    duration: Motion.duration(context, Motion.normal),
+                    curve: Motion.spring,
+                    builder: (_, t, child) => Transform.translate(
+                      offset: Offset(widget.nudgeX * t, 0),
+                      child: child,
+                    ),
+                    child: Center(child: widget.child),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PrimaryPlayButton extends StatefulWidget {
+  const _PrimaryPlayButton({
+    required this.playing,
+    required this.ready,
+    required this.size,
+    required this.onPressed,
+  });
+
+  final bool playing;
+  final bool ready;
+  final double size;
+  final VoidCallback? onPressed;
+
+  @override
+  State<_PrimaryPlayButton> createState() => _PrimaryPlayButtonState();
+}
+
+class _PrimaryPlayButtonState extends State<_PrimaryPlayButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final ready = widget.ready;
+    final playing = widget.playing && ready;
+    final size = widget.size;
+    final bg = !ready
+        ? p.panelMuted
+        : playing
+        ? p.accent
+        : p.ink;
+    final fg = !ready
+        ? p.subtle
+        : playing
+        ? p.onAccent
+        : p.canvas;
+    final radius = playing ? size * .31 : size / 2;
+    final tip = widget.playing ? '暂停' : '播放';
+
+    return Tooltip(
+      message: tip,
+      child: Semantics(
+        button: true,
+        enabled: ready,
+        label: tip,
+        child: TactilePress(
+          enabled: ready,
+          onTap: widget.onPressed,
+          pressedScale: .90,
+          hoverScale: 1.07,
+          borderRadius: BorderRadius.circular(radius),
+          onHoverChanged: (v) => setState(() => _hovered = v),
+          child: AnimatedContainer(
+            duration: Motion.duration(context, Motion.page),
+            curve: Motion.emphasized,
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(radius),
+              boxShadow: !ready
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: playing
+                            ? p.accent.withValues(alpha: _hovered ? .48 : .34)
+                            : p.shadow.withValues(
+                                alpha: p.isDark ? .45 : (_hovered ? .22 : .14),
+                              ),
+                        blurRadius: playing ? (_hovered ? 18 : 14) : 10,
+                        spreadRadius: playing ? -2 : -3,
+                        offset: Offset(0, playing ? 3 : 2),
+                      ),
+                    ],
+            ),
+            child: Center(
+              child: PlayPauseGlyph(
+                playing: widget.playing,
+                color: fg,
+                size: size * .58,
+              ),
+            ),
           ),
         ),
       ),
@@ -726,44 +841,55 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
                         max,
                       )
                     : 0.0;
-                return SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    padding: EdgeInsets.zero,
-                    trackShape: const _EdgeSeekTrack(),
-                    trackHeight: canSeek && (_hovered || preview != null)
-                        ? 4
-                        : 3,
-                    activeTrackColor: p.accent,
-                    inactiveTrackColor: p.sliderInactive,
-                    disabledInactiveTrackColor: p.line,
-                    thumbShape: const PillSliderThumbShape(
-                      width: 4,
-                      height: 11,
-                    ),
-                    thumbColor: p.accentInk,
-                    disabledThumbColor: Colors.transparent,
-                    overlayColor: p.accent.withValues(alpha: .13),
-                    overlayShape: const RoundSliderOverlayShape(
-                      overlayRadius: 10,
-                    ),
+                final engaged = canSeek && (_hovered || preview != null);
+                return TweenAnimationBuilder<double>(
+                  tween: Tween(end: engaged ? 1.0 : 0.0),
+                  duration: Motion.duration(
+                    context,
+                    engaged ? Motion.fast : Motion.normal,
                   ),
-                  child: Semantics(
-                    label: tr(context, '播放进度', 'Playback position'),
-                    child: Slider(
-                      key: const ValueKey('seek-slider'),
-                      max: max,
-                      value: value,
-                      label: clockText(Duration(milliseconds: value.round())),
-                      showValueIndicator: ShowValueIndicator.onlyForContinuous,
-                      semanticFormatterCallback: (v) =>
-                          clockText(Duration(milliseconds: v.round())),
-                      onChangeStart: canSeek ? (v) => _begin(v, max) : null,
-                      onChanged: canSeek
-                          ? (v) {
-                              if (_drag == null) setState(() => _preview = v);
-                            }
-                          : null,
-                      onChangeEnd: canSeek ? (v) => _commit(v, max) : null,
+                  curve: Motion.easeOut,
+                  builder: (context, active, _) => SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      padding: EdgeInsets.zero,
+                      trackShape: _EdgeSeekTrack(
+                        highlight: p.accentBright,
+                        glowAlpha: active * (p.isDark ? .42 : .26),
+                      ),
+                      trackHeight: 3.0 + active * 2.0,
+                      activeTrackColor: p.accent,
+                      inactiveTrackColor: p.sliderInactive,
+                      disabledInactiveTrackColor: p.line,
+                      thumbShape: PillSliderThumbShape(
+                        width: 4.5 + active * 2.5,
+                        height: 11.0 + active * 3.0,
+                      ),
+                      thumbColor: p.accentInk,
+                      disabledThumbColor: Colors.transparent,
+                      overlayColor: p.accent.withValues(alpha: .16),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 11,
+                      ),
+                    ),
+                    child: Semantics(
+                      label: tr(context, '播放进度', 'Playback position'),
+                      child: Slider(
+                        key: const ValueKey('seek-slider'),
+                        max: max,
+                        value: value,
+                        label: clockText(Duration(milliseconds: value.round())),
+                        showValueIndicator:
+                            ShowValueIndicator.onlyForContinuous,
+                        semanticFormatterCallback: (v) =>
+                            clockText(Duration(milliseconds: v.round())),
+                        onChangeStart: canSeek ? (v) => _begin(v, max) : null,
+                        onChanged: canSeek
+                            ? (v) {
+                                if (_drag == null) setState(() => _preview = v);
+                              }
+                            : null,
+                        onChangeEnd: canSeek ? (v) => _commit(v, max) : null,
+                      ),
                     ),
                   ),
                 );
@@ -788,8 +914,21 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
       fontFeatures: const [FontFeature.tabularFigures()],
       color: p.muted,
     );
-    return ColoredBox(
-      color: p.canvas,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.isDark
+            ? Color.lerp(p.canvas, p.panel, .65)
+            : Color.lerp(p.canvas, p.rail, .42),
+        boxShadow: p.isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: p.shadow.withValues(alpha: .06),
+                  blurRadius: 14,
+                  offset: const Offset(0, -4),
+                ),
+              ],
+      ),
       child: LayoutBuilder(
         builder: (context, limits) {
           final width = limits.maxWidth;
@@ -798,7 +937,7 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
           final size = narrow ? 30.0 : 36.0;
           final controls = Row(
             mainAxisSize: MainAxisSize.min,
-            spacing: narrow ? 3 : 9,
+            spacing: narrow ? 4 : 10,
             children: [
               PlayModeControl(
                 key: const ValueKey('transport-play-mode'),
@@ -811,6 +950,7 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
               _TransportButton(
                 tooltip: '上一首',
                 size: size,
+                nudgeX: -3.5,
                 onPressed: ready
                     ? () => guard(context, () => deck.step(-1))
                     : null,
@@ -820,19 +960,16 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
                   color: ready ? p.ink : p.subtle,
                 ),
               ),
-              _TransportButton(
-                tooltip: deck.playing ? '暂停' : '播放',
+              _PrimaryPlayButton(
+                playing: deck.playing,
+                ready: ready,
                 size: narrow ? 36 : 42,
                 onPressed: ready ? () => guard(context, deck.toggle) : null,
-                child: PlayPauseGlyph(
-                  playing: deck.playing,
-                  color: ready ? p.ink : p.subtle,
-                  size: narrow ? 28 : 33,
-                ),
               ),
               _TransportButton(
                 tooltip: '下一首',
                 size: size,
+                nudgeX: 3.5,
                 onPressed: ready
                     ? () => guard(context, () => deck.step(1))
                     : null,
@@ -875,7 +1012,8 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
             ],
           );
           final sidePadding = narrow ? 14.0 : 20.0;
-          final queueSlotWidth = stacked ? 36.0 : 40.0;
+          // Reserve matching space on both sides so the play button stays centered.
+          final queueSlotWidth = ((width - 200) / 2).clamp(36.0, 104.0);
           final queue = widget.queue;
           final body = widget.info == null
               ? Row(
@@ -894,7 +1032,7 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
                         width: queueSlotWidth,
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: queue,
+                          child: FittedBox(fit: BoxFit.scaleDown, child: queue),
                         ),
                       ),
                   ],
@@ -929,7 +1067,13 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _timeline(context, width),
+              // Align the painted rail with the content edge. Keep the full
+              // hit target below it so seeking never intercepts list clicks.
+              Transform.translate(
+                offset: const Offset(0, -8),
+                transformHitTests: false,
+                child: _timeline(context, width),
+              ),
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   sidePadding,
@@ -948,7 +1092,10 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
 }
 
 class _EdgeSeekTrack extends SliderTrackShape with BaseSliderTrackShape {
-  const _EdgeSeekTrack();
+  const _EdgeSeekTrack({this.highlight, this.glowAlpha = 0});
+
+  final Color? highlight;
+  final double glowAlpha;
 
   @override
   void paint(
@@ -978,14 +1125,29 @@ class _EdgeSeekTrack extends SliderTrackShape with BaseSliderTrackShape {
     final gap = 3 * enableAnimation.value;
     final left = (thumbCenter.dx - gap).clamp(track.left, track.right);
     final right = (thumbCenter.dx + gap).clamp(track.left, track.right);
-    context.canvas.drawRect(
-      Rect.fromLTRB(track.left, track.top, left, track.bottom),
-      Paint()..color = forward ? played : remaining,
-    );
-    context.canvas.drawRect(
-      Rect.fromLTRB(right, track.top, track.right, track.bottom),
-      Paint()..color = forward ? remaining : played,
-    );
+    final activeRect = forward
+        ? Rect.fromLTRB(track.left, track.top, left, track.bottom)
+        : Rect.fromLTRB(right, track.top, track.right, track.bottom);
+    final restRect = forward
+        ? Rect.fromLTRB(right, track.top, track.right, track.bottom)
+        : Rect.fromLTRB(track.left, track.top, left, track.bottom);
+
+    if (glowAlpha > 0.01 && activeRect.width > 1) {
+      context.canvas.drawRect(
+        activeRect.inflate(2.0),
+        Paint()..color = (highlight ?? played).withValues(alpha: glowAlpha),
+      );
+    }
+    final activePaint = Paint();
+    if (highlight != null && activeRect.width > 4) {
+      activePaint.shader = LinearGradient(
+        colors: forward ? [played, highlight!] : [highlight!, played],
+      ).createShader(activeRect);
+    } else {
+      activePaint.color = played;
+    }
+    context.canvas.drawRect(activeRect, activePaint);
+    context.canvas.drawRect(restRect, Paint()..color = remaining);
   }
 }
 
@@ -1022,6 +1184,7 @@ class _EdgeSeekDrag {
 
 class _RightControls extends StatefulWidget {
   const _RightControls({
+    super.key,
     required this.count,
     required this.accentColor,
     required this.accentInk,
@@ -1051,10 +1214,10 @@ class _RightControlsState extends State<_RightControls> {
     return Align(
       alignment: Alignment.centerRight,
       child: Tooltip(
-        message: '打开播放队列',
+        message: tr(context, '打开播放队列', 'Open playback queue'),
         child: Semantics(
           button: true,
-          label: '打开播放队列',
+          label: tr(context, '打开播放队列', 'Open playback queue'),
           child: TactilePress(
             onTap: widget.onQueue,
             pressedScale: 0.92,

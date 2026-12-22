@@ -12,14 +12,17 @@ import 'cloud_library.dart';
 import 'collection_store.dart';
 import 'cover_store.dart';
 import 'design.dart';
+import 'desktop_lyrics.dart';
+import 'desktop_lyrics_settings.dart';
 import 'desktop_controls.dart';
 import 'diagnostic_log.dart';
 import 'local_cover_lookup.dart';
 import 'lyrics_controller.dart';
 import 'motion.dart';
-import 'playback_popover.dart';
 import 'player_preferences.dart';
 import 'settings_group.dart';
+import 'sense/controller.dart';
+import 'sense/page.dart';
 import 'sources.dart';
 import 'theme_switcher.dart';
 import 'track_art.dart';
@@ -44,11 +47,12 @@ class SettingsPage extends StatefulWidget {
     required this.sources,
     required this.preferences,
     required this.desktop,
+    this.desktopLyrics,
     required this.unavailableShortcuts,
     required this.setGlobalShortcut,
-    required this.onPlugins,
     required this.onAbout,
     this.aiConnections,
+    this.sense,
     this.updates,
     super.key,
   });
@@ -60,12 +64,13 @@ class SettingsPage extends StatefulWidget {
   final SourceStore sources;
   final PlayerPreferences preferences;
   final AiConnections? aiConnections;
+  final SenseController? sense;
   final UpdateController? updates;
   final DesktopControls? desktop;
+  final DesktopLyricsController? desktopLyrics;
   final ValueNotifier<Set<PlayerCommand>> unavailableShortcuts;
   final Future<void> Function(PlayerCommand, ShortcutBinding?)
   setGlobalShortcut;
-  final VoidCallback onPlugins;
   final VoidCallback onAbout;
 
   @override
@@ -170,26 +175,26 @@ class _SettingsPageState extends State<SettingsPage> {
       title: _text('外观', 'Appearance'),
       icon: Icons.palette_outlined,
       rows: [
-        _SettingRow(
+        SettingRow(
           icon: Icons.contrast_rounded,
           title: _text('外观主题', 'Appearance mode'),
           stacked: const AppearanceSegmentedControl(),
         ),
-        _SettingRow(
+        SettingRow(
           icon: Icons.color_lens_outlined,
           title: _text('主题色', 'Accent color'),
           stacked: _AccentPalette(preferences: preferences),
         ),
-        ValueListenableBuilder<AppLanguage>(
-          valueListenable: appLanguage,
-          builder: (context, current, _) => _SettingRow(
+        ListenableBuilder(
+          listenable: appLanguage,
+          builder: (context, _) => SettingRow(
             icon: Icons.language_rounded,
             title: _text('界面语言', 'Interface language'),
-            trailing: _Choice<AppLanguage>(
+            trailing: SettingChoice<AppLanguage?>(
               key: const ValueKey('settings-interface-language'),
-              selection: current,
-              values: AppLanguage.values,
-              label: (value) => value.label,
+              selection: appLanguage.selection,
+              values: const [null, ...AppLanguage.values],
+              label: (value) => value?.label ?? _text('跟随系统', 'Follow system'),
               onSelect: (value) =>
                   guard(context, () => appLanguage.select(value)),
             ),
@@ -202,10 +207,10 @@ class _SettingsPageState extends State<SettingsPage> {
       title: _text('启动与后台', 'Startup and background'),
       icon: Icons.rocket_launch_outlined,
       rows: [
-        _SettingRow(
+        SettingRow(
           icon: Icons.space_dashboard_outlined,
           title: _text('启动页面', 'Start page'),
-          trailing: _Choice<StartPage>(
+          trailing: SettingChoice<StartPage>(
             key: const ValueKey('settings-start-page'),
             selection: preferences.startPage,
             values: StartPage.values,
@@ -214,7 +219,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 guard(context, () => preferences.update(startPage: value)),
           ),
         ),
-        _SettingRow(
+        SettingRow(
           icon: Icons.layers_outlined,
           title: _text('后台运行', 'Keep running in background'),
           description: desktop == null
@@ -241,7 +246,7 @@ class _SettingsPageState extends State<SettingsPage> {
       title: _text('播放', 'Playback'),
       icon: Icons.headphones_rounded,
       rows: [
-        _SettingRow(
+        SettingRow(
           icon: Icons.play_circle_outline_rounded,
           title: _text('启动后自动播放', 'Play automatically on launch'),
           description: _text(
@@ -255,7 +260,21 @@ class _SettingsPageState extends State<SettingsPage> {
                 guard(context, () => preferences.update(autoPlay: value)),
           ),
         ),
-        _SettingRow(
+        SettingRow(
+          icon: Icons.skip_next_rounded,
+          title: _text('播放失败时自动下一曲', 'Skip unplayable tracks'),
+          description: _text(
+            '连续失败 8 首后停止',
+            'Stop after 8 consecutive failures',
+          ),
+          trailing: Switch(
+            key: const ValueKey('settings-skip-on-failure'),
+            value: preferences.skipOnFailure,
+            onChanged: (value) =>
+                guard(context, () => preferences.update(skipOnFailure: value)),
+          ),
+        ),
+        SettingRow(
           icon: Icons.waves_rounded,
           title: _text('播放 / 暂停淡入淡出', 'Fade on play and pause'),
           trailing: Switch(
@@ -265,7 +284,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 guard(context, () => preferences.update(fade: value)),
           ),
         ),
-        _SettingRow(
+        SettingRow(
           icon: Icons.multitrack_audio_rounded,
           title: _text('智能过渡', 'Smart transition'),
           description: _text(
@@ -282,7 +301,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           expansion: _TransitionLength(preferences: preferences),
         ),
-        _SettingRow(
+        SettingRow(
           icon: Icons.notifications_none_rounded,
           title: _text('切歌时通知', 'Notify on track change'),
           description: desktop == null
@@ -315,21 +334,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final shortcuts = SettingsGroup(
       title: _text('快捷键', 'Shortcuts'),
       icon: Icons.keyboard_outlined,
-      rows: [
-        _SettingRow(
-          icon: Icons.keyboard_command_key_rounded,
-          title: _text('管理快捷键', 'Configure shortcuts'),
-          description: _text(
-            '自定义应用内和全局组合键',
-            'Customize app and global shortcuts',
-          ),
-          onTap: () => showDialog<void>(
-            context: context,
-            animationStyle: _dialogMotion(context),
-            builder: (_) => _ShortcutSettings(settings: widget),
-          ),
-        ),
-      ],
+      rows: [_ShortcutSettings(settings: widget)],
     );
 
     final library = ListenableBuilder(
@@ -338,7 +343,7 @@ class _SettingsPageState extends State<SettingsPage> {
         title: _text('音乐资料库', 'Music library'),
         icon: Icons.library_music_outlined,
         rows: [
-          _SettingRow(
+          SettingRow(
             icon: Icons.history_rounded,
             title: _text('记录播放历史', 'Record playback history'),
             trailing: Switch(
@@ -350,7 +355,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
-          _SettingRow(
+          SettingRow(
             icon: Icons.image_search_rounded,
             title: _text('为本地歌曲查找封面', 'Find covers for local tracks'),
             description: _text(
@@ -377,11 +382,21 @@ class _SettingsPageState extends State<SettingsPage> {
           title: _text('歌词', 'Lyrics'),
           icon: Icons.lyrics_outlined,
           rows: [
-            _SettingRow(
+            if (widget.desktopLyrics case final controller?)
+              SettingRow(
+                icon: Icons.desktop_mac_outlined,
+                title: _text('桌面歌词与灵动岛', 'Desktop Lyrics & Island'),
+                trailing: TextButton(
+                  onPressed: () =>
+                      showDesktopLyricsSettings(context, controller),
+                  child: Text(_text('设置', 'Settings')),
+                ),
+              ),
+            SettingRow(
               icon: Icons.sort_rounded,
               title: _text('优先歌词源', 'Preferred lyric source'),
               singleLine: true,
-              trailing: _Choice<LyricSource?>(
+              trailing: SettingChoice<LyricSource?>(
                 key: const ValueKey('settings-lyric-priority'),
                 selection: widget.lyrics.preferredSource,
                 values: [null, ...widget.lyrics.installedSources],
@@ -392,7 +407,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ),
-            _SettingRow(
+            SettingRow(
               icon: Icons.timer_outlined,
               title: _text('全局歌词时间偏移', 'Global lyric timing offset'),
               stacked: _OffsetControl(controller: widget.lyrics),
@@ -420,7 +435,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 (bool v) => widget.lyrics.setDisplay(romanization: v),
               ),
             ])
-              _SettingRow(
+              SettingRow(
                 icon: icon,
                 title: title,
                 trailing: Switch(
@@ -429,10 +444,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: (next) => guard(context, () => update(next)),
                 ),
               ),
-            _SettingRow(
+            SettingRow(
               icon: Icons.language_rounded,
               title: _text('译文语言', 'Translation language'),
-              trailing: _Choice<LyricLanguage>(
+              trailing: SettingChoice<LyricLanguage>(
                 key: const ValueKey('settings-lyric-language'),
                 selection: display.language,
                 values: LyricLanguage.values,
@@ -456,12 +471,12 @@ class _SettingsPageState extends State<SettingsPage> {
       title: _text('应用管理', 'App management'),
       icon: Icons.tune_rounded,
       rows: [
-        _SettingRow(
+        SettingRow(
           icon: Icons.storage_rounded,
           title: _text('缓存管理', 'Cache management'),
           onTap: () => setState(() => _storage = true),
         ),
-        _SettingRow(
+        SettingRow(
           icon: Icons.description_outlined,
           title: _text('诊断日志', 'Diagnostic log'),
           description: _text(
@@ -475,12 +490,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Text(_text('导出', 'Export')),
           ),
         ),
-        _SettingRow(
-          icon: Icons.extension_outlined,
-          title: _text('插件中心', 'Plugins'),
-          onTap: widget.onPlugins,
-        ),
-        _SettingRow(
+        SettingRow(
           icon: Icons.info_outline_rounded,
           title: _text('关于与更新', 'About and updates'),
           description: 'v${Updates.version}',
@@ -506,6 +516,9 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     );
     final ai = widget.aiConnections;
+    final memoryCard = widget.sense == null
+        ? null
+        : SenseSettingsCard(controller: widget.sense!);
     return _SettingsLayout(
       title: _text('设置', 'Settings'),
       wide: true,
@@ -520,6 +533,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   playback,
                   lyrics,
                   if (ai != null) AiSettingsCard(connections: ai),
+                  ?memoryCard,
                   shortcuts,
                   library,
                   tools,
@@ -532,15 +546,25 @@ class _SettingsPageState extends State<SettingsPage> {
               spacing: 16,
               children: [
                 Expanded(
-                  child: Column(children: [appearance, lyrics, library]),
+                  child: Column(
+                    children: [
+                      appearance,
+                      lyrics,
+                      if (ai != null && memoryCard != null)
+                        AiSettingsCard(connections: ai),
+                      shortcuts,
+                    ],
+                  ),
                 ),
                 Expanded(
                   child: Column(
                     children: [
                       startup,
                       playback,
-                      if (ai != null) AiSettingsCard(connections: ai),
-                      shortcuts,
+                      if (ai != null && memoryCard == null)
+                        AiSettingsCard(connections: ai),
+                      ?memoryCard,
+                      library,
                       tools,
                     ],
                   ),
@@ -552,6 +576,19 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     );
   }
+}
+
+// Keep scrolling content out of the header and player while allowing the
+// card shadows to fade into the horizontal margins.
+class _SettingsScrollClip extends CustomClipper<Rect> {
+  const _SettingsScrollClip();
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(-40, 0, size.width + 40, size.height);
+
+  @override
+  bool shouldReclip(_SettingsScrollClip oldClipper) => false;
 }
 
 class _SettingsLayout extends StatelessWidget {
@@ -594,16 +631,23 @@ class _SettingsLayout extends StatelessWidget {
                 ),
               ),
             Expanded(
-              child: ListView(
-                key: PageStorageKey(
-                  wide ? 'settings-main-scroll' : 'settings-storage-scroll',
+              child: ClipRect(
+                clipper: const _SettingsScrollClip(),
+                child: ListView(
+                  clipBehavior: Clip.none,
+                  key: PageStorageKey(
+                    wide ? 'settings-main-scroll' : 'settings-storage-scroll',
+                  ),
+                  primary: false,
+                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+                  children: [
+                    if (onBack == null) ...[
+                      heading,
+                      const SizedBox(height: 20),
+                    ],
+                    ...children,
+                  ],
                 ),
-                primary: false,
-                padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-                children: [
-                  if (onBack == null) ...[heading, const SizedBox(height: 20)],
-                  ...children,
-                ],
               ),
             ),
           ],
@@ -622,12 +666,9 @@ class _ShortcutSettings extends StatefulWidget {
 }
 
 class _ShortcutSettingsState extends State<_ShortcutSettings> {
-  bool _global = false;
-
-  Future<void> _record(PlayerCommand command) async {
+  Future<void> _record(PlayerCommand command, bool global) async {
     final settings = widget.settings;
     final desktop = settings.desktop;
-    final global = _global;
     ShortcutBinding? binding;
     try {
       await desktop?.pauseShortcuts(true);
@@ -656,143 +697,169 @@ class _ShortcutSettingsState extends State<_ShortcutSettings> {
     }
   }
 
-  Widget _shortcutRow(BuildContext context, PlayerCommand command) {
+  Widget _binding(PlayerCommand command, bool global) {
     final settings = widget.settings;
     final prefs = settings.preferences;
-    final binding = _global
+    final binding = global
         ? prefs.globalShortcut(command)
         : prefs.localShortcut(command);
-    final p = context.palette;
-    final title = Text(
-      tr(context, command.zh, command.en),
-      style: Theme.of(context).textTheme.bodyMedium,
-    );
-    final controls = Row(
+    final unavailable =
+        global && settings.unavailableShortcuts.value.contains(command);
+    final scope = global
+        ? tr(context, '全局', 'Global')
+        : tr(context, '应用内', 'In app');
+    final label = '$scope · ${tr(context, command.zh, command.en)}';
+    return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Flexible(
-          child: TextButton(
-            key: ValueKey('shortcut-${command.name}'),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(64, 40),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Flexible(
+              child: TextButton(
+                key: ValueKey(
+                  global
+                      ? 'shortcut-global-${command.name}'
+                      : 'shortcut-${command.name}',
+                ),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(56, 40),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 4,
+                  ),
+                ),
+                onPressed: () => guard(context, () => _record(command, global)),
+                child: Semantics(
+                  label: label,
+                  child: AnimatedSwitcher(
+                    duration: Motion.duration(context, Motion.menu),
+                    child: binding == null
+                        ? Text(tr(context, '未设置', 'Unset'))
+                        : _ShortcutKeys(
+                            binding: binding,
+                            key: ValueKey(binding.display),
+                          ),
+                  ),
+                ),
+              ),
             ),
-            onPressed: () => guard(context, () => _record(command)),
-            child: AnimatedSwitcher(
-              duration: Motion.duration(context, Motion.menu),
-              reverseDuration: Motion.duration(context, Motion.release),
-              switchInCurve: Motion.easeOut,
-              child: binding == null
-                  ? Text(tr(context, '未设置', 'Unset'))
-                  : _ShortcutKeys(
-                      binding: binding,
-                      key: ValueKey(binding.display),
-                    ),
-            ),
-          ),
-        ),
-        IconButton(
-          tooltip: tr(context, '清除此快捷键', 'Clear shortcut'),
-          onPressed: binding == null
-              ? null
-              : () => guard(
+            if (binding != null)
+              IconButton(
+                tooltip: "${tr(context, '清除', 'Clear')} $label",
+                constraints: const BoxConstraints.tightFor(
+                  width: 28,
+                  height: 32,
+                ),
+                padding: EdgeInsets.zero,
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => guard(
                   context,
-                  () => _global
+                  () => global
                       ? settings.setGlobalShortcut(command, null)
                       : prefs.setShortcut(command, null, global: false),
                 ),
-          icon: const Icon(Icons.close_rounded, size: 18),
-        ),
-      ],
-    );
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: p.line)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LayoutBuilder(
-              builder: (context, constraints) {
-                if (constraints.maxWidth < 325) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 4,
-                    children: [title, controls],
-                  );
-                }
-                return Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(flex: 2, child: title),
-                    Expanded(
-                      flex: 3,
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: controls,
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-            if (_global &&
-                settings.unavailableShortcuts.value.contains(command))
-              Text(
-                tr(context, '组合键不可用，请重新设置', 'Shortcut unavailable'),
-                style: TextStyle(color: p.danger, fontSize: 12),
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 16,
+                  color: context.palette.muted,
+                ),
               ),
           ],
         ),
-      ),
+        if (unavailable)
+          Text(
+            tr(context, '组合键不可用，请重新设置', 'Shortcut unavailable'),
+            style: TextStyle(color: context.palette.danger, fontSize: 12),
+          ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final settings = widget.settings;
-    final preferences = settings.preferences;
-    return AlertDialog(
-      insetPadding: const EdgeInsets.all(16),
-      title: Text(tr(context, '快捷键', 'Shortcuts')),
-      content: SizedBox(
-        width: 464,
-        child: ListenableBuilder(
-          listenable: Listenable.merge([
-            preferences,
-            settings.unavailableShortcuts,
-          ]),
-          builder: (context, _) => SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    final hasGlobal = settings.desktop != null;
+    final p = context.palette;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          settings.preferences,
+          settings.unavailableShortcuts,
+        ]),
+        builder: (context, _) => LayoutBuilder(
+          builder: (context, bounds) {
+            final compact = hasGlobal && bounds.maxWidth < 420;
+            Widget heading(String text) => Text(
+              text,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: p.muted,
+              ),
+            );
+            Widget row(PlayerCommand? command) {
+              final name = command == null
+                  ? heading(tr(context, '操作', 'Action'))
+                  : Text(
+                      tr(context, command.zh, command.en),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: p.ink,
+                      ),
+                    );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (compact && command != null) name,
+                  Row(
+                    spacing: 6,
+                    children: [
+                      if (!compact)
+                        Expanded(
+                          flex: 4,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: name,
+                          ),
+                        ),
+                      Expanded(
+                        flex: 5,
+                        child: command == null
+                            ? heading(tr(context, '应用内', 'In app'))
+                            : _binding(command, false),
+                      ),
+                      if (hasGlobal)
+                        Expanded(
+                          flex: 5,
+                          child: command == null
+                              ? heading(tr(context, '全局', 'Global'))
+                              : _binding(command, true),
+                        ),
+                    ],
+                  ),
+                ],
+              );
+            }
+
+            return Column(
               children: [
-                _SettingsSegments<bool>(
-                  values: const [false, true],
-                  selected: _global,
-                  label: (global) => global
-                      ? tr(context, '全局', 'Global')
-                      : tr(context, '应用内', 'In app'),
-                  enabled: (global) => !global || settings.desktop != null,
-                  onSelect: (global) => setState(() => _global = global),
-                ),
-                const SizedBox(height: 12),
-                for (final command in PlayerCommand.values)
-                  _shortcutRow(context, command),
+                const SizedBox(height: 8),
+                row(null),
+                for (final command in PlayerCommand.values) ...[
+                  Divider(height: 14, thickness: 1, color: p.line),
+                  row(command),
+                ],
               ],
-            ),
-          ),
+            );
+          },
         ),
       ),
-      actions: [
-        FilledButton(
-          style: actionButtonStyle,
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr(context, '完成', 'Done')),
-        ),
-      ],
     );
   }
 }
@@ -834,9 +901,26 @@ class _ShortcutKeys extends StatelessWidget {
                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: p.panelMuted,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      p.isDark
+                          ? Color.lerp(p.panelMuted, Colors.white, .05)!
+                          : p.panel,
+                      p.panelMuted,
+                    ],
+                  ),
                   borderRadius: BorderRadius.circular(7),
                   border: Border.all(color: p.lineStrong),
+                  boxShadow: [
+                    BoxShadow(
+                      color: p.isDark
+                          ? Colors.black.withValues(alpha: .55)
+                          : p.lineStrong.withValues(alpha: .85),
+                      offset: const Offset(0, 1.8),
+                    ),
+                  ],
                 ),
                 child: Center(
                   widthFactor: 1,
@@ -1162,7 +1246,7 @@ class _CachePageState extends State<_CachePage> {
               icon: Icons.storage_rounded,
               rows: [
                 for (final kind in _CacheKind.values)
-                  _SettingRow(
+                  SettingRow(
                     title: _title(kind),
                     icon: switch (kind) {
                       _CacheKind.lyrics => Icons.lyrics_outlined,

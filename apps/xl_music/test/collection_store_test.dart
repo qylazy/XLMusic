@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/collection_store.dart';
 import 'package:xl_music/src/library.dart';
+import 'package:xl_music/src/accounts.dart';
+import 'package:xl_music/src/unified_music.dart';
 import 'package:xl_music/src/playback.dart';
 
 void main() {
@@ -30,6 +32,39 @@ void main() {
     return directory;
   }
 
+  test(
+    'platform bookmarks survive restart and remain scoped to the owner',
+    () async {
+      final dir = await temp();
+      var owner = 'a' * 64;
+      CollectionStore create() {
+        final result = CollectionStore(
+          dir,
+          deck,
+          library,
+          historyAccount: (_) => owner,
+        );
+        addTearDown(result.dispose);
+        return result;
+      }
+
+      const row = CloudMusicRow((
+        platform: AccountPlatform.soda,
+        web: false,
+      ), AccountItem('123', 'Title', 'Artist'));
+      final first = create();
+      await first.load();
+      await first.toggleBookmark(row);
+      final restored = create();
+      await restored.load();
+      expect(restored.bookmarks.single.key, row.key);
+      owner = 'b' * 64;
+      expect(restored.bookmarks, isEmpty);
+      owner = 'a' * 64;
+      await restored.toggleBookmark(row);
+      expect(restored.bookmarks, isEmpty);
+    },
+  );
   test(
     'search history is bounded, case-insensitive and survives reload',
     () async {

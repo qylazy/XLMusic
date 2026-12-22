@@ -26,14 +26,18 @@ void main() {
     });
   });
 
-  test('production Soda registers read-only Douyin QR capabilities', () {
+  test('production Soda registers catalog and Douyin QR capabilities', () {
     final controller = AccountController(h.root);
     addTearDown(controller.dispose);
 
     expect(controller.qrMethods(_soda), {_method: '抖音扫码'});
     final caps = controller.state(_soda).capabilities;
     expect(caps.description, contains('抖音扫码'));
-    expect(caps.hosts, ['qishui.douyin.com', 'api.qishui.com']);
+    expect(caps.hosts, [
+      'qishui.douyin.com',
+      'api.qishui.com',
+      'api-vehicle.volcengine.com',
+    ]);
     expect(caps.canAuthorize, isTrue);
     expect(caps.canReadPlaylists, isTrue);
     expect(caps.canOpenWebsite, isFalse);

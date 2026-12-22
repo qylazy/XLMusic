@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_music/src/accounts/connection.dart';
@@ -9,6 +10,122 @@ import 'package:xl_music/src/accounts/qr_http.dart';
 import 'package:xl_music/src/accounts/soda_qr.dart';
 
 void main() {
+  test('Soda checks the owner before requesting a direct track', () async {
+    final api = _Fixture([
+      _me(),
+      _json({
+        'track': {
+          'id': '123',
+          'duration': 180000,
+          'audio_info': {
+            'play_info_list': [
+              {
+                'main_play_url': 'https://v3-luna.douyinvod.com/test',
+                'duration': 180,
+              },
+            ],
+          },
+        },
+      }),
+    ]);
+    final credential = jsonEncode({
+      'version': 1,
+      'id': '42',
+      'sessionid': 'fixture-token',
+    });
+    final url = await api.provider.streamUri(credential, '123', api.op);
+    expect(url.host, 'v3-luna.douyinvod.com');
+    expect(api.requests.last.uri.host, 'api.qishui.com');
+    expect(api.requests.last.headers['cookie'], 'sessionid=fixture-token');
+    expect(api.requests.last.uri.queryParameters['track_id'], '123');
+    final mismatch = _Fixture([_me(id: 99)]);
+    await expectLater(
+      mismatch.provider.streamUri(credential, '123', mismatch.op),
+      throwsA(_error(AccountErrorCode.unauthorized)),
+    );
+    expect(mismatch.requests, hasLength(1));
+  });
+
+  test(
+    'reuses the installation on restart without retaining login data',
+    () async {
+      final dir = await Directory.systemTemp.createTemp();
+      addTearDown(() => dir.delete(recursive: true));
+      final ids = <String>{};
+      for (var i = 0; i < 2; i++) {
+        final provider = SodaQrProvider(
+          root: dir,
+          transport: (request, op) async {
+            ids.add(request.uri.queryParameters['did']!);
+            return _create();
+          },
+        );
+        await provider.start('douyin', AccountOperation());
+      }
+      expect(ids, hasLength(1));
+    },
+  );
+  test('2156 is a rejected authorization, never a confirmed session', () async {
+    final api = _Fixture([
+      _create(),
+      _status(
+        'confirmed',
+        fields: {'error_code': 2156},
+        headers: _sessionHeaders,
+      ),
+    ]);
+    final challenge = await api.start();
+    await expectLater(
+      api.provider.poll(challenge, api.op),
+      throwsA(_error(AccountErrorCode.forbidden)),
+    );
+    expect(api.op.providerError, 2156);
+  });
+  test(
+    '2156 retry starts a separate web challenge with scoped cookies',
+    () async {
+      final api = _Fixture([
+        _create(),
+        _status('scanned', fields: {'error_code': 2156}),
+        _create(
+          headers: {
+            'set-cookie': [
+              'reg-store-region=cn; Path=/',
+              'passport_csrf_token=nonce; Path=/',
+            ],
+          },
+        ),
+        _status(
+          'new',
+          headers: {
+            'set-cookie': ['reg-store-region=gone; Path=/; Max-Age=0'],
+          },
+        ),
+        _status('scanned'),
+      ]);
+      final first = await api.start();
+      await expectLater(
+        api.provider.poll(first, api.op),
+        throwsA(_error(AccountErrorCode.forbidden)),
+      );
+      expect(api.requests, hasLength(2));
+      final retry = await api.start();
+      expect(
+        api.requests.last.uri.queryParameters,
+        isNot(contains('device_id')),
+      );
+      expect((await api.provider.poll(retry, api.op)).phase, QrPhase.waiting);
+      final poll = api.requests.last;
+      expect(
+        poll.uri.queryParameters['iid'],
+        api.requests.first.uri.queryParameters['iid'],
+      );
+      expect(poll.headers['cookie'], contains('reg-store-region=cn'));
+      expect(poll.headers['x-tt-passport-csrf-token'], 'nonce');
+      expect((await api.provider.poll(retry, api.op)).phase, QrPhase.scanned);
+      expect(api.requests.last.headers['cookie'], 'passport_csrf_token=nonce');
+    },
+  );
   test(
     'keeps the official scan link and polls only the issued token',
     () async {
@@ -28,7 +145,10 @@ void main() {
         _status('expired'),
       ]);
       expect(api.provider.methods, {'douyin': '抖音扫码'});
-      expect(api.provider.hosts, ['api.qishui.com']);
+      expect(api.provider.hosts, [
+        'api.qishui.com',
+        'api-vehicle.volcengine.com',
+      ]);
 
       final challenge = await api.start();
       expect(challenge.data, _scanUrl);
@@ -52,7 +172,11 @@ void main() {
         expect(request.uri.scheme, 'https');
         expect(request.uri.host, 'api.qishui.com');
         expect(request.uri.queryParameters['aid'], '386088');
-        expect(request.uri.queryParameters.containsKey('iid'), isFalse);
+        final params = request.uri.queryParameters;
+        expect(params['iid'], matches(r'^\d{15}$'));
+        expect(params['did'], matches(r'^\d{16}$'));
+        expect(params['install_id'], first.uri.queryParameters['iid']);
+        expect(params['device_id'], first.uri.queryParameters['did']);
         expect(request.headers.containsKey('user-agent'), isFalse);
       }
       for (final poll in api.requests.skip(1)) {

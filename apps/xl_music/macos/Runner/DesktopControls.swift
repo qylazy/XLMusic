@@ -43,6 +43,12 @@ final class DesktopControls: NSObject, UNUserNotificationCenterDelegate {
       guard let value = call.arguments as? Bool else { reply(FlutterMethodNotImplemented); return }
       UserDefaults.standard.set(value, forKey: Self.backgroundKey)
       reply(nil)
+    case "openLyricsWebsite":
+      guard let address = call.arguments as? String, address == "https://gc.xinglanzhenke.com/",
+            let url = URL(string: address), NSWorkspace.shared.open(url) else {
+        return reply(FlutterError(code: "open", message: "无法打开歌词桌面官网", details: nil))
+      }
+      reply(nil)
     case "reveal":
       NSApp.activate(ignoringOtherApps: true)
       window?.reveal()

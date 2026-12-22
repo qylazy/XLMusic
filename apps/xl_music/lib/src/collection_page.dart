@@ -24,6 +24,24 @@ import 'representative_art.dart';
 import 'track_art.dart';
 import 'unified_music.dart';
 
+String connectionIssueText(
+  BuildContext context,
+  MapEntry<AccountPlatform, AccountErrorCode> issue,
+) {
+  final name = issue.key.displayName;
+  return issue.value == AccountErrorCode.unauthorized
+      ? tr(
+          context,
+          '$name 登录已失效，请到插件中心 → 平台账号重新登录',
+          'Sign in to $name again in Plugins → Accounts',
+        )
+      : tr(
+          context,
+          '$name 暂时无法连接，请到插件中心 → 平台账号重新验证',
+          'Could not connect to $name. Retry in Plugins → Accounts',
+        );
+}
+
 /// Collection sections managed by [CollectionPage].
 enum CollectionSection { favorites, playlists, albums, artists, history }
 
@@ -629,6 +647,7 @@ class CollectionPage extends StatefulWidget {
     this.onPlayNext,
     this.topBar,
     this.headerBuilder,
+    this.senseButton,
     this.cloudLibrary,
     this.cloudPlayback,
     this.loadOriginalCovers = true,
@@ -648,6 +667,7 @@ class CollectionPage extends StatefulWidget {
   final Future<void> Function(LibraryTrack track)? onPlayNext;
   final Widget? topBar;
   final Widget Function(Widget)? headerBuilder;
+  final Widget? senseButton;
   final CloudLibrary? cloudLibrary;
   final CloudPlayback? cloudPlayback;
   final bool loadOriginalCovers;
@@ -1211,11 +1231,33 @@ class _CollectionPageState extends State<CollectionPage> {
           CollectionSection.artists => _buildArtists(context),
           CollectionSection.history => _buildHistory(context),
         };
-        if (widget.topBar == null) return content;
+        final issues = widget.cloudLibrary?.accounts.connectionIssues;
+        final warn =
+            issues != null &&
+            issues.isNotEmpty &&
+            (widget.section == CollectionSection.playlists ||
+                widget.section == CollectionSection.favorites);
+        if (widget.topBar == null && !warn) return content;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            widget.topBar!,
+            ?widget.topBar,
+            if (warn)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  issues.entries
+                      .map((e) => connectionIssueText(context, e))
+                      .join(' · '),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: context.palette.accentInk,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             SizedBox(height: widget.lowHeight ? 6 : 10),
             Expanded(child: content),
           ],
@@ -1256,6 +1298,7 @@ class _CollectionPageState extends State<CollectionPage> {
     final selected = _selectedFavoriteSource;
     final all = !_favoritesPreferLocal && selected == null;
     final favorites = widget.store.favorites;
+    final bookmarks = widget.store.bookmarks;
     final pending = _activeWebGuidanceFor(cloud, section);
     final compact = !widget.wide || widget.lowHeight;
     final pages = <CloudSource, CloudPage>{};
@@ -1282,6 +1325,10 @@ class _CollectionPageState extends State<CollectionPage> {
       if (selected == null)
         for (final track in favorites) LocalMusicRow(track),
     ];
+    if (selected == null) {
+      final seen = rows.map((r) => r.key).toSet();
+      rows.addAll(bookmarks.where((r) => seen.add(r.key)));
+    }
     final hasTracks = rows.isNotEmpty;
     if (query.isNotEmpty) {
       rows.removeWhere(
@@ -1309,6 +1356,7 @@ class _CollectionPageState extends State<CollectionPage> {
         cloudPlayback: widget.cloudPlayback,
         cloudLibrary: cloud,
         repeatAll: true,
+        favoritesList: true,
         loadOriginalCovers: widget.loadOriginalCovers,
         listKey: ValueKey(
           selected == null
@@ -1386,7 +1434,8 @@ class _CollectionPageState extends State<CollectionPage> {
             if (!loading &&
                 ((!more && errors.isEmpty) ||
                     pages.length > 1 ||
-                    (selected == null && favorites.isNotEmpty)))
+                    (selected == null &&
+                        (favorites.isNotEmpty || bookmarks.isNotEmpty))))
               ?_playAllRows(rows, repeatAll: true),
           ],
         ),
@@ -1403,7 +1452,7 @@ class _CollectionPageState extends State<CollectionPage> {
                     selectedSource: selected,
                     allSelected: all,
                     showLocalPill: true,
-                    localCount: favorites.length,
+                    localCount: favorites.length + bookmarks.length,
                     compact: compact,
                     onSelectAll: () => select(null),
                     onSelectCloud: select,
@@ -1869,6 +1918,7 @@ class _CollectionPageState extends State<CollectionPage> {
                   cloudLibrary: cloud,
                   loadOriginalCovers: widget.loadOriginalCovers,
                   listKey: const PageStorageKey('cloud-daily-all'),
+                  playLast: true,
                   order: order,
                   orderId: (row) => switch (row) {
                     CloudMusicRow(:final source, :final item) => itemKey(
@@ -1940,6 +1990,7 @@ class _CollectionPageState extends State<CollectionPage> {
           lowHeight: widget.lowHeight,
           actions: [
             if (personal && all) _createPlaylistButton(context),
+            ?widget.senseButton,
             ?playAll,
           ],
         ),
@@ -2013,7 +2064,7 @@ class _CollectionPageState extends State<CollectionPage> {
           subtitle: widget.wide && playlists.length > 1 ? '长按歌单可拖动排序' : null,
           wide: widget.wide,
           lowHeight: widget.lowHeight,
-          actions: [_createPlaylistButton(context)],
+          actions: [_createPlaylistButton(context), ?widget.senseButton],
         ),
         if (modeBar != null) ...[
           SizedBox(height: widget.lowHeight ? 6 : 10),
@@ -2820,6 +2871,7 @@ class UnifiedTrackList extends StatefulWidget {
     this.onPlayTracks,
     this.onPlayNext,
     this.repeatAll = false,
+    this.favoritesList = false,
     this.listKey,
     this.cloudLibrary,
     this.onOpenWeb,
@@ -2828,6 +2880,7 @@ class UnifiedTrackList extends StatefulWidget {
     this.orderId,
     this.loadOriginalCovers = true,
     this.animateHistory = false,
+    this.playLast = false,
     super.key,
   });
 
@@ -2840,6 +2893,7 @@ class UnifiedTrackList extends StatefulWidget {
   final Future<void> Function(List<LibraryTrack>, int)? onPlayTracks;
   final Future<void> Function(LibraryTrack)? onPlayNext;
   final bool repeatAll;
+  final bool favoritesList;
   final Key? listKey;
   final CloudLibrary? cloudLibrary;
   final ValueChanged<CloudMusicRow>? onOpenWeb;
@@ -2848,6 +2902,7 @@ class UnifiedTrackList extends StatefulWidget {
   final String Function(MusicRow)? orderId;
   final bool loadOriginalCovers;
   final bool animateHistory;
+  final bool playLast;
 
   @override
   State<UnifiedTrackList> createState() => _UnifiedTrackListState();
@@ -3054,11 +3109,13 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
         source.web &&
         cloud?.isAutomaticQq(source) == false &&
         widget.onOpenWeb != null;
-    if (widget.animateHistory) {
+    final bookmark = widget.store.canBookmark(row);
+    if (widget.animateHistory || bookmark) {
       final item = row.item;
       final favorites = cloud?.page(CloudSection.favorites, source);
-      final favorite =
-          favorites?.items.any((entry) => entry.id == item.id) ?? false;
+      final favorite = bookmark
+          ? widget.store.bookmarked(row)
+          : favorites?.items.any((entry) => entry.id == item.id) ?? false;
       final canFavorite =
           cloud != null &&
           accounts != null &&
@@ -3099,7 +3156,9 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
         onTogglePlayback: active && stream
             ? () => guard(context, deck.toggle)
             : null,
-        onToggleFavorite: canFavorite
+        onToggleFavorite: bookmark
+            ? () => guard(context, () => widget.store.toggleBookmark(row))
+            : canFavorite
             ? () => guard(
                 context,
                 () => cloud.setFavorite(
@@ -3117,6 +3176,7 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
         removeTooltip: '删除此条记录',
         showPlayButton: true,
         alignActions: true,
+        playLast: widget.playLast,
         buffering: _pending?.key == row.key,
       );
     }
@@ -3131,6 +3191,7 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
           cloud?.label(source) ?? source.state(accounts)?.capabilities.name,
       wide: widget.wide,
       unified: true,
+      playLast: widget.playLast,
       loadOriginalCover: widget.loadOriginalCovers,
       canPlay: stream || external,
       externalLabel: external ? musicPlatformName(source.platform) : null,
@@ -3150,6 +3211,21 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
           ? () => _play(index)
           : external
           ? () => _playExternal(accounts, row)
+          : null,
+      onUnfavorite:
+          widget.favoritesList &&
+              cloud != null &&
+              accounts != null &&
+              source.canFavorite(accounts)
+          ? () => guard(
+              context,
+              () => cloud.setFavorite(
+                source,
+                row.item,
+                false,
+                canWrite: () => mounted && source.canFavorite(accounts),
+              ),
+            )
           : null,
       onOpenWeb: web ? () => widget.onOpenWeb!(row) : null,
       onRemove: remove,
@@ -3171,7 +3247,7 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
             const TrackTableColumns(removable: true)
           else
             Padding(
-              padding: const EdgeInsets.fromLTRB(13, 0, 15, 8),
+              padding: EdgeInsets.fromLTRB(13, 0, widget.playLast ? 13 : 15, 8),
               child: Row(
                 children: [
                   SizedBox(
@@ -3180,7 +3256,14 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
                   ),
                   const SizedBox(width: 62),
                   Expanded(child: Text('歌曲', style: style)),
-                  Text('操作', style: style),
+                  SizedBox(
+                    width: widget.playLast ? 36 : null,
+                    child: Text(
+                      '操作',
+                      textAlign: TextAlign.center,
+                      style: style,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -3599,18 +3682,30 @@ class _DetailHeroBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(compact ? 16 : 20),
+      borderRadius: BorderRadius.circular(compact ? 16 : 22),
       child: Container(
         width: double.infinity,
         decoration: BoxDecoration(
-          color: p.panel.withValues(alpha: p.isDark ? .82 : .94),
-          borderRadius: BorderRadius.circular(compact ? 16 : 20),
-          border: Border.all(color: p.line),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.lerp(p.panel, p.accentSoft, p.isDark ? .26 : .34)!,
+              p.panel.withValues(alpha: p.isDark ? .92 : .98),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(compact ? 16 : 22),
+          border: Border.all(
+            color: p.isDark
+                ? p.lineStrong.withValues(alpha: .85)
+                : p.line.withValues(alpha: .95),
+          ),
           boxShadow: [
             BoxShadow(
-              color: p.shadow,
-              blurRadius: 14,
-              offset: const Offset(0, 4),
+              color: p.shadow.withValues(alpha: p.isDark ? .42 : .10),
+              blurRadius: 20,
+              spreadRadius: -4,
+              offset: const Offset(0, 8),
             ),
           ],
         ),
@@ -3699,7 +3794,7 @@ class TrackTableColumns extends StatelessWidget {
   static const _edge = 12.0;
   static const _trackGap = 12.0;
   static const _albumGap = 16.0;
-  static const _firstActionGap = 4.0;
+  static const _firstActionGap = 10.0;
   static const _clockGap = 4.0;
   static const _drag = 24.0;
 
@@ -3819,6 +3914,7 @@ class CollectionTrackRow extends StatelessWidget {
     this.sourceLabel,
     this.artwork,
     this.alignActions = false,
+    this.playLast = false,
     this.buffering = false,
     super.key,
   });
@@ -3849,6 +3945,7 @@ class CollectionTrackRow extends StatelessWidget {
   final String? sourceLabel;
   final Widget Function(double size)? artwork;
   final bool alignActions;
+  final bool playLast;
   final bool buffering;
 
   @override
@@ -3936,23 +4033,48 @@ class CollectionTrackRow extends StatelessWidget {
         ? (p.isDark ? const Color(0xfff47892) : const Color(0xffde4a6b))
         : (hovered || active ? p.muted : p.subtle);
 
+    final playbackButton = SizedBox.square(
+      dimension: actionSize,
+      child: buffering
+          ? Center(
+              child: Motion.reduced(context)
+                  ? Icon(
+                      Icons.hourglass_top_rounded,
+                      color: p.accentInk,
+                      size: 18,
+                      semanticLabel: '正在缓冲',
+                    )
+                  : const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+            )
+          : active || showPlayButton
+          ? IconButton(
+              tooltip: '${playing ? '暂停' : '播放'}「${item.title}」',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+              onPressed: active ? onTogglePlayback : onTap,
+              icon: TrackPlayGlyph(
+                playing: playing,
+                color: activeTone,
+                size: playLast ? 30 : 28,
+              ),
+            )
+          : null,
+    );
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: wide ? TrackTableColumns._edge : 10,
         vertical: wide ? 8 : 7,
       ),
-      decoration: emphasizeCurrent && active
-          ? BoxDecoration(
-              color: Color.alphaBlend(
-                p.accent.withValues(alpha: hovered ? .26 : .18),
-                p.canvas,
-              ),
-              borderRadius: actionButtonRadius,
-              border: Border.all(
-                color: focused ? p.accent : p.accent.withValues(alpha: .32),
-              ),
-            )
-          : musicRowDecoration(p, hovered, focused),
+      decoration: musicRowDecoration(
+        p,
+        hovered,
+        focused,
+        active: active,
+        emphasizeCurrent: emphasizeCurrent,
+      ),
       child: Row(
         children: [
           if (dragIndex != null) ...[
@@ -3999,8 +4121,17 @@ class CollectionTrackRow extends StatelessWidget {
             ),
             const SizedBox(width: 10),
           ],
-          artwork?.call(wide ? 40 : 42) ??
-              TrackArt(track: item, size: wide ? 40 : 42, elevated: active),
+          AnimatedScale(
+            scale: hovered && !Motion.reduced(context) ? 1.045 : 1.0,
+            duration: Motion.duration(
+              context,
+              hovered ? Motion.fast : Motion.release,
+            ),
+            curve: hovered ? Motion.springSoft : Motion.easeOut,
+            child:
+                artwork?.call(wide ? 40 : 42) ??
+                TrackArt(track: item, size: wide ? 40 : 42, elevated: active),
+          ),
           const SizedBox(width: TrackTableColumns._trackGap),
           if (wide) ...[
             Expanded(
@@ -4079,47 +4210,26 @@ class CollectionTrackRow extends StatelessWidget {
             ),
             const SizedBox(width: 4),
           ],
-          if (wide || showPlayButton || (onTogglePlayback != null && active))
-            SizedBox.square(
-              dimension: actionSize,
-              child: buffering
-                  ? Center(
-                      child: Motion.reduced(context)
-                          ? Icon(
-                              Icons.hourglass_top_rounded,
-                              color: p.accentInk,
-                              size: 18,
-                              semanticLabel: '正在缓冲',
-                            )
-                          : const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                    )
-                  : active || showPlayButton
-                  ? IconButton(
-                      tooltip: '${playing ? '暂停' : '播放'}「${item.title}」',
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                      onPressed: active ? onTogglePlayback : onTap,
-                      icon: TrackPlayGlyph(playing: playing, color: activeTone),
-                    )
-                  : null,
-            ),
+          if (!playLast &&
+              (wide || showPlayButton || (onTogglePlayback != null && active)))
+            playbackButton,
           if (onToggleFavorite != null) ...[
             const SizedBox(width: TrackTableColumns._firstActionGap),
             SizedBox(
               width: actionSize,
               height: actionSize,
-              child: IconButton(
-                tooltip: favorite ? '取消收藏' : '收藏',
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
-                onPressed: onToggleFavorite,
-                icon: FavoriteGlyph(
-                  selected: favorite,
-                  size: 20,
-                  color: heartColor,
+              child: Tooltip(
+                message: favorite ? '取消收藏' : '收藏',
+                positionDelegate: favoriteTooltipPosition,
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onToggleFavorite,
+                  icon: FavoriteGlyph(
+                    selected: favorite,
+                    size: 20,
+                    color: heartColor,
+                  ),
                 ),
               ),
             ),
@@ -4151,7 +4261,7 @@ class CollectionTrackRow extends StatelessWidget {
             SizedBox(
               width: TrackTableColumns._clock,
               child: Text(
-                durationLabel,
+                playLast && durationMs <= 0 ? '' : durationLabel,
                 textAlign: TextAlign.right,
                 style: TextStyle(
                   fontSize: 12,
@@ -4179,8 +4289,9 @@ class CollectionTrackRow extends StatelessWidget {
             ),
           if (menu.isNotEmpty)
             TrackOptions(menu: menu, size: actionSize)
-          else if (wide || alignActions)
+          else if (!playLast && (wide || alignActions))
             SizedBox(width: actionSize),
+          if (playLast) ...[const SizedBox(width: 8), playbackButton],
         ],
       ),
     );
@@ -4226,18 +4337,31 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
     final showPlay = active || !desktop;
     final move = !Motion.reduced(context);
     final label = artist ? '播放歌手全部歌曲' : '播放专辑';
-    final button = IconButton(
-      tooltip: label,
-      onPressed: widget.onPlay,
-      icon: const Icon(Icons.play_arrow_rounded, size: 22),
-      style: IconButton.styleFrom(
-        shape: const CircleBorder(),
-        backgroundColor: p.accent,
-        foregroundColor: p.onAccent,
-        minimumSize: const Size.square(36),
-        fixedSize: const Size.square(36),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        padding: EdgeInsets.zero,
+    final button = DecoratedBox(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(
+            color: p.accent.withValues(alpha: p.isDark ? .42 : .34),
+            blurRadius: 14,
+            spreadRadius: -2,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: IconButton(
+        tooltip: label,
+        onPressed: widget.onPlay,
+        icon: const Icon(Icons.play_arrow_rounded, size: 22),
+        style: IconButton.styleFrom(
+          shape: const CircleBorder(),
+          backgroundColor: p.accent,
+          foregroundColor: p.onAccent,
+          minimumSize: const Size.square(38),
+          fixedSize: const Size.square(38),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: EdgeInsets.zero,
+        ),
       ),
     );
     return Focus(
@@ -4268,10 +4392,10 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
                           AnimatedScale(
                             duration: Motion.duration(
                               context,
-                              active ? Motion.fast : Motion.release,
+                              active ? Motion.normal : Motion.release,
                             ),
-                            scale: active && move ? 1.025 : 1,
-                            curve: Motion.easeOut,
+                            scale: active && move ? 1.045 : 1,
+                            curve: active ? Motion.springSoft : Motion.easeOut,
                             child: RepresentativeArt(
                               tracks: widget.tracks,
                               size: side,
@@ -4280,8 +4404,8 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
                             ),
                           ),
                           Positioned(
-                            bottom: 8,
-                            right: 8,
+                            bottom: 10,
+                            right: 10,
                             child: IgnorePointer(
                               ignoring: !showPlay,
                               child: AnimatedOpacity(
@@ -4291,16 +4415,28 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
                                 ),
                                 curve: Motion.easeOut,
                                 opacity: showPlay ? 1 : 0,
-                                child: AnimatedSlide(
+                                child: AnimatedScale(
                                   duration: Motion.duration(
                                     context,
-                                    showPlay ? Motion.menu : Motion.release,
+                                    showPlay ? Motion.normal : Motion.release,
                                   ),
-                                  curve: Motion.easeOut,
-                                  offset: showPlay || !move
-                                      ? Offset.zero
-                                      : const Offset(0, .14),
-                                  child: button,
+                                  curve: showPlay
+                                      ? Motion.spring
+                                      : Motion.easeOut,
+                                  scale: showPlay || !move ? 1.0 : .78,
+                                  child: AnimatedSlide(
+                                    duration: Motion.duration(
+                                      context,
+                                      showPlay ? Motion.normal : Motion.release,
+                                    ),
+                                    curve: showPlay
+                                        ? Motion.springSoft
+                                        : Motion.easeOut,
+                                    offset: showPlay || !move
+                                        ? Offset.zero
+                                        : const Offset(0, .28),
+                                    child: button,
+                                  ),
                                 ),
                               ),
                             ),

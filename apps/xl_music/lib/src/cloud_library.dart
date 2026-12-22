@@ -262,6 +262,8 @@ final class CloudLibrary extends ChangeNotifier {
     );
   }
 
+  void Function(CloudSource, AccountItem, bool)? onFavoriteChanged;
+
   /// Reserves the next idle turn before queued library reads resume.
   Future<void> setFavorite(
     CloudSource source,
@@ -275,6 +277,7 @@ final class CloudLibrary extends ChangeNotifier {
     final platform = source.account;
     int revision() => accounts.streamSessionRevision(platform, web: source.web);
     final expected = revision();
+    final feedback = onFavoriteChanged;
     if (!_favoriteWrites.add(platform)) {
       throw const AccountException(AccountErrorCode.busy, '此平台正在修改收藏');
     }
@@ -331,6 +334,9 @@ final class CloudLibrary extends ChangeNotifier {
         pending.offset = 0;
         pending.pagesWithoutNewItems = 0;
         pending.yieldedToAccount = false;
+      }
+      if (identical(feedback, onFavoriteChanged)) {
+        feedback?.call(source, item, favorite);
       }
       notifyListeners();
     } finally {
@@ -722,6 +728,11 @@ bool _qqWebsitePlaylistUnavailable(_PageKey key, Object error) =>
 
 String _errorText(_PageKey key, Object error) => switch (error) {
   _ when key.source.platform is PluginPlatform => '读取平台插件失败，请重试或在插件中心检查权限',
+  AccountException(code: AccountErrorCode.invalidResponse)
+      when key.source.platform == AccountPlatform.kugou =>
+    key.section == CloudSection.daily
+        ? '酷狗暂未返回每日推荐，请稍后重试'
+        : '未能读取酷狗云收藏，请刷新或在插件中心使用官网同步',
   _ when _qqWebsitePlaylistUnavailable(key, error) => '此 QQ 音乐歌单的公开曲目不可用',
   AccountException(code: AccountErrorCode.unsupported)
       when key.source.web &&

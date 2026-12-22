@@ -34,3 +34,17 @@ coverage/
 /apps/xl_music/macos/Flutter/XLUpdates.xcconfig
 **/node_modules/
 **/__pycache__/
+
+# Local network captures, service credentials and signing exports
+*.har
+*.pcap
+*.pcapng
+*.p7b
+*.credentials.json
+**/auth.json
+**/cookies.txt
+**/cookies.json
+**/client_secret*.json
+**/service-account*.json
+**/*.keychain-db
+**/gitleaks-report*.json

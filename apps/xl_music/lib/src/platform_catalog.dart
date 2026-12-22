@@ -4,6 +4,9 @@ part of 'cloud_library.dart';
 /// methods. External packages never receive the host's account or session.
 final class PlatformCatalog {
   const PlatformCatalog(this.accounts, this.plugins);
+  static const searchPageSize = 10;
+  static const songBatchSize = 50;
+  static const maxSongContinuations = 15;
   final AccountController accounts;
   final PluginRegistry? plugins;
 

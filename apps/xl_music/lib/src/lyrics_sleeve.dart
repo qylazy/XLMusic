@@ -41,10 +41,10 @@ class _AlbumStage extends StatelessWidget {
                     alignment: Alignment.centerLeft,
                     fit: BoxFit.scaleDown,
                     child: AnimatedSwitcher(
-                      duration: Motion.duration(context, Motion.normal),
-                      reverseDuration: Motion.duration(context, Motion.fast),
-                      switchInCurve: Motion.easeOut,
-                      switchOutCurve: Motion.easeOut.flipped,
+                      duration: Motion.duration(context, Motion.smooth),
+                      reverseDuration: Motion.duration(context, Motion.press),
+                      switchInCurve: Motion.emphasized,
+                      switchOutCurve: Curves.easeInCubic,
                       transitionBuilder: sleeveTransition,
                       child: AlbumSleeve(
                         key: ValueKey(track.path),
@@ -72,10 +72,16 @@ class _AlbumStage extends StatelessWidget {
 Widget sleeveTransition(Widget child, Animation<double> animation) =>
     FadeTransition(
       opacity: animation,
-      child: ScaleTransition(
-        scale: Tween(begin: .97, end: 1.0).animate(animation),
-        alignment: const Alignment(-.3, 0),
-        child: child,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(-.05, 0),
+          end: Offset.zero,
+        ).animate(animation),
+        child: ScaleTransition(
+          scale: Tween(begin: .94, end: 1.0).animate(animation),
+          alignment: const Alignment(-.3, 0),
+          child: child,
+        ),
       ),
     );
 
@@ -119,12 +125,12 @@ class _AlbumSleeveState extends State<AlbumSleeve> {
   Widget build(BuildContext context) {
     final p = context.palette;
     final side = widget.side;
-    final radius = BorderRadius.circular(side * .052);
+    final radius = albumCoverRadius(side);
     final discSize = side * .96;
     final travel = _expanded
-        ? .54
+        ? .55
         : widget.playing
-        ? .45
+        ? .47
         : .16;
     final opensPlayer = widget.onOpen != null;
     final action = opensPlayer
@@ -135,15 +141,28 @@ class _AlbumSleeveState extends State<AlbumSleeve> {
     final interactive =
         widget.onOpen ?? () => setState(() => _expanded = !_expanded);
 
-    final cover = DecoratedBox(
+    final glow = widget.palette.glow;
+    final cover = AnimatedContainer(
+      duration: Motion.duration(context, Motion.smooth),
+      curve: Motion.easeOut,
       decoration: BoxDecoration(
         borderRadius: radius,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: p.isDark ? .48 : .15),
-            blurRadius: side * .12,
-            spreadRadius: -side * .028,
-            offset: Offset(side * .01, side * .035),
+            color: glow.withValues(
+              alpha: p.isDark
+                  ? (widget.playing ? .28 : .14)
+                  : (widget.playing ? .22 : .10),
+            ),
+            blurRadius: side * (widget.playing ? .24 : .14),
+            spreadRadius: -side * .04,
+            offset: Offset(0, side * .06),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: p.isDark ? .56 : .16),
+            blurRadius: side * .14,
+            spreadRadius: -side * .03,
+            offset: Offset(side * .01, side * .04),
           ),
         ],
       ),
@@ -190,27 +209,49 @@ class _AlbumSleeveState extends State<AlbumSleeve> {
                     duration: Motion.duration(
                       context,
                       widget.playing || _expanded
-                          ? Motion.smooth
-                          : Motion.normal,
+                          ? Motion.surface
+                          : Motion.smooth,
                     ),
-                    curve: Motion.surfaceCurve,
+                    curve: Motion.emphasized,
                     builder: (_, fraction, child) => Transform.translate(
                       offset: Offset(side * fraction, 0),
                       child: child,
                     ),
                     child: RepaintBoundary(
                       key: const ValueKey('sleeve-disc'),
-                      child: SpinningVinyl(
-                        size: discSize,
-                        position: widget.position,
-                        playing: widget.playing,
-                        rotationKey: const ValueKey('sleeve-disc-rotation'),
-                        label: TrackArt(
-                          key: const ValueKey('disc-center-art'),
-                          track: widget.track,
-                          size: discSize * .35,
-                          showBadge: false,
-                          prioritizeCover: true,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            if (p.isDark)
+                              BoxShadow(
+                                color: glow.withValues(
+                                  alpha: widget.playing ? .26 : .14,
+                                ),
+                                blurRadius: discSize * .18,
+                                spreadRadius: -discSize * .02,
+                              )
+                            else
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: .16),
+                                blurRadius: discSize * .10,
+                                spreadRadius: -discSize * .03,
+                                offset: Offset(0, discSize * .03),
+                              ),
+                          ],
+                        ),
+                        child: SpinningVinyl(
+                          size: discSize,
+                          position: widget.position,
+                          playing: widget.playing,
+                          rotationKey: const ValueKey('sleeve-disc-rotation'),
+                          label: TrackArt(
+                            key: const ValueKey('disc-center-art'),
+                            track: widget.track,
+                            size: discSize * .35,
+                            showBadge: false,
+                            prioritizeCover: true,
+                          ),
                         ),
                       ),
                     ),

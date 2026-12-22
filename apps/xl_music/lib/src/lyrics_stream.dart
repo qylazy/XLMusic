@@ -86,6 +86,7 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
   Size? _viewportSize;
   double get _alignment => _lyricAnchor(widget.immersive);
   bool _userBrowsing = false;
+  Timer? _resumeTimer;
   int _programmaticScrollDepth = 0;
 
   int _active = -1;
@@ -120,6 +121,7 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
   @override
   void dispose() {
     widget.controller.deck.position.removeListener(_onClock);
+    _resumeTimer?.cancel();
     _scroll.dispose();
     super.dispose();
   }
@@ -152,6 +154,7 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
     final sig = _computeSignature();
     if (sig != _contentSignature) {
       _contentSignature = sig;
+      _resumeTimer?.cancel();
       _userBrowsing = false;
       _lastFollowedIndex = -2;
       _lineKeys.clear();
@@ -244,7 +247,7 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
 
     _programmaticScrollDepth++;
     _scroll
-        .animateTo(clamped, duration: Motion.smooth, curve: Motion.easeOut)
+        .animateTo(clamped, duration: Motion.surface, curve: Motion.emphasized)
         .whenComplete(() {
           if (_programmaticScrollDepth > 0) {
             _programmaticScrollDepth--;
@@ -253,7 +256,11 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
-    if (_programmaticScrollDepth > 0) return false;
+    if (notification.depth != 0 || !widget.controller.synced) return false;
+    if (_programmaticScrollDepth > 0 &&
+        notification is! UserScrollNotification) {
+      return false;
+    }
     final isUserScroll =
         (notification is ScrollStartNotification &&
             notification.dragDetails != null) ||
@@ -265,7 +272,30 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
     if (isUserScroll && !_userBrowsing) {
       setState(() => _userBrowsing = true);
     }
+    if (_userBrowsing) {
+      if (notification is ScrollStartNotification ||
+          notification is ScrollUpdateNotification) {
+        _resumeTimer?.cancel();
+      } else if (notification is ScrollEndNotification ||
+          (notification is UserScrollNotification &&
+              notification.direction == ScrollDirection.idle)) {
+        _resumeTimer?.cancel();
+        _resumeTimer = Timer(const Duration(seconds: 5), _resumeFollow);
+      }
+    }
     return false;
+  }
+
+  void _resumeFollow() {
+    _resumeTimer?.cancel();
+    if (!mounted || !_userBrowsing) return;
+    setState(() => _userBrowsing = false);
+    final animate = !Motion.reduced(context);
+    if (_active >= 0) {
+      _centerOnIndex(_active, animate: animate);
+    } else {
+      _performScroll(0, animate: animate);
+    }
   }
 
   double _topSpacerHeight(double viewportHeight) {
@@ -286,6 +316,7 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
 
   void _seekToLine(LyricLine line) {
     if (!widget.controller.synced || line.timeMs < 0) return;
+    _resumeTimer?.cancel();
     if (_userBrowsing) {
       setState(() => _userBrowsing = false);
     }
@@ -446,26 +477,57 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
                 ),
               ),
             ),
-            if (synced && activeIndex >= 0 && _userBrowsing)
-              Positioned(
-                right: widget.ultraCompact ? 8 : 14,
-                bottom: widget.ultraCompact ? 8 : 14,
-                child: IconButton(
-                  tooltip: '回到当前行',
-                  icon: const Icon(Icons.my_location_rounded, size: 18),
-                  style: IconButton.styleFrom(
-                    backgroundColor: p.panel,
-                    foregroundColor: widget.immersive
-                        ? p.accentInk
-                        : widget.trackPalette.text,
-                    side: BorderSide(color: p.lineStrong),
+            Positioned(
+              right: widget.ultraCompact ? 8 : 14,
+              bottom: widget.ultraCompact ? 8 : 14,
+              child: AnimatedSwitcher(
+                duration: Motion.duration(context, Motion.normal),
+                reverseDuration: Motion.duration(context, Motion.fast),
+                switchInCurve: Motion.springSoft,
+                switchOutCurve: Curves.easeInCubic,
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween(begin: .82, end: 1.0).animate(animation),
+                    child: child,
                   ),
-                  onPressed: () {
-                    setState(() => _userBrowsing = false);
-                    _centerOnIndex(activeIndex, animate: !reduced);
-                  },
                 ),
+                child: synced && activeIndex >= 0 && _userBrowsing
+                    ? DecoratedBox(
+                        key: const ValueKey('lyric-recenter-pill'),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          boxShadow: [
+                            BoxShadow(
+                              color: p.shadow.withValues(
+                                alpha: p.isDark ? .55 : .18,
+                              ),
+                              blurRadius: 14,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: IconButton(
+                          tooltip: '回到当前行',
+                          icon: const Icon(Icons.my_location_rounded, size: 18),
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size.square(40),
+                            fixedSize: const Size.square(40),
+                            shape: const CircleBorder(),
+                            backgroundColor: p.panel,
+                            foregroundColor: widget.immersive
+                                ? p.accentInk
+                                : widget.trackPalette.text,
+                            side: BorderSide(color: p.lineStrong),
+                          ),
+                          onPressed: _resumeFollow,
+                        ),
+                      )
+                    : const SizedBox.shrink(
+                        key: ValueKey('lyric-recenter-off'),
+                      ),
               ),
+            ),
           ],
         );
       },
@@ -569,11 +631,13 @@ class _LyricLineRowState extends State<_LyricLineRow> {
     if (!widget.synced) {
       textOpacity = .88;
     } else if (active) {
-      textOpacity = 1;
+      textOpacity = 1.0;
     } else if (widget.distance == 1) {
-      textOpacity = p.isDark ? .72 : .76;
+      textOpacity = p.isDark ? .64 : .70;
+    } else if (widget.distance == 2) {
+      textOpacity = p.isDark ? .44 : .52;
     } else {
-      textOpacity = p.isDark ? .58 : .65;
+      textOpacity = p.isDark ? .30 : .38;
     }
 
     final metrics = _lyricRowMetrics(
@@ -582,6 +646,15 @@ class _LyricLineRowState extends State<_LyricLineRow> {
       ultraCompact: widget.ultraCompact,
       active: active,
     );
+    final rowScale = !immersive
+        ? 1.0
+        : active
+        ? 1.0
+        : !widget.synced
+        ? .90
+        : widget.distance == 1
+        ? .87
+        : .83;
 
     Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -590,16 +663,14 @@ class _LyricLineRowState extends State<_LyricLineRow> {
         if (text.isNotEmpty)
           AnimatedDefaultTextStyle(
             duration: duration,
-            curve: Motion.easeOut,
+            curve: Motion.emphasized,
             style: TextStyle(
               fontFamily: 'PingFang SC',
               fontFamilyFallback: musicFontFallback,
               fontSize: metrics.primary,
-              fontWeight: immersive
-                  ? FontWeight.w600
-                  : (active ? FontWeight.w700 : FontWeight.w500),
+              fontWeight: active ? FontWeight.w700 : FontWeight.w600,
               height: metrics.height,
-              letterSpacing: immersive || active ? -.35 : -.15,
+              letterSpacing: immersive || active ? -.4 : -.15,
               color: p.ink,
             ),
             child: useWordLyric
@@ -619,7 +690,7 @@ class _LyricLineRowState extends State<_LyricLineRow> {
             ),
             child: AnimatedDefaultTextStyle(
               duration: duration,
-              curve: Motion.easeOut,
+              curve: Motion.emphasized,
               style: TextStyle(
                 fontFamily: 'PingFang SC',
                 fontFamilyFallback: musicFontFallback,
@@ -639,11 +710,11 @@ class _LyricLineRowState extends State<_LyricLineRow> {
       content = AnimatedScale(
         duration: Motion.duration(
           context,
-          active ? Motion.normal : Motion.menu,
+          active ? Motion.smooth : Motion.normal,
         ),
-        curve: Motion.easeOut,
+        curve: Motion.emphasized,
         alignment: Alignment.centerLeft,
-        scale: active || widget.synced ? metrics.scale : .9,
+        scale: rowScale,
         child: content,
       );
     }

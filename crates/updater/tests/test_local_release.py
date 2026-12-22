@@ -11,7 +11,7 @@ import unittest
 
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts/xl-release"
-REPO = "QingyChen/XLMusic"
+REPO = "qylazy/XLMusic"
 
 
 class LocalRelease(unittest.TestCase):

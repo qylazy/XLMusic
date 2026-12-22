@@ -25,6 +25,7 @@ class QueueStage extends StatelessWidget {
     required this.lyrics,
     required this.onClose,
     required this.onOpenLyrics,
+    this.radioBar,
 
     super.key,
   });
@@ -34,51 +35,88 @@ class QueueStage extends StatelessWidget {
   final LyricsController lyrics;
   final VoidCallback onClose;
   final VoidCallback onOpenLyrics;
+  final Widget? radioBar;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     return Material(
       color: p.canvas,
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          final split = bounds.maxWidth >= 960 && bounds.maxHeight >= 395;
-          final padding = switch (bounds.maxWidth) {
-            >= 760 => 26.0,
-            >= 360 => 12.0,
-            _ => 8.0,
-          };
-          return Padding(
-            padding: EdgeInsets.fromLTRB(padding, 12, padding, 0),
-            child: Row(
-              children: [
-                if (split) ...[
-                  SizedBox(
-                    key: const ValueKey('queue-now-playing-pane'),
-                    width: (bounds.maxWidth * .32).clamp(300.0, 490.0),
-                    child: _QueueNowPlaying(
-                      deck: deck,
-                      lyrics: lyrics,
-                      onOpenLyrics: onOpenLyrics,
-                    ),
-                  ),
-                  VerticalDivider(width: 32, color: p.line),
-                ],
-                Expanded(
-                  child: LayoutBuilder(
-                    builder: (context, list) => QueuePage(
-                      deck: deck,
-                      store: store,
-                      wide: list.maxWidth >= 620,
-                      lowHeight: list.maxHeight < 480,
-                      onClose: onClose,
-                    ),
-                  ),
-                ),
-              ],
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (AmbientAura.showPageBackground(context))
+            ListenableBuilder(
+              listenable: deck,
+              builder: (ctx, _) {
+                final palette = ctx.palette;
+                final track = deck.current;
+                final trackPalette = track == null
+                    ? null
+                    : TrackPalette.of(
+                        (track.album.isEmpty ? track.title : track.album)
+                            .hashCode,
+                        brightness: palette.brightness,
+                      );
+                return AmbientAura(
+                  color: trackPalette?.glow ?? palette.accent,
+                  secondaryColor:
+                      trackPalette?.primary ?? palette.accentSecondary,
+                  alignment: const Alignment(-0.78, -0.65),
+                  secondaryAlignment: const Alignment(0.85, 0.72),
+                  radius: 1.32,
+                  intensity: palette.isDark ? 0.16 : 0.085,
+                );
+              },
             ),
-          );
-        },
+          LayoutBuilder(
+            builder: (context, bounds) {
+              final split = bounds.maxWidth >= 960 && bounds.maxHeight >= 395;
+              final padding = switch (bounds.maxWidth) {
+                >= 760 => 26.0,
+                >= 360 => 12.0,
+                _ => 8.0,
+              };
+              return Padding(
+                padding: EdgeInsets.fromLTRB(padding, 14, padding, 0),
+                child: Row(
+                  children: [
+                    if (split) ...[
+                      SizedBox(
+                        key: const ValueKey('queue-now-playing-pane'),
+                        width: (bounds.maxWidth * .32).clamp(300.0, 490.0),
+                        child: _QueueNowPlaying(
+                          deck: deck,
+                          lyrics: lyrics,
+                          onOpenLyrics: onOpenLyrics,
+                        ),
+                      ),
+                      VerticalDivider(width: 32, color: p.line),
+                    ],
+                    Expanded(
+                      child: Column(
+                        children: [
+                          ?radioBar,
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, list) => QueuePage(
+                                deck: deck,
+                                store: store,
+                                wide: list.maxWidth >= 620,
+                                lowHeight: list.maxHeight < 480,
+                                onClose: onClose,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
@@ -125,10 +163,10 @@ class _QueueNowPlaying extends StatelessWidget {
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(6, 10, 6, 13),
                     child: AnimatedSwitcher(
-                      duration: Motion.duration(context, Motion.normal),
-                      reverseDuration: Motion.duration(context, Motion.fast),
-                      switchInCurve: Motion.easeOut,
-                      switchOutCurve: Motion.easeOut.flipped,
+                      duration: Motion.duration(context, Motion.smooth),
+                      reverseDuration: Motion.duration(context, Motion.press),
+                      switchInCurve: Motion.emphasized,
+                      switchOutCurve: Curves.easeInCubic,
                       transitionBuilder: sleeveTransition,
                       child: Column(
                         key: ValueKey(track.path),
@@ -836,7 +874,8 @@ class _QueueTrackRowSlotState extends State<_QueueTrackRowSlot> {
         queueDurationMs: _durationMs,
         emphasizeCurrent: true,
         onTap: () => guard(context, () => deck.jump(i)),
-        onToggleFavorite: item is TransientTrack
+        onToggleFavorite:
+            item is TransientTrack && !store.canBookmarkTrack(item)
             ? null
             : () => guard(context, () => store.toggleFavorite(item)),
         onPlayNext: _active

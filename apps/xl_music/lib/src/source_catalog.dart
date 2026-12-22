@@ -12,6 +12,32 @@ enum PluginQuery {
 }
 
 extension SourceCatalogOperations on SourceStore {
+  Future<List<int>> rankCandidates(
+    SourceInfo info,
+    AccountOperation operation,
+    List<Map<String, Object>> candidates,
+  ) {
+    if (!info.permissions.contains('recommend.rank') ||
+        candidates.isEmpty ||
+        candidates.length > 128) {
+      throw const FormatException('推荐排序请求无效');
+    }
+    return _readPlatform(info, operation, (_) async {
+      final reply = await _request({
+        'action': 'rank',
+        'package': info._package,
+        'candidates': candidates,
+      });
+      if (reply case {'order': List order}
+          when order.length == candidates.length &&
+              order.every((i) => i is int && i >= 0 && i < order.length) &&
+              order.toSet().length == order.length) {
+        return order.cast<int>();
+      }
+      throw const FormatException('推荐排序结果无效');
+    });
+  }
+
   /// Only the host may call a model. The isolated worker sees the metadata and
   /// an ordered list of validated labels, never the request or provider reply.
   Future<Map<String, dynamic>> classification(

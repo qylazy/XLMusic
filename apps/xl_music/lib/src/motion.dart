@@ -21,10 +21,11 @@ class SlidingHighlightTween extends Tween<Rect> {
   Rect lerp(double t) {
     final from = begin!;
     final to = end!;
-    final rest = Rect.lerp(from, to, Curves.easeInOutCubic.transform(t))!;
+    final rest = Rect.lerp(from, to, Motion.emphasized.transform(t))!;
+    final stretchWave = math.sin(math.pi * t);
     if (axis == Axis.horizontal) {
       final distance = to.center.dx - from.center.dx;
-      final trail = math.min(9.0, distance.abs() * .12) * math.sin(math.pi * t);
+      final trail = math.min(13.0, distance.abs() * .15) * stretchWave;
       return Rect.fromLTRB(
         rest.left - (distance > 0 ? trail : 0),
         rest.top,
@@ -33,7 +34,7 @@ class SlidingHighlightTween extends Tween<Rect> {
       );
     }
     final distance = to.center.dy - from.center.dy;
-    final trail = math.min(7.0, distance.abs() * .09) * math.sin(math.pi * t);
+    final trail = math.min(10.0, distance.abs() * .13) * stretchWave;
     return Rect.fromLTRB(
       rest.left,
       rest.top - (distance > 0 ? trail : 0),
@@ -70,7 +71,7 @@ class SlidingIndicator extends StatelessWidget {
         Rect.fromLTWH(width * offset, 0, width, height),
         axis: Axis.horizontal,
       ),
-      duration: Motion.duration(context, Motion.normal),
+      duration: Motion.duration(context, Motion.page),
       builder: (_, area, child) => Transform.translate(
         offset: Offset(area.left, 0),
         child: Transform.scale(
@@ -86,16 +87,18 @@ class SlidingIndicator extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(10),
           color: color,
-          border: Border.all(color: p.accent.withValues(alpha: .20)),
-          boxShadow: p.isDark
-              ? null
-              : [
-                  BoxShadow(
-                    color: p.shadow,
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
-                  ),
-                ],
+          border: Border.all(
+            color: p.accent.withValues(alpha: p.isDark ? .30 : .22),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: p.isDark
+                  ? p.accent.withValues(alpha: .10)
+                  : p.shadow.withValues(alpha: .11),
+              blurRadius: p.isDark ? 10 : 7,
+              offset: Offset(0, p.isDark ? 0 : 2),
+            ),
+          ],
         ),
       ),
     );
@@ -248,12 +251,12 @@ class _TactilePressState extends State<TactilePress> {
   }
 }
 
-/// Restrained cross-fade + subtle vertical glide for page switching.
+/// Expressive cross-fade + vertical depth glide for page switching.
 class PageFadeSlide extends StatelessWidget {
   const PageFadeSlide({
     required this.child,
     super.key,
-    this.duration = Motion.normal,
+    this.duration = Motion.page,
   });
 
   final Widget child;
@@ -264,9 +267,9 @@ class PageFadeSlide extends StatelessWidget {
     final instant = Motion.reduced(context) || duration == Duration.zero;
     return AnimatedSwitcher(
       duration: instant ? Duration.zero : duration,
-      reverseDuration: instant ? Duration.zero : Motion.release,
-      switchInCurve: Motion.easeOut,
-      switchOutCurve: Motion.easeOut.flipped,
+      reverseDuration: instant ? Duration.zero : Motion.press,
+      switchInCurve: Motion.emphasized,
+      switchOutCurve: Curves.easeInCubic,
       layoutBuilder: (currentChild, previousChildren) => Stack(
         fit: StackFit.expand,
         children: [
@@ -297,22 +300,86 @@ class PageFadeSlide extends StatelessWidget {
         child: AnimatedBuilder(
           animation: animation,
           child: child,
-          builder: (context, child) => Transform.translate(
-            offset: Offset(0, 6 * (1 - animation.value)),
-            child: child,
-          ),
+          builder: (context, child) {
+            final remaining = 1.0 - animation.value;
+            return Transform.translate(
+              offset: Offset(0, 14 * remaining),
+              child: Transform.scale(
+                scale: 1.0 - 0.014 * remaining,
+                alignment: Alignment.topCenter,
+                child: child,
+              ),
+            );
+          },
         ),
       );
 }
 
-/// Zero-blur radial ambient wash that smoothly shifts tint to match the active
-/// track's palette. Pure gradient fill — crisp, airy, and lightweight at 120Hz.
+/// Finite, zero-ticker staggered entrance reveal for cards, hero blocks and
+/// list items. Always settles cleanly in `pumpAndSettle()` and skips motion
+/// immediately when reduced motion is active.
+class StaggeredEntrance extends StatelessWidget {
+  const StaggeredEntrance({
+    required this.child,
+    this.index = 0,
+    this.offsetY = 14.0,
+    this.scaleBegin = 0.985,
+    this.duration = Motion.smooth,
+    super.key,
+  });
+
+  final Widget child;
+  final int index;
+  final double offsetY;
+  final double scaleBegin;
+  final Duration duration;
+
+  @override
+  Widget build(BuildContext context) {
+    if (Motion.reduced(context)) return child;
+    final clampedIndex = index.clamp(0, 6);
+    final delayMs = clampedIndex * 34;
+    final total = Duration(milliseconds: duration.inMilliseconds + delayMs);
+    final startFrac = delayMs / total.inMilliseconds;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.0, end: 1.0),
+      duration: total,
+      builder: (context, raw, content) {
+        final local = startFrac >= 1.0
+            ? 1.0
+            : ((raw - startFrac) / (1.0 - startFrac)).clamp(0.0, 1.0);
+        final t = Motion.emphasized.transform(local);
+        final remaining = 1.0 - t;
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, offsetY * remaining),
+            child: Transform.scale(
+              scale: scaleBegin + (1.0 - scaleBegin) * t,
+              alignment: Alignment.topCenter,
+              child: content,
+            ),
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
+/// Zero-blur dual-bloom radial ambient wash that smoothly shifts tint to match
+/// the active track's palette. Pure gradient fill — crisp, airy, and 120Hz-safe.
 class AmbientAura extends StatelessWidget {
+  // Keep the macOS dark canvas black without affecting artwork or dialog accents.
+  static bool showPageBackground(BuildContext context) =>
+      defaultTargetPlatform != TargetPlatform.macOS || !context.palette.isDark;
+
   const AmbientAura({
     required this.color,
     super.key,
     this.secondaryColor,
     this.alignment = const Alignment(-0.35, -1.18),
+    this.secondaryAlignment,
     this.radius = 1.32,
     this.intensity = 0.09,
   });
@@ -320,29 +387,53 @@ class AmbientAura extends StatelessWidget {
   final Color color;
   final Color? secondaryColor;
   final Alignment alignment;
+  final Alignment? secondaryAlignment;
   final double radius;
   final double intensity;
 
   @override
   Widget build(BuildContext context) {
     final secondary = secondaryColor ?? context.palette.accentSecondary;
+    final bloomAlignment =
+        secondaryAlignment ?? Alignment(-alignment.x * .8, -alignment.y * .55);
     return RepaintBoundary(
       child: IgnorePointer(
-        child: AnimatedContainer(
-          duration: Motion.duration(context, Motion.ambient),
-          curve: Motion.easeOut,
-          decoration: BoxDecoration(
-            gradient: RadialGradient(
-              center: alignment,
-              radius: radius,
-              colors: [
-                color.withValues(alpha: intensity),
-                secondary.withValues(alpha: intensity * .34),
-                Colors.transparent,
-              ],
-              stops: const [0.0, 0.48, 1.0],
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedContainer(
+              duration: Motion.duration(context, Motion.ambient),
+              curve: Motion.easeOut,
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: alignment,
+                  radius: radius,
+                  colors: [
+                    color.withValues(alpha: intensity),
+                    secondary.withValues(alpha: intensity * .38),
+                    Colors.transparent,
+                  ],
+                  stops: const [0.0, 0.50, 1.0],
+                ),
+              ),
             ),
-          ),
+            AnimatedContainer(
+              duration: Motion.duration(context, Motion.ambient),
+              curve: Motion.easeOut,
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: bloomAlignment,
+                  radius: radius * .92,
+                  colors: [
+                    secondary.withValues(alpha: intensity * .58),
+                    color.withValues(alpha: intensity * .18),
+                    Colors.transparent,
+                  ],
+                  stops: const [0.0, 0.45, 1.0],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

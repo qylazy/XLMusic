@@ -20,6 +20,31 @@ const _credential = 'synthetic-qr-credential';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('QQ stream denial rechecks the profile before clearing login', () async {
+    final provider = _MediaProvider();
+    final accounts = (await _Fixture.open(qq: provider)).accounts;
+    await accounts.login(_qq);
+    final revision = accounts.streamSessionRevision(_qq);
+    provider.streamError = const AccountException(
+      AccountErrorCode.unauthorized,
+      'denied',
+    );
+    await expectLater(
+      accounts.streamUri(_qq, 'TestTrackA'),
+      throwsA(_error(AccountErrorCode.forbidden)),
+    );
+    expect(accounts.connectionIssues, isEmpty);
+    expect(accounts.streamSessionRevision(_qq), revision);
+    provider.profileRejected = true;
+    await expectLater(
+      accounts.streamUri(_qq, 'TestTrackA'),
+      throwsA(_error(AccountErrorCode.unauthorized)),
+    );
+    expect(accounts.connectionIssues[_qq], AccountErrorCode.unauthorized);
+    provider.profileRejected = false;
+    await accounts.login(_qq);
+    expect(accounts.connectionIssues, isEmpty);
+  });
 
   test(
     'QR daily and stream use optional authorized provider capabilities',
@@ -510,7 +535,10 @@ final class _Fixture {
   late final AccountController accounts;
   FutureOr<Object?> Function(MethodCall)? respond;
 
-  static Future<_Fixture> open({QrAccountProvider? netease}) async {
+  static Future<_Fixture> open({
+    QrAccountProvider? netease,
+    QrAccountProvider? qq,
+  }) async {
     final fixture = _Fixture();
     final root = await Directory.systemTemp.createTemp('xl-daily-stream-test-');
     final messenger =
@@ -519,7 +547,7 @@ final class _Fixture {
     fixture.accounts = AccountController.withDependencies(
       root: root,
       qrProviders: {
-        _qq: QqQrProvider(transport: fixture.publicDetail),
+        _qq: qq ?? QqQrProvider(transport: fixture.publicDetail),
         _netease: ?netease,
       },
     );
@@ -606,6 +634,7 @@ final class _MediaProvider
   final dailyCalls = <(String, int, int)>[];
   final streamCalls = <(String, String)>[];
   final alternateCalls = <(String, String)>[];
+  bool profileRejected = false;
   AccountException? streamError;
 
   @override
@@ -626,7 +655,9 @@ final class _MediaProvider
   Future<AccountProfile> profile(
     String credential,
     AccountOperation op,
-  ) async => const AccountProfile('test-user', '测试用户');
+  ) async => profileRejected
+      ? throw const AccountException(AccountErrorCode.unauthorized, 'expired')
+      : const AccountProfile('test-user', '测试用户');
   @override
   Future<AccountPage> page(
     String credential,

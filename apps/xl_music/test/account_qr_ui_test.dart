@@ -18,7 +18,6 @@ import 'package:xl_music/src/accounts.dart' hide AccountPage;
 import 'package:xl_music/src/accounts/netease_qr.dart';
 import 'package:xl_music/src/accounts/qr_http.dart';
 import 'package:xl_music/src/design.dart';
-import 'package:xl_music/src/desktop_lyrics.dart';
 import 'package:xl_music/src/lyrics_controller.dart';
 import 'package:xl_music/src/playback.dart';
 import 'package:xl_music/src/plugin_hub.dart';
@@ -1220,7 +1219,6 @@ void main() {
       });
       final deck = _ReviewDeck();
       late LyricsController lyrics;
-      late DesktopLyricsController desktop;
       await tester.runAsync(() async {
         lyrics = LyricsController(
           deck,
@@ -1233,15 +1231,7 @@ void main() {
           debounce: Duration.zero,
         );
         await lyrics.initialized;
-        desktop = DesktopLyricsController(
-          tempDir,
-          deck,
-          lyrics,
-          helperPath: p.join(tempDir.path, 'missing-xl-lyrics-desktop'),
-        );
-        await desktop.load();
       });
-      addTearDown(desktop.dispose);
       addTearDown(lyrics.dispose);
       addTearDown(deck.dispose);
 
@@ -1297,7 +1287,6 @@ void main() {
               store: SourceStore(tempDir),
               deck: deck,
               lyrics: lyrics,
-              desktop: desktop,
               accounts: hubAccounts,
             ),
           ),

@@ -22,6 +22,7 @@ class _QueueEntry {
   _QueueEntry(this.track);
   final LibraryTrack track;
   int index = -1;
+  Object? appendBatch;
 }
 
 /// The queue is independent of the decoder and can be exercised without an
@@ -48,6 +49,7 @@ class PlaybackDeck extends Deck {
           return;
         }
         position.value = event.time;
+        if (event.time.inSeconds >= 5) _failedEntries.clear();
         _considerTransition();
         if (_store != null &&
             _checkpoint.elapsed >= const Duration(seconds: 5)) {
@@ -73,6 +75,7 @@ class PlaybackDeck extends Deck {
               await _cancelTransition();
               _atEnd = !event.failed;
               if (event.failed) {
+                _endListen(PlaybackEndReason.failed);
                 _loaded = null;
                 await _stopAndRelease();
               }
@@ -112,11 +115,33 @@ class PlaybackDeck extends Deck {
   var _disposed = false;
   final _requestedTransientOwners = Set<Object>.identity();
   LibraryTrack? _requestedFirstTrack;
-  bool _transientQueue = false;
+  _StoredPlayback? _pendingRestore;
+  bool _hasSnapshot = false;
+  bool _queueChanged = false;
+  bool _missingSelection = false;
+
+  Set<String> get pendingSources => _pendingRestore?.sources ?? const {};
+  bool get canStartLibrary =>
+      !_hasSnapshot && !_queueChanged && _selection == 0;
+  bool get missingStartupTrack => !_queueChanged && _missingSelection;
+
   int? _openingSelection;
   PlaybackLoad? _pendingLoad;
   TransientPlaybackFile? _loadedFile;
+  final _failedEntries = <_QueueEntry>{};
   static const _maxAttempts = 8;
+
+  // The same queue occurrence may start again after repeat-one or a route
+  // change. Only a successful foreground resume begins a listen.
+  LibraryTrack? _listening;
+  void _endListen(PlaybackEndReason reason) {
+    final track = _listening;
+    _listening = null;
+    if (track != null) reportEnd(track, reason);
+  }
+
+  @override
+  bool get seeking => _clockHeld;
 
   @protected
   Future<void> activateOutput() async {}
@@ -139,8 +164,36 @@ class PlaybackDeck extends Deck {
   }
 
   Future<void> restorePlaybackState() async {
-    final state = await _store?.read();
-    if (state == null || _disposed) return;
+    final saved = await _store?.read();
+    if (saved == null || _disposed || _exiting || !canStartLibrary) return;
+    _hasSnapshot = true;
+    _pendingRestore = saved;
+    await _output.setVolume(saved.cursor.volume);
+    if (_disposed || _exiting || _queueChanged) return;
+    volume = saved.cursor.volume;
+    if (saved.sources.isEmpty) _applyRestore(null);
+  }
+
+  /// No resolver is constructed until the host has restored the corresponding
+  /// accounts and plugins. A user action during that wait always wins.
+  void restoreSources(TransientTrack? Function(Object?) resolve) =>
+      _applyRestore(resolve);
+
+  void _applyRestore(TransientTrack? Function(Object?)? resolve) {
+    final saved = _pendingRestore;
+    if (saved == null ||
+        _disposed ||
+        _exiting ||
+        _selection != 0 ||
+        _queueChanged) {
+      return;
+    }
+    _pendingRestore = null;
+    final state = _store!.resolve(saved, resolve);
+    _missingSelection = saved.local.isNotEmpty && !state.selectionFound;
+    _requestedTransientOwners.addAll(
+      state.tracks.whereType<TransientTrack>().map((t) => t.owner),
+    );
     for (final track in state.tracks) {
       _entries.add(_QueueEntry(track)..index = _entries.length);
     }
@@ -148,9 +201,6 @@ class PlaybackDeck extends Deck {
     final cursor = state.cursor;
     index = cursor.index;
     mode = cursor.mode;
-    await _output.setVolume(cursor.volume);
-    if (_disposed) return;
-    volume = cursor.volume;
     _next.addAll({
       for (final i in cursor.next)
         if (i != index) _entries[i],
@@ -171,19 +221,28 @@ class PlaybackDeck extends Deck {
   /// Releases session-only audio before the application exits.
   Future<void> prepareForExit() async {
     _exiting = true;
+    _endListen(PlaybackEndReason.interrupted);
+    _pendingLoad?._cancel();
     _transition?.request._cancel();
     await _enqueue(_cancelTransition);
     await _preparing;
+    // Save the queue while its account-bound rows still exist. Neither
+    // session teardown nor the later dispose may replace it with leftovers.
+    await _save(full: true, exiting: true);
     for (final owner in _requestedTransientOwners.toList()) {
       await revokeTransientPlayback(owner);
     }
-    await savePlaybackState();
   }
 
-  Future<void> _save({bool full = false}) {
+  Future<void> _save({bool full = false, bool exiting = false}) {
     _checkpoint.reset();
     final store = _store;
-    if (store == null || _transientQueue) return Future<void>.value();
+    if (store == null ||
+        (_exiting && !exiting) ||
+        _pendingRestore != null ||
+        _missingSelection) {
+      return Future<void>.value();
+    }
     return store.save((
       tracks: tracks,
       cursor: (
@@ -202,6 +261,9 @@ class PlaybackDeck extends Deck {
   _QueueEntry? get _selected => _entries.isEmpty ? null : _entries[index];
 
   void _refreshTracks() {
+    _queueChanged = true;
+    _pendingRestore = null;
+    _missingSelection = false;
     for (var i = 0; i < _entries.length; i++) {
       _entries[i].index = i;
     }
@@ -275,8 +337,8 @@ class PlaybackDeck extends Deck {
       });
       final firstIndex = entries.indexOf(first);
       if (firstIndex == -1) return;
+      _endListen(PlaybackEndReason.replaced);
       _resumeRequired = _sleeping || pause != _pause;
-      _transientQueue = entries.any((entry) => entry.track is TransientTrack);
       _entries
         ..clear()
         ..addAll(entries);
@@ -298,6 +360,11 @@ class PlaybackDeck extends Deck {
     final pause = _pause;
     return _enqueue(() async {
       if (_selection != selection || !_entries.contains(entry)) return;
+      _endListen(
+        identical(entry, _selected)
+            ? PlaybackEndReason.replaced
+            : PlaybackEndReason.skipped,
+      );
       _resumeRequired = _sleeping || pause != _pause;
       if (mode == PlayMode.shuffle) _shuffle.visit(entry);
       await _loadFrom(entry, selection, pause, play: true);
@@ -325,9 +392,9 @@ class PlaybackDeck extends Deck {
           !_requestedTransientOwners.contains(track.owner)) {
         return;
       }
+      _endListen(PlaybackEndReason.skipped);
       final entry = _QueueEntry(track);
       _entries.insert(_entries.isEmpty ? 0 : index + 1, entry);
-      if (track is TransientTrack) _transientQueue = true;
       for (final queued in _entries.map((entry) => entry.track)) {
         if (queued is TransientTrack) {
           _requestedTransientOwners.add(queued.owner);
@@ -336,7 +403,7 @@ class PlaybackDeck extends Deck {
       _refreshTracks();
       _resumeRequired = _sleeping || pause != _pause;
       if (mode == PlayMode.shuffle) _shuffle.visit(entry);
-      await _loadFrom(entry, selection, pause, play: true, skip: false);
+      await _loadFrom(entry, selection, pause, play: true);
     });
   }
 
@@ -349,6 +416,7 @@ class PlaybackDeck extends Deck {
       if (_selection != selection || current == null) return;
       final next = _target(delta: delta);
       if (next == null) return;
+      _endListen(PlaybackEndReason.skipped);
       _resumeRequired = _sleeping || pause != _pause;
       await _loadFrom(next, selection, pause, play: true);
     });
@@ -356,13 +424,19 @@ class PlaybackDeck extends Deck {
 
   bool get _openingTransientQueue =>
       _openingSelection != null &&
-      (_transientQueue || _requestedTransientOwners.isNotEmpty);
+      (_requestedTransientOwners.isNotEmpty ||
+          tracks.any((t) => t is TransientTrack));
 
   int _cancelSelection() {
+    _failedEntries.clear();
     _pendingLoad?._cancel();
     _transition?.request._cancel();
     return ++_selection;
   }
+
+  @override
+  LibraryTrack? get upcomingTrack =>
+      _target(natural: true, preview: true)?.track;
 
   _QueueEntry? _target({
     int delta = 1,
@@ -392,9 +466,11 @@ class PlaybackDeck extends Deck {
   }
 
   Future<void> _finish(bool failed, int selection, int pause) async {
+    _endListen(failed ? PlaybackEndReason.failed : PlaybackEndReason.completed);
     if (!failed && await _handoff(selection, pause)) return;
     if (_disposed || selection != _selection) return;
     await _cancelTransition();
+    if (_disposed || selection != _selection || pause != _pause) return;
     final track = current!;
     if (failed) {
       diagnosticLog.record(
@@ -406,10 +482,12 @@ class PlaybackDeck extends Deck {
       );
     }
     playing = false;
-    final next = failed && track is TransientTrack
+    if (failed) _failedEntries.add(_selected!);
+    final next =
+        failed && (!skipOnFailure || _failedEntries.length >= _maxAttempts)
         ? null
         : _target(natural: true, failed: failed);
-    if (next == null || (failed && identical(next, _selected))) {
+    if (next == null || (failed && _failedEntries.contains(next))) {
       _atEnd = !failed;
       if (failed) {
         _loaded = null;
@@ -453,6 +531,7 @@ class PlaybackDeck extends Deck {
     if (stale()) return;
     await _cancelTransition();
     if (stale()) return;
+    _missingSelection = false;
     _failedTransition = null;
     playing = false;
     _loaded = null;
@@ -463,16 +542,19 @@ class PlaybackDeck extends Deck {
       await _stopAndRelease();
     }
     var skipped = previousFailure == null ? 0 : 1;
-    final attempted = <_QueueEntry>{};
+    if (previousFailure == null) _failedEntries.clear();
     _QueueEntry? entry = first;
     var failure = previousFailure == null
         ? null
+        : previousFailure is TransientTrack
+        ? '云端音频播放中断，请重试'
         : '无法继续播放「${previousFailure.title}」，请检查音频文件';
 
     while (entry != null &&
         skipped < _maxAttempts &&
         !stale() &&
-        attempted.add(entry)) {
+        !_failedEntries.contains(entry)) {
+      entry.appendBatch = null;
       _next.remove(entry);
       index = entry.index;
       duration = _trackDuration;
@@ -511,7 +593,17 @@ class PlaybackDeck extends Deck {
         accessible = await _localFileExists(track.path);
         if (stale()) return;
         if (accessible) {
-          length = await _output.load(track.path, source, cancelled: stale);
+          try {
+            length = await _output.load(track.path, source, cancelled: stale);
+          } catch (error, stack) {
+            diagnosticLog.record(
+              DiagnosticEvent.playbackOutputFailed,
+              operation: source,
+              result: kind,
+              error: error,
+              stack: stack,
+            );
+          }
         }
       }
       if (stale()) {
@@ -530,6 +622,7 @@ class PlaybackDeck extends Deck {
           }
         } catch (error, stack) {
           if (!stale()) {
+            reportEnd(track, PlaybackEndReason.failed);
             diagnosticLog.record(
               DiagnosticEvent.playbackOutputFailed,
               operation: source,
@@ -538,10 +631,9 @@ class PlaybackDeck extends Deck {
               stack: stack,
             );
           }
-          if (track is! TransientTrack) rethrow;
+          failure = '无法启动音频播放，请重试';
           _loaded = null;
           await _stopAndRelease();
-          if (!stale()) errors.add('无法启动音频播放，请重试');
         } finally {
           if (stale()) {
             _loaded = null;
@@ -557,24 +649,34 @@ class PlaybackDeck extends Deck {
             unawaited(_changed());
           }
         }
-        if (skipped > 0 && !stale()) {
-          errors.add('已跳过 $skipped 首歌曲。$failure');
+        if (stale()) return;
+        if (_loaded == source) {
+          if (skipped > 0) errors.add('已跳过 $skipped 首歌曲。$failure');
+          return;
         }
-        return;
+      } else {
+        reportEnd(track, PlaybackEndReason.failed);
+        if (track is! TransientTrack) {
+          diagnosticLog.record(
+            accessible
+                ? DiagnosticEvent.playbackDecodeFailed
+                : DiagnosticEvent.playbackFileMissing,
+            operation: source,
+            result: kind,
+          );
+          failure ??= accessible
+              ? '无法解码「${track.title}」，请检查音频文件'
+              : '无法访问「${track.title}」，请重新导入歌曲所在文件夹';
+        }
       }
-      if (track is TransientTrack) break;
-      diagnosticLog.record(
-        accessible
-            ? DiagnosticEvent.playbackDecodeFailed
-            : DiagnosticEvent.playbackFileMissing,
-        operation: source,
-        result: kind,
-      );
+      if (stale()) return;
+      _failedEntries.add(entry);
       skipped++;
-      failure ??= accessible
-          ? '无法解码「${track.title}」，请检查音频文件'
-          : '无法访问「${track.title}」，请重新导入歌曲所在文件夹';
-      entry = skip && skipped < _maxAttempts
+      entry =
+          skip &&
+              skipOnFailure &&
+              canPlay() &&
+              _failedEntries.length < _maxAttempts
           ? _target(natural: true, failed: true)
           : null;
     }
@@ -654,6 +756,7 @@ class PlaybackDeck extends Deck {
         return;
       }
       playing = true;
+      _listening = this.current;
     } finally {
       if (fade) await _setMasterVolume(volume);
     }
@@ -661,6 +764,20 @@ class PlaybackDeck extends Deck {
 
   @override
   Future<void> toggle() => _requestPlay(toggle: true);
+
+  Future<void> resumeOnStartup() async {
+    if (_disposed ||
+        _exiting ||
+        _selection != 0 ||
+        _queueChanged ||
+        _pendingRestore != null ||
+        _missingSelection ||
+        playing ||
+        current == null) {
+      return;
+    }
+    await _requestPlay();
+  }
 
   Future<void> _requestPlay({bool toggle = false}) {
     final selection = _selection;
@@ -752,6 +869,7 @@ class PlaybackDeck extends Deck {
   Future<void> suspendPlayback({bool sleeping = false}) {
     if (sleeping) _sleeping = true;
     _resumeRequired = true;
+    _endListen(PlaybackEndReason.interrupted);
     return pause(fade: false);
   }
 
@@ -813,12 +931,10 @@ class PlaybackDeck extends Deck {
       }
       final entry = _QueueEntry(track);
       if (_entries.isEmpty) {
-        _transientQueue = track is TransientTrack;
         _entries.add(entry);
         index = 0;
         _resetShuffle();
       } else {
-        if (track is TransientTrack) _transientQueue = true;
         final after = _next.isEmpty ? index : _next.last.index;
         final currentEntry = _selected;
         _entries.insert(after + 1, entry);
@@ -829,6 +945,90 @@ class PlaybackDeck extends Deck {
       if (_entries.length == 1) duration = _trackDuration;
       unawaited(_changed());
     });
+  }
+
+  @override
+  Future<QueueAppend?> appendTracks(
+    List<LibraryTrack> items, {
+    bool Function()? stillValid,
+    int limit = 1000,
+  }) async {
+    if (_disposed ||
+        _exiting ||
+        current == null ||
+        items.isEmpty ||
+        _openingSelection != null ||
+        tracks.length >= limit) {
+      return null;
+    }
+    final previous = tracks;
+    final cursor = index;
+    final selection = _selection;
+    final playMode = mode;
+    final added = List<LibraryTrack>.unmodifiable(
+      items.take(limit - tracks.length),
+    );
+    QueueAppend? receipt;
+    await _enqueue(() async {
+      if (_exiting ||
+          !identical(previous, tracks) ||
+          selection != _selection ||
+          cursor != index ||
+          playMode != mode ||
+          stillValid?.call() == false) {
+        return;
+      }
+      // Appending at a wraparound would silently change a transition which
+      // has already reserved the first song of the next round.
+      if (_transition != null &&
+          mode == PlayMode.repeatAll &&
+          _next.isEmpty &&
+          index == _entries.length - 1) {
+        return;
+      }
+      final batch = Object();
+      final entries = [
+        for (final track in added) _QueueEntry(track)..appendBatch = batch,
+      ];
+      for (final track in added.whereType<TransientTrack>()) {
+        _requestedTransientOwners.add(track.owner);
+      }
+      _entries.addAll(entries);
+      if (mode == PlayMode.shuffle) _shuffle.append(entries);
+      _refreshTracks();
+      receipt = QueueAppend._(
+        added,
+        () => _undoAppend(batch),
+        () =>
+            _entries.length > index + 1 &&
+            identical(_entries.last.appendBatch, batch),
+      );
+      unawaited(_changed());
+    });
+    return receipt;
+  }
+
+  Future<int> _undoAppend(Object batch) async {
+    var removed = 0;
+    await _enqueue(() async {
+      if (_exiting) return;
+      // Exact occurrence identity protects duplicates, explicit inserts,
+      // manually moved rows and already-played songs even after a jump back.
+      while (_entries.length > index + 1) {
+        final last = _entries.last;
+        if (!identical(last.appendBatch, batch) ||
+            identical(_transition?.next, last)) {
+          break;
+        }
+        _entries.removeLast();
+        if (mode == PlayMode.shuffle) _shuffle.remove(last);
+        removed++;
+      }
+      if (removed == 0) return;
+      _refreshTracks();
+      unawaited(_changed());
+    });
+    return removed;
   }
 
   @override
@@ -844,6 +1044,7 @@ class PlaybackDeck extends Deck {
         }
         final destination = from < index ? index : index + 1;
         final entry = _entries.removeAt(from);
+        entry.appendBatch = null;
         _entries.insert(destination, entry);
         _next
           ..remove(entry)
@@ -861,6 +1062,7 @@ class PlaybackDeck extends Deck {
       if (target < 0 || target >= _entries.length) return;
       final selected = _selected;
       final removed = _entries.removeAt(target);
+      if (identical(selected, removed)) _endListen(PlaybackEndReason.removed);
       removed.index = -1;
       _next.remove(removed);
       _shuffle.remove(removed);
@@ -885,6 +1087,7 @@ class PlaybackDeck extends Deck {
       return;
     }
     final selected = _selected!;
+    _entries[from].appendBatch = null;
     _entries.insert(to, _entries.removeAt(from));
     _refreshTracks();
     index = selected.index;
@@ -896,6 +1099,7 @@ class PlaybackDeck extends Deck {
     _requestedTransientOwners.clear();
     _cancelSelection();
     return _enqueue(() async {
+      _endListen(PlaybackEndReason.removed);
       _entries.clear();
       _next.clear();
       _resetShuffle();
@@ -919,6 +1123,7 @@ class PlaybackDeck extends Deck {
     return _enqueue(() async {
       final selected = _selected;
       if (!_entries.any((entry) => owned(entry.track))) return;
+      if (owned(selected?.track)) _endListen(PlaybackEndReason.interrupted);
       _entries.removeWhere((entry) => owned(entry.track));
       _next.removeWhere((entry) => owned(entry.track));
       _refreshTracks();
@@ -957,6 +1162,7 @@ class PlaybackDeck extends Deck {
   @override
   void dispose() {
     if (_disposed) return;
+    _endListen(PlaybackEndReason.interrupted);
     final saved = _save(full: true);
     _disposed = true;
     _cancelSelection();
@@ -996,6 +1202,12 @@ class _ShuffleOrder {
   final _remaining = <_QueueEntry>{};
   final _order = <_QueueEntry>[];
   var _cursor = -1;
+
+  void append(List<_QueueEntry> entries) {
+    // Pull from the back, leaving this round's preview and history intact.
+    _order.insertAll(0, entries.reversed);
+    _remaining.addAll(entries);
+  }
 
   void reset(List<_QueueEntry> entries, _QueueEntry? current) {
     _history.clear();

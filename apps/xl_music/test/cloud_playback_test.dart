@@ -106,6 +106,7 @@ final class _Account extends Fake
   @override
   final hosts = const ['qr.example.invalid'];
   final reads = <String>[];
+  String profileId = 'test-account';
   Future<AccountPage> Function()? readPage;
   FutureOr<Uri> Function(String) track = (id) => _qq('/$id.mp3');
 
@@ -125,7 +126,7 @@ final class _Account extends Fake
   Future<AccountProfile> profile(
     String credential,
     AccountOperation op,
-  ) async => const AccountProfile('test-account', '测试账号');
+  ) async => AccountProfile(profileId, '测试账号');
 
   @override
   Future<Uri> streamUri(
@@ -769,6 +770,19 @@ void main() {
       await enable(AccountPlatform.netease);
     });
 
+    test('a manual retry with a full grant restores recommendation eligibility', () async {
+      final row = CloudMusicRow(_netease, _songs.first);
+      provider.track = (_) => throw qrStreamNotAuthorized;
+      await playNetease();
+      expect(playback.recentlyDenied(row), isTrue);
+      expect(playback.canQueue(row), isTrue);
+
+      provider.track = (_) => original;
+      await playNetease();
+      expect(output.paths, hasLength(1));
+      expect(playback.recentlyDenied(row), isFalse);
+    });
+
     for (final (status, alternate) in [
       (401, false),
       (403, false),
@@ -866,6 +880,10 @@ void main() {
         await deck.savePlaybackState();
 
         final expired = error.code == AccountErrorCode.unauthorized;
+        final row = CloudMusicRow(_netease, _songs.first);
+        expect(playback.recentlyDenied(row), error == qrStreamNotAuthorized);
+        expect(playback.recentlyDenied(CloudMusicRow(_netease, _songs.last)), isFalse);
+        expect(playback.recentlyDenied(CloudMusicRow(_source, _songs.first)), isFalse);
         expect(provider.reads, [_songs.first.id]);
         expect(provider.mp3Reads, [_songs.first.id]);
         expect(urls, [original]);
@@ -873,7 +891,7 @@ void main() {
           if (!expired)
             switch (error) {
               qrStreamInvalidResponse => '网易云音乐返回的播放地址信息无法识别，请重试',
-              qrStreamNotAuthorized => '网易云音乐未授予当前账号这首歌曲的完整播放权限',
+              qrStreamNotAuthorized => '网易云音乐暂未提供完整版，可能仅限试听或当前账号无播放权限',
               _ => error.message,
             },
         ]);
@@ -1031,7 +1049,7 @@ void main() {
         expect(provider.alternateReads, isEmpty);
         expect(errors, [
           error == qrStreamNotAuthorized
-              ? '网易云音乐未授予当前账号这首歌曲的完整播放权限'
+              ? '网易云音乐暂未提供完整版，可能仅限试听或当前账号无播放权限'
               : error.message,
         ]);
         expect(output.paths, isEmpty);
@@ -1074,7 +1092,7 @@ void main() {
       (
         'lost playback authorization',
         qrStreamNotAuthorized,
-        '网易云音乐未授予当前账号这首歌曲的完整播放权限',
+        '网易云音乐暂未提供完整版，可能仅限试听或当前账号无播放权限',
       ),
       (
         'a platform permission rejection',
@@ -2081,7 +2099,192 @@ void main() {
     },
   );
 
-  test('logout discards an active transfer and leaves the previous local checkpoint intact', () async {
+  group('restart with platform tracks', () {
+    late LibraryTrack local;
+    late Completer<String> credential;
+
+    AccountController storedAccounts() => AccountController.withDependencies(
+      root: root,
+      qrProviders: {AccountPlatform.qq: qq},
+      nativeCall: (method, _) async {
+        if (method == 'secretRead') return await credential.future;
+        return null;
+      },
+    );
+
+    setUp(() async {
+      playback.dispose();
+      accounts.dispose();
+      credential = Completer<String>();
+      accounts = storedAccounts();
+      await enable(AccountPlatform.qq);
+      playback = openPlayback();
+      local = LibraryTrack(
+        path: (File('${root.path}/local.wav')..createSync()).path,
+        title: '本地',
+        artist: '',
+        album: '',
+        durationMs: _duration.inMilliseconds,
+      );
+    });
+
+    Future<void> restart() async {
+      await deck.prepareForExit();
+      playback.dispose();
+      deck.dispose();
+      await deck.closed;
+      accounts.dispose();
+      expect(cache.listSync(), isEmpty);
+      urls.clear();
+      qq.reads.clear();
+      output = _SilentOutput();
+      deck = PlaybackDeck(output, root: root);
+      deck.errors.stream.listen(errors.add);
+      await deck.restorePlaybackState();
+      accounts = storedAccounts();
+      playback = openPlayback();
+      // The native credential read can remain pending after load completes.
+      await accounts.load();
+    }
+
+    test(
+      'resumes the exact duplicate and its play-next entry on demand',
+      () async {
+        final row = CloudMusicRow(_source, _songs.first);
+        final next = CloudMusicRow(_source, _songs.last);
+        await playback.playRows([row, LocalMusicRow(local), row], 2);
+        final oldHandle = deck.current!.path;
+        await deck.setMode(PlayMode.repeatOne);
+        await playback.playNextRow(next);
+        await deck.setVolume(37);
+        const position = Duration(milliseconds: 4321);
+        await deck.seek(position);
+        await restart();
+        final restoring = playback.restoreQueue();
+        await Future<void>.delayed(Duration.zero);
+        expect(deck.current, isNull);
+        credential.complete(_credential);
+        await restoring;
+
+        expect(deck.tracks.map((t) => t.title), [
+          row.title,
+          local.title,
+          row.title,
+          next.title,
+        ]);
+        expect(deck.index, 2);
+        expect(deck.current!.path, isNot(oldHandle));
+        expect(
+          playback.isCurrentCloudTrack(deck.current! as TransientTrack),
+          isTrue,
+        );
+        expect(deck.mode, PlayMode.repeatOne);
+        expect(deck.volume, 37);
+        expect(output.volume, 37);
+        expect(deck.position.value, position);
+        expect(deck.duration, _duration);
+        expect(playback.matchesRow(next, deck.upcomingTrack), isTrue);
+        expect(deck.playing, isFalse);
+        expect(qq.reads, isEmpty);
+        expect(urls, isEmpty);
+        expect(output.paths, isEmpty);
+
+        await deck.toggle();
+        expect(qq.reads, [row.item.id]);
+        expect(output.seeks, [position]);
+        expect(deck.playing, isTrue);
+        output.finishes.add((source: output.source!, failed: false));
+        await deck.savePlaybackState();
+        expect(deck.index, 3);
+        expect(qq.reads, [row.item.id, next.item.id]);
+        await accounts.logout(AccountPlatform.qq);
+        await deck.savePlaybackState();
+        expect(deck.tracks.single.path, local.path);
+        expect(cache.listSync(), isEmpty);
+        expect(errors, isEmpty);
+      },
+    );
+
+    test(
+      'a different account cannot inherit the saved cloud selection',
+      () async {
+        await playback.playRows([
+          CloudMusicRow(_source, _songs.first),
+          LocalMusicRow(local),
+        ], 0);
+        await deck.seek(const Duration(seconds: 4));
+        qq.profileId = 'different-account';
+        await restart();
+        credential.complete(_credential);
+        await playback.restoreQueue();
+        expect(accounts.state(AccountPlatform.qq).profile?.id, qq.profileId);
+        expect(deck.tracks.single.path, local.path);
+        expect(deck.position.value, Duration.zero);
+        expect(deck.playing, isFalse);
+        expect(output.paths, isEmpty);
+        expect(qq.reads, isEmpty);
+      },
+    );
+
+    test(
+      'manual playback wins while the old session is being checked',
+      () async {
+        await playback.play(_source, _songs, 1);
+        await restart();
+        final pending = playback.restoreQueue();
+        await deck.open([local], 0);
+        await deck.pause();
+        credential.complete(_credential);
+        await pending;
+        await deck.resumeOnStartup();
+        expect(deck.tracks.single.path, local.path);
+        expect(deck.playing, isFalse);
+        expect(qq.reads, isEmpty);
+      },
+    );
+
+    test('partial restore keeps the original queue and remaps progress until a user edit', () async {
+      await playback.playRows([
+        CloudMusicRow(_source, _songs.first),
+        LocalMusicRow(local),
+        CloudMusicRow(_source, _songs.last),
+      ], 1);
+      final initial = qq.profileId;
+      qq.profileId = 'not-the-owner';
+      await restart();
+      credential.complete(_credential);
+      await playback.restoreQueue();
+      expect(deck.tracks.single.path, local.path);
+      await deck.resumeOnStartup();
+      expect(deck.playing, isTrue);
+      await deck.seek(const Duration(seconds: 6));
+      await deck.pause();
+      qq.profileId = initial;
+      await restart();
+      await playback.restoreQueue();
+      expect(deck.tracks, hasLength(3));
+      expect(deck.index, 1);
+      expect(deck.current!.path, local.path);
+      expect(deck.position.value, const Duration(seconds: 6));
+      expect(qq.reads, isEmpty);
+    });
+
+    test('clearing the queue wins over a late account restore', () async {
+      await playback.play(_source, _songs, 1);
+      await restart();
+      final restoring = playback.restoreQueue();
+      await deck.clearQueue();
+      credential.complete(_credential);
+      await restoring;
+      expect(deck.tracks, isEmpty);
+      await restart();
+      await playback.restoreQueue();
+      expect(deck.tracks, isEmpty);
+      expect(qq.reads, isEmpty);
+    });
+  });
+
+  test('logout discards an active transfer without resurrecting a stale local queue', () async {
     final local = File('${root.path}/local.wav')..createSync();
     final track = LibraryTrack(
       path: local.path,
@@ -2096,14 +2299,23 @@ void main() {
     await deck.open([track], 0);
     await deck.savePlaybackState();
     final snapshot = File('${root.path}/playback.json');
-    final checkpoint = snapshot.readAsStringSync();
+    expect(
+      jsonDecode(await snapshot.readAsString())['tracks'][0]['path'],
+      local.path,
+    );
 
     final coverUrl = Uri.parse(
       'https://y.gtimg.cn/music/photo_new/T002R300x300M00000123456789AbCd.jpg',
     );
     final first = _songs.first;
     await playback.play(_source, [
-      AccountItem(first.id, first.name, first.subtitle, coverUrl: coverUrl),
+      AccountItem(
+        first.id,
+        first.name,
+        first.subtitle,
+        coverUrl: coverUrl,
+        sourceUrl: _qq('/private.mp3'),
+      ),
       _songs.last,
     ], 0);
     final cloudTrack = deck.current as TransientTrack;
@@ -2121,16 +2333,24 @@ void main() {
     await collection.addToPlaylist(collection.playlists.single.id, cloudTrack);
     expect(collection.history, isEmpty);
     expect(collection.favorites, isEmpty);
+    await deck.savePlaybackState();
+    expect(await snapshot.readAsString(), contains(first.name));
     final blobs = root.listSync().whereType<File>().where(
       (file) => file.path.endsWith('.json'),
     );
     for (final file in blobs) {
       final value = await file.readAsString();
       expect(value, isNot(contains(cloudTrack.path)));
+      expect(value, isNot(contains(queuedTrack.path)));
+      expect(value, isNot(contains(cache.path)));
+      expect(value, isNot(contains(_host)));
       expect(value, isNot(contains(_token)));
       expect(value, isNot(contains(_credential)));
-      expect(value, isNot(contains(_songs.first.name)));
-      expect(value, isNot(contains(coverUrl.toString())));
+      expect(value, isNot(contains(qq.profileId)));
+      if (file.path != snapshot.path) {
+        expect(value, isNot(contains(_songs.first.name)));
+        expect(value, isNot(contains(coverUrl.toString())));
+      }
     }
 
     final started = Completer<void>();
@@ -2151,8 +2371,10 @@ void main() {
     await deck.savePlaybackState();
     expect(deck.tracks, isEmpty);
     expect(cache.listSync(), isEmpty);
-    expect(snapshot.readAsStringSync(), checkpoint);
-    expect(jsonDecode(checkpoint)['tracks'][0]['path'], local.path);
+    final cleared = await snapshot.readAsString();
+    expect(jsonDecode(cleared)['tracks'], isEmpty);
+    expect(cleared, isNot(contains(first.name)));
+    expect(cleared, isNot(contains(coverUrl.toString())));
     expect(errors, isEmpty);
   });
 

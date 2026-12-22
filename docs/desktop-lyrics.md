@@ -1,33 +1,32 @@
-# M14 · macOS 歌词桌面桥
+# macOS 桌面歌词与灵动岛
 
-XLMusic 通过同一应用包内的 `xl-lyrics-desktop` 显示当前歌曲的桌面歌词。启用由本机用户授权。桥使用两条由系统为父子进程创建的匿名管道，播放、选词和歌词搜索仍由 XLMusic 管理。
+在「设置 → 歌词 → 桌面歌词与灵动岛」或播放页的显示器按钮中打开。两项独立启用，首次使用均关闭。旧版已启用的歌词桌面会保留桌面歌词开关。播放时复用 XL 当前的歌词、译文与时间轴，辅助进程不联网、不另行匹配歌词。
 
-## 应用接入与授权
+- 灵动岛跟随主显示器，有刘海时贴合刘海，其余屏幕使用胶囊。鼠标悬停展开，移开收起。展开后可以切换上一首或下一首、播放或暂停、拖动进度条。只使用 XL 已缓存且符合大小限制的封面，没有封面时显示音符。
+- 桌面歌词可调字号、颜色、对齐、背景不透明度和歌曲信息。拖动面板移动，拖右下角缩放。锁定后鼠标穿透，在同一设置面板解锁。
+- 基础能力由「歌词桌面」提供。「更多设置」显示[歌词桌面官网](https://gc.xinglanzhenke.com/)和下载入口。
 
-在 Flutter 所有者中创建 `DesktopLyricsController(root, deck, lyrics)` 并调用 `load()`。`installed`、`enabled`、`connected` 和 `error` 通过 `ChangeNotifier` 更新。首次使用时三项布尔值均为 false。
+## 应用接入
 
-- `install()` 在应用支持目录创建 `desktop-lyrics-v1.json`，记录已安装和关闭状态。传入空目录参数时只在内存保留状态。
-- `setEnabled(true)` 保存授权并启动辅助进程。协议握手和首次同步得到确认后，`connected` 才变为 true。下一次启动会恢复已保存的本机选择。
-- `setEnabled(false)` 当即停止发送、取消重连，并终止子进程。调用完成前会等待本次启动或关闭。如果写入失败，本次运行仍停止传输，`error` 会显示保存失败。
-- `uninstall()` 停止传输、终止子进程并删除本机授权文件。辅助程序是应用包的一部分，由 XLMusic 的打包和卸载流程管理。
-- 持有者释放时调用 `dispose()`，取消定时器和监听并终止辅助进程。若父进程崩溃，辅助进程也会在读到 EOF 或等待有效帧超时后关闭。
+Flutter 持有 `DesktopLyricsController(root, deck, lyrics)` 并调用 `load()`。通过 `updateAppearance()` 串行保存开关与外观至 `desktop-lyrics-v1.json`。任一显示开启后启动辅助进程，两项都关闭时停止。释放控制器时取消定时器、监听及子进程。父进程崩溃后，子进程会在 EOF 或等待超时时关闭。
 
-打包时将 `sdk/desktop-lyrics/*.swift` 编译为可执行文件，放在 XLMusic 主程序旁的 `Contents/MacOS/xl-lyrics-desktop`，随应用签名。Flutter 通过固定相邻路径和参数 `--stdio-v1` 调用 `Process.start`。辅助进程在验证 stdin/stdout 为管道后启动非激活式 AppKit 宿主，握手后收到歌曲才建立 `DesktopLyricsPanel`，收到清空、EOF、失效帧或终止信号即关闭。进程参数与 IPC 均无媒体路径、账号凭证、歌词源 ID 或请求头。歌词与歌词时轴只在管道和内存中流转。
+打包时将 `sdk/desktop-lyrics/*.swift` 编译为可执行文件，放在 XLMusic 主程序旁的 `Contents/MacOS/xl-lyrics-desktop`，随应用签名。Flutter 通过固定相邻路径和参数 `--stdio-v1` 调用 `Process.start`。辅助进程在验证 stdin/stdout 为管道后启动非激活式 AppKit 宿主，握手后收到歌曲才建立 `LyricsOverlays`，收到清空、EOF、失效帧或终止信号即关闭。进程参数与 IPC 均无媒体路径、账号凭证、歌词源 ID 或请求头。歌词与歌词时轴只在管道和内存中流转。
 
 ## 管道协议 v1
 
-每帧为 UTF-8 JSON 加 LF。接收上限为每帧 4 MiB，响应上限为 256 字节。所有帧含整数 `v: 1` 和 `seq`。序号从 0 开始并逐一递增，一次最多等待一帧的确认。双方将 stdout 保留给协议，对应错误由 XLMusic 以固定文案报告。
+每帧为 UTF-8 JSON 加 LF。接收上限为每帧 4 MiB，响应上限为 256 字节。除异步控制事件外，所有帧含整数 `v: 1` 和 `seq`。序号从 0 开始并逐一递增，一次最多等待一帧的确认。双方将 stdout 保留给协议，对应错误由 XLMusic 以固定文案报告。
 
 | 方向 | 类型 | 字段与时机 |
 | --- | --- | --- |
 | XLMusic → 辅助进程 | `hello` | 首帧，`seq: 0` |
 | 辅助进程 → XLMusic | `ready` | 对 `hello` 的确认，`seq: 0` |
-| XLMusic → 辅助进程 | `snapshot` | `title`、`artist`、`durationMs`、`positionMs`、`playing`、`lines`。首次同步、切歌、歌词或时长变化时发送 |
+| XLMusic → 辅助进程 | `snapshot` | `title`、`artist`、`durationMs`、`positionMs`、`playing`、`lines`、`showWords`、`appearance` 和可选的 `cover`（Base64，原图最多 512 KiB）。首次同步、切歌、外观、封面、歌词或时长变化时发送 |
 | XLMusic → 辅助进程 | `clock` | `positionMs`、`playing`。当前歌曲的暂停、恢复、拖动及播放时钟更新 |
 | XLMusic → 辅助进程 | `clear` | 清空现有歌曲与歌词。无曲目时也用作保活 |
+| 辅助进程 → XLMusic | `control` | 独立事件，含 `v: 1` 和 `action`（`previous`、`toggle`、`next` 或 `seek`）。只有 `seek` 携带 `positionMs`。仅在灵动岛启用期间响应 |
 | 辅助进程 → XLMusic | `ack` | 确认已处理消息，原样回送该帧的 `seq` |
 
-每句含 `startMs`、`endMs`、`text`、可空的 `translation` 和 `words`。每个词含 `startMs`、`endMs`、`text`。时间为歌曲内的绝对毫秒。逐行歌词以次行开始时间作为结束参考，最后一行参考歌曲时长。有经校验的词时，行区间涵盖原始词尾。纯文本歌词的起止时间均为 0。随附 Swift 面板契约使用 `DesktopSnapshot`、`DesktopLine`、`DesktopWord`；主线程上调用 `init()`、`update(_ snapshot: DesktopSnapshot)`、`close()`。原生时钟用单调时间在两次更新间最多推进 250 毫秒，暂停时直接使用发送端位置。
+每句含 `startMs`、`endMs`、`text`、可空的 `translation` 和 `words`。每个词含 `startMs`、`endMs`、`text`。时间为歌曲内的绝对毫秒。逐行歌词以次行开始时间作为结束参考，最后一行参考歌曲时长。有经校验的词时，行区间涵盖原始词尾。纯文本歌词的起止时间均为 0。辅助进程在主线程更新显示。原生时钟用单调时间在两次更新间最多推进 250 毫秒，暂停时直接使用发送端位置。
 
 发送端以最新播放状态更新，连续位置变化最多每 125 毫秒同步一次，静止时每秒保活。确认等待上限为 2 秒。辅助进程等待有效帧的上限为 5 秒。子进程退出或确认失败时，授权仍有效则以 250 毫秒至 8 秒的退避周期重新启动，重连从新序号和完整快照开始。超出词数或帧大小时先简化为逐行时间，必要时继续显示歌曲和时钟，并在 Flutter 上报告简化状态。
 

@@ -236,8 +236,7 @@ Future<void> _tapVisible(WidgetTester tester, Finder finder) async {
 }
 
 Future<void> _goToPlatformAccounts(WidgetTester tester) async {
-  await _tapVisible(tester, find.byKey(const ValueKey('nav-settings')));
-  await _tapVisible(tester, find.text('插件中心').first);
+  await _tapVisible(tester, find.byKey(const ValueKey('nav-plugins')));
   await _tapVisible(tester, find.text('平台账号').first);
 }
 

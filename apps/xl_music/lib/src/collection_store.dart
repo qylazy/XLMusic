@@ -7,7 +7,7 @@ import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'collection_data.dart';
 import 'accounts.dart';
-import 'accounts/cloud_cover_url.dart';
+import 'cloud_track_reference.dart';
 import 'cloud_library.dart';
 import 'library.dart';
 import 'playback.dart';
@@ -23,6 +23,8 @@ final class LocalPlaylist {
   final String name;
   final List<LibraryTrack> tracks;
 }
+
+enum CollectionFeedback { favorite, unfavorite, playlist }
 
 /// Local collections resolve saved paths against the latest library snapshot.
 final class CollectionStore extends ChangeNotifier {
@@ -116,8 +118,78 @@ final class CollectionStore extends ChangeNotifier {
     ),
   );
 
-  bool isFavorite(LibraryTrack track) => _data.favorites.contains(track.path);
+  // A local bookmark contains display metadata and the account fingerprint,
+  // never an audio URL or a credential. Do not write to the remote library.
+  bool canBookmark(CloudMusicRow? row) =>
+      row != null &&
+      !row.source.web &&
+      (row.source.platform == AccountPlatform.kugou ||
+          row.source.platform == AccountPlatform.soda) &&
+      historyAccount?.call(row.source) != null;
+  Set<String>? _indexedFavorites;
+  final _bookmarkIndex = <(String, String), CloudMusicRow>{};
+  void _indexBookmarks() {
+    if (identical(_indexedFavorites, _data.favorites)) return;
+    _indexedFavorites = _data.favorites;
+    _bookmarkIndex.clear();
+    for (final ref in _data.favorites) {
+      final record = _decodeCloudHistory(ref, pluginByName);
+      if (record != null) {
+        _bookmarkIndex[(record.account, record.row.key)] = record.row;
+      }
+    }
+  }
+
+  List<CloudMusicRow> get bookmarks {
+    _indexBookmarks();
+    return [
+      for (final e in _bookmarkIndex.entries)
+        if (canBookmark(e.value) &&
+            historyAccount?.call(e.value.source) == e.key.$1)
+          e.value,
+    ];
+  }
+
+  bool bookmarked(CloudMusicRow row) {
+    _indexBookmarks();
+    return _bookmarkIndex.containsKey((
+      historyAccount?.call(row.source),
+      row.key,
+    ));
+  }
+
+  Future<void> toggleBookmark(CloudMusicRow row) async {
+    final owner = historyAccount?.call(row.source);
+    if (owner == null || !canBookmark(row)) return;
+    final reference = cloudTrackReference(row, owner, row.item.durationMs);
+    if (reference == null) return;
+    final ref = '$_cloudHistoryPrefix${jsonEncode(reference)}';
+    if (ref.length > 8192) throw StateError('曲目信息过长，无法收藏');
+    await _edit((data) {
+      if (historyAccount?.call(row.source) != owner) return data;
+      final paths = {...data.favorites};
+      paths.removeWhere((e) => _visibleCloudHistory(e)?.key == row.key);
+      if (paths.length == data.favorites.length) paths.add(ref);
+      return data.copyWith(favorites: paths);
+    });
+  }
+
+  bool canBookmarkTrack(TransientTrack track) {
+    final row = track.musicRow;
+    return row != null &&
+        canBookmark(row) &&
+        track.historyAccount == historyAccount?.call(row.source);
+  }
+
+  bool isFavorite(LibraryTrack track) => track is TransientTrack
+      ? canBookmarkTrack(track) && bookmarked(track.musicRow!)
+      : _data.favorites.contains(track.path);
   bool get historyEnabled => _data.historyEnabled;
+  // Learning is suspended immediately, even while a settings write is pending.
+  int? get historyGeneration =>
+      _restored && !_suspendHistory && historyEnabled ? _historyEpoch : null;
+  Future<void> Function()? onHistoryCleared;
+  void Function(LibraryTrack, CollectionFeedback)? onFeedback;
   bool get lookupLocalCovers => _data.lookupLocalCovers;
 
   Future<void> setLookupLocalCovers(bool value) => _edit(
@@ -221,12 +293,38 @@ final class CollectionStore extends ChangeNotifier {
     ),
   );
 
+  // Capture consent when the user acts. An edit still waiting for disk must
+  // not reappear after memory is cleared or learning is switched on again.
+  void Function(CollectionFeedback)? _feedbackFor(LibraryTrack track) {
+    final generation = historyGeneration;
+    final callback = onFeedback;
+    if (generation == null || callback == null) return null;
+    return (action) {
+      if (!_disposed &&
+          generation == historyGeneration &&
+          identical(callback, onFeedback)) {
+        callback(track, action);
+      }
+    };
+  }
+
   Future<void> toggleFavorite(LibraryTrack track) {
-    if (track is TransientTrack) return Future<void>.value();
+    if (track is TransientTrack) {
+      return canBookmarkTrack(track)
+          ? toggleBookmark(track.musicRow!)
+          : Future<void>.value();
+    }
+    final feedback = _feedbackFor(track);
     return _edit((data) {
       final paths = {...data.favorites};
       if (!paths.remove(track.path)) paths.add(track.path);
       return data.copyWith(favorites: paths);
+    }).then((_) {
+      feedback?.call(
+        isFavorite(track)
+            ? CollectionFeedback.favorite
+            : CollectionFeedback.unfavorite,
+      );
     });
   }
 
@@ -306,9 +404,14 @@ final class CollectionStore extends ChangeNotifier {
 
   Future<void> addToPlaylist(String id, LibraryTrack track) {
     if (track is TransientTrack) return Future<void>.value();
+    final feedback = _feedbackFor(track);
+    var added = false;
     return _editPlaylist(id, (list) {
       if (list.paths.contains(track.path)) return list;
+      added = true;
       return PlaylistData(id, list.name, [...list.paths, track.path]);
+    }).then((_) {
+      if (added) feedback?.call(CollectionFeedback.playlist);
     });
   }
 
@@ -373,9 +476,17 @@ final class CollectionStore extends ChangeNotifier {
     ),
   };
 
-  Future<void> clearHistory() => _edit(
-    (data) => data.history.isEmpty ? data : data.copyWith(history: const []),
-  );
+  Future<void> clearHistory() async {
+    _historyEpoch++;
+    // Even an empty recent list can have learning evidence, e.g. a favorite.
+    await Future.wait([
+      _edit(
+        (data) =>
+            data.history.isEmpty ? data : data.copyWith(history: const []),
+      ),
+      ?onHistoryCleared?.call(),
+    ]);
+  }
 
   int _historyEpoch = 0;
   int _preferenceEdits = 0;
@@ -533,21 +644,9 @@ String? _encodeCloudHistory(TransientTrack track, int durationMs) {
   final row = track.musicRow;
   final account = track.historyAccount;
   if (row == null || account == null) return null;
-  final (platform: platform, web: web) = row.source;
-  final data = jsonEncode({
-    'platform': platform.name,
-    'web': web,
-    'account': account,
-    'id': row.item.id,
-    'title': row.title,
-    'artist': row.artist,
-    if (track.album.isNotEmpty) 'album': track.album,
-    'durationMs': durationMs > 0 ? durationMs : track.durationMs,
-    // Plugin URLs can be ephemeral. Never persist them with playback history.
-    'cover': platform is AccountPlatform
-        ? cloudCoverUrl(platform, row.item.coverUrl?.toString())?.toString()
-        : null,
-  });
+  final reference = cloudTrackReference(row, account, durationMs);
+  if (reference == null) return null;
+  final data = jsonEncode(reference);
   return '$_cloudHistoryPrefix$data';
 }
 
@@ -560,51 +659,8 @@ String? _encodeCloudHistory(TransientTrack track, int durationMs) {
   }
   try {
     final data = jsonDecode(value.substring(_cloudHistoryPrefix.length));
-    if (data
-        case {
-          'platform': String name,
-          'web': bool web,
-          'account': String account,
-          'id': String id,
-          'title': String title,
-          'artist': String artist,
-          'cover': final cover,
-        }
-        when RegExp(r'^[a-f0-9]{64}$').stringMatch(account) == account) {
-      final platform = switch (name) {
-        'netease' when !web => AccountPlatform.netease,
-        'qq' => AccountPlatform.qq,
-        _ when !web && name.startsWith('plugin.') => pluginByName?.call(name),
-        _ => null,
-      };
-      if (platform == null ||
-          title.isEmpty ||
-          id.isEmpty ||
-          id.length > (platform is PluginPlatform ? 256 : 160)) {
-        return null;
-      }
-      return (
-        row: CloudMusicRow(
-          (platform: platform, web: web),
-          AccountItem(
-            id,
-            title,
-            artist,
-            album: switch (data['album']) {
-              String album when album.length <= 512 => album,
-              _ => '',
-            },
-            durationMs: accountTrackDuration(data['durationMs']),
-            coverUrl: platform is AccountPlatform
-                ? cloudCoverUrl(platform, cover)
-                : null,
-          ),
-        ),
-        account: account,
-      );
-    }
+    return readCloudTrackReference(data, pluginByName);
   } on FormatException {
     return null;
   }
-  return null;
 }

@@ -55,6 +55,8 @@ final class AiConnectionState {
     this.tested = false,
     this.models = const [],
     this.displayNames = const {},
+    this.effort = "",
+    this.levels = const {},
   });
 
   final bool configured;
@@ -62,6 +64,13 @@ final class AiConnectionState {
   final String baseUrl;
   final List<String> models;
   final Map<String, String> displayNames;
+  final String effort;
+  final Map<String, List<String>> levels;
+  List<String> effortsFor(String slug) =>
+      levels[slug] ??
+      (RegExp(r'^gpt-[56](?:[.-]|$)').hasMatch(slug)
+          ? const ['low', 'medium', 'high']
+          : const []);
   final bool tested;
 
   String get modelLabel => displayNames[model] ?? model;
@@ -73,6 +82,8 @@ final class AiConnectionState {
     tested: passed,
     models: models,
     displayNames: displayNames,
+    effort: effort,
+    levels: levels,
   );
 }
 
@@ -112,8 +123,36 @@ enum AiException implements Exception {
     '无法打开浏览器，请检查系统设置',
     'Could not open the browser. Check system settings.',
   ),
+  handshake(
+    '与 AI 服务建立安全连接失败，请检查网络或代理后重试',
+    'Secure connection failed. Check the network or proxy.',
+  ),
+  serverUnavailable(
+    'AI 服务暂时不可用（5xx），请稍后重试',
+    'AI service temporarily unavailable (5xx).',
+  ),
   offline('无法连接 AI 服务，请检查网络和服务地址', 'Check the connection and service address.'),
   timeout('连接超时，请重试', 'Connection timed out. Try again.'),
+  firstResponseTimeout(
+    '等待 AI 首次响应超时，请检查网络或稍后重试',
+    'Timed out waiting for the first AI response.',
+  ),
+  streamIdle(
+    'AI 回复中断，连续 120 秒未收到数据',
+    'No data received from AI for 120 seconds.',
+  ),
+  generationTimeout(
+    '本次 AI 请求已达到 5 分钟上限',
+    'The AI request reached its five-minute limit.',
+  ),
+  outputLimit(
+    'AI 回复达到输出上限，未能生成完整结果',
+    'The response reached its output limit before finishing.',
+  ),
+  incompleteResponse(
+    'AI 回复未完成，请重试',
+    'The AI response was incomplete. Please retry.',
+  ),
   invalidResponse(
     'AI 服务未返回有效结果，请检查模型和服务地址',
     'Check the model and endpoint. No usable response was returned.',

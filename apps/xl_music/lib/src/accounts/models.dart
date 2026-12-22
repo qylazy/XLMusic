@@ -68,6 +68,8 @@ final class AccountItem {
     this.subtitle, {
     this.sourceUrl,
     this.coverUrl,
+    this.kugouAlbumId,
+    this.versionUnavailable = false,
     this.album = '',
     this.durationMs = 0,
   });
@@ -76,8 +78,18 @@ final class AccountItem {
   final String subtitle;
   final Uri? sourceUrl;
   final Uri? coverUrl;
+  final int? kugouAlbumId;
+  final bool versionUnavailable;
   final String album;
   final int durationMs;
+}
+
+int? kugouAlbumIdOf(Object? raw) {
+  if (raw is int) return raw > 0 ? raw : null;
+  if (raw is! String || !RegExp(r'^[1-9][0-9]{0,18}$').hasMatch(raw)) {
+    return null;
+  }
+  return int.tryParse(raw);
 }
 
 int accountTrackDuration(Object? value, {bool seconds = false}) {

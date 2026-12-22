@@ -138,6 +138,7 @@ class PlayerPreferences extends ChangeNotifier {
   StartPage _startPage;
   bool _background = false,
       _autoPlay = false,
+      _skipOnFailure = false,
       _fade = false,
       _smartTransition = false,
       _notification = false;
@@ -152,6 +153,7 @@ class PlayerPreferences extends ChangeNotifier {
   StartPage get startPage => _startPage;
   bool get background => _background;
   bool get autoPlay => _autoPlay;
+  bool get skipOnFailure => _skipOnFailure;
   bool get fade => _fade;
   bool get smartTransition => _smartTransition;
   int get transitionSeconds => _transitionSeconds;
@@ -177,6 +179,7 @@ class PlayerPreferences extends ChangeNotifier {
             StartPage.values.asNameMap()[data['startPage']] ?? _startPage;
         _background = data['background'] == true;
         _autoPlay = data['autoPlay'] == true;
+        _skipOnFailure = data['skipOnFailure'] == true;
         _fade = data['fade'] == true;
         _smartTransition = data['smartTransition'] == true;
         _transitionSeconds = switch (data['transitionSeconds']) {
@@ -213,6 +216,7 @@ class PlayerPreferences extends ChangeNotifier {
     StartPage? startPage,
     bool? background,
     bool? autoPlay,
+    bool? skipOnFailure,
     bool? fade,
     bool? smartTransition,
     int? transitionSeconds,
@@ -222,6 +226,7 @@ class PlayerPreferences extends ChangeNotifier {
     _startPage = startPage ?? _startPage;
     _background = background ?? _background;
     _autoPlay = autoPlay ?? _autoPlay;
+    _skipOnFailure = skipOnFailure ?? _skipOnFailure;
     _fade = fade ?? _fade;
     _smartTransition = smartTransition ?? _smartTransition;
     if (transitionSeconds != null &&
@@ -295,6 +300,7 @@ class PlayerPreferences extends ChangeNotifier {
       'startPage': _startPage.name,
       'background': _background,
       'autoPlay': _autoPlay,
+      'skipOnFailure': _skipOnFailure,
       'fade': _fade,
       'smartTransition': _smartTransition,
       'transitionSeconds': _transitionSeconds,

@@ -450,6 +450,11 @@ class AccountPermissionStrip extends StatelessWidget {
         ? ('播放权限：启用并授权后可用', AccountBadgeTone.neutral)
         : spotifyMissingClient
         ? ('播放权限：配置并授权后可用', AccountBadgeTone.neutral)
+        : hasQrLogin && state.platform.allows('audio.resolve')
+        ? (
+            activeAuthorized ? '播放权限：按单曲授权' : '播放权限：需先授权',
+            activeAuthorized ? AccountBadgeTone.accent : AccountBadgeTone.warm,
+          )
         : !caps.canControlPlayback
         ? ('播放权限：不支持接口控播', AccountBadgeTone.neutral)
         : activeAuthorized
@@ -619,8 +624,9 @@ List<String> effectiveAccountHosts(AccountState state) {
 /// Concise authorization disclosure explaining the purpose of native isolated
 /// website and interactive security-verification domains.
 String? describeAccountHostScope(AccountState state) {
-  if (state.platform == AccountPlatform.soda && state.capabilities.canAuthorize) {
-    return '用于抖音扫码、账号验证与只读访问汽水音乐曲库。';
+  if (state.platform == AccountPlatform.soda &&
+      state.capabilities.canAuthorize) {
+    return '用于抖音扫码、账号验证和曲库读取。搜索关键词发送至汽水曲库服务，点播时连接音频服务。';
   }
   if (!state.capabilities.canOpenWebsite) return null;
   return switch (state.platform) {
@@ -629,7 +635,7 @@ String? describeAccountHostScope(AccountState state) {
     AccountPlatform.qq => '用于手机 QQ 或微信扫码、QQ 互联授权、曲库与点播。QQ 登录窗口从 imgcache.qq.com 和 qq-web.cdn-go.cn 加载界面资源。',
     AccountPlatform.kugou =>
       state.capabilities.canAuthorize
-          ? '用于酷狗扫码、读取云收藏与访问隔离官网。网页会话与本机客户端相互独立。'
+          ? '用于酷狗扫码、云收藏、歌曲搜索、封面与点播。官网会话独立。'
           : '用于访问隔离官网，网页会话与本机客户端相互独立。',
     _ => null,
   };
@@ -864,12 +870,10 @@ Future<AccountQrConsentChoice> showAccountQrConsentDialog(
                         ),
                         const SizedBox(height: 4),
                         _DialogScopeLine(
-                          supported: isQq || isNetease,
+                          supported: state.platform.allows('audio.resolve'),
                           label: isQq || isNetease
                               ? '查看喜欢、歌单与每日推荐，按账号权限点播。默认匿名加载封面缩略图。'
-                              : isSoda
-                              ? '无法操控播放或修改歌单。确认前不会发起网络请求。'
-                              : '不含远程播控，网页会话独立于 API 授权；未确认前不会发起任何网络请求',
+                              : '支持歌曲及歌手搜索，可播放平台提供的完整直连音频。收藏仅保存在本机。',
                         ),
                       ],
                     ),
@@ -1500,6 +1504,7 @@ class AccountLibraryDrawer extends StatelessWidget {
     required this.onLoadMoreTracks,
     required this.onRefreshDevices,
     required this.onSelectDevice,
+    this.canStream = false,
     required this.onPlayTrack,
     required this.onPause,
     required this.onResume,
@@ -1532,6 +1537,7 @@ class AccountLibraryDrawer extends StatelessWidget {
   final VoidCallback? onRetryTracks;
   final VoidCallback onRefreshDevices;
   final ValueChanged<String?> onSelectDevice;
+  final bool canStream;
   final ValueChanged<AccountItem> onPlayTrack;
   final VoidCallback onPause;
   final VoidCallback onResume;
@@ -1583,7 +1589,8 @@ class AccountLibraryDrawer extends StatelessWidget {
                 final trackPane = _TrackPane(
                   busy: busy,
                   loading: loadingTracks,
-                  showPlayControls: capabilities.canControlPlayback,
+                  showPlayControls:
+                      canStream || capabilities.canControlPlayback,
                   selectedPlaylist: selectedPlaylist,
                   tracks: tracks,
                   hasMore: tracksHasMore,

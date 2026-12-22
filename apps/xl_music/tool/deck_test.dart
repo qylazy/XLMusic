@@ -19,6 +19,8 @@ Future<void> until(FutureOr<bool> Function() ready, {String? reason}) async {
 
 Future<(NativeDeck, NativePlayer)> openSilentDeck() async {
   final deck = await NativeDeck.create(systemSession: false);
+  // Both recovery scenarios exercise the optional automatic skip policy.
+  deck.skipOnFailure = true;
   addTearDown(() async {
     deck.dispose();
     await deck.closed;

@@ -137,9 +137,26 @@ class _Provider extends _CachedProvider
   ) async {
     trackCalls.add(query);
     return AccountPage(const [
-      AccountItem('1', '山海相逢', '星光 / 晨风'),
+      AccountItem('1', '山海相逢', '星光 / 晨风', album: '山海集'),
       AccountItem('2', '满天星光', '晨风'),
     ], null);
+  }
+}
+
+class _AlbumProvider extends _Provider {
+  @override
+  Future<AccountPage> searchTracks(
+    String? credential,
+    String query,
+    int offset,
+    int limit,
+    AccountOperation op,
+  ) async {
+    trackCalls.add(query);
+    return AccountPage([
+      for (var i = offset; i < offset + limit; i++)
+        AccountItem('$i', '曲目$i', '星光', album: '作品$i'),
+    ], offset + limit < 80 ? offset + limit : null);
   }
 }
 
@@ -222,15 +239,35 @@ Future<void> _type(WidgetTester tester, String text) async {
   await tester.pump();
 }
 
+Future<void> _submit(WidgetTester tester) async {
+  await tester.testTextInput.receiveAction(TextInputAction.search);
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  testWidgets('pausing during live search only saves the submitted query', (
+    tester,
+  ) async {
+    await _mount(tester);
+    for (final text in ['di', 'die fo', 'die for', 'die for you']) {
+      await _type(tester, text);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.byType(InputChip), findsNothing);
+    }
+    await _submit(tester);
+    expect(find.byType(InputChip), findsOneWidget);
+    expect(find.widgetWithText(InputChip, 'die for you'), findsOneWidget);
+  });
+
+
   testWidgets('recalls and deletes individual or all search terms', (
     tester,
   ) async {
     await _mount(tester);
     await _type(tester, '星河');
-    await tester.pump(const Duration(milliseconds: 460));
+    await _submit(tester);
     await _type(tester, '夜空');
-    await tester.pump(const Duration(milliseconds: 460));
+    await _submit(tester);
     final oldTerm = find.widgetWithText(InputChip, '星河');
     expect(
       tester.getTopLeft(oldTerm).dy,
@@ -263,6 +300,7 @@ void main() {
     await _type(tester, '星');
     await tester.tap(find.text('星河'));
     await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, '星'), findsOneWidget);
     expect(deck.tracks.map((track) => track.title), ['旧队列', '星河', '旧队列']);
     expect(deck.index, 1);
   });
@@ -310,7 +348,8 @@ void main() {
       await tester.pumpAndSettle();
       final after = tester.widget<UnifiedTrackList>(resultList).rows;
       expect(after.take(before.length).map((row) => row.key), before);
-      expect(after.last.title, '结果19');
+      expect(before, hasLength(50));
+      expect(after, hasLength(100));
       expect(tester.state<ScrollableState>(viewport).position.pixels, offset);
       // The two catalog results remain displayed but the fake deck cannot play them.
       while (find.text('加载更多').evaluate().isNotEmpty) {
@@ -351,7 +390,7 @@ void main() {
     final deck = await _mount(tester, testLibrary: library);
     await _type(tester, '测试');
     await tester.pumpAndSettle();
-    for (var i = 0; i < 20; i++) {
+    for (var i = 0; i < 4; i++) {
       await tester.tap(find.text('加载更多'));
       await tester.pumpAndSettle();
     }
@@ -367,6 +406,33 @@ void main() {
     expect(deck.tracks, library.tracks.take(200).toList());
   });
 
+  testWidgets('artist albums append four rows without discarding song pages', (
+    tester,
+  ) async {
+    final provider = _AlbumProvider();
+    await _mount(tester, provider: provider, width: 360);
+    await tester.tap(find.text('歌手'));
+    await _type(tester, '星');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(CloudPlaylistArt));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<UnifiedTrackList>(find.byType(UnifiedTrackList)).rows,
+      hasLength(50),
+    );
+    await tester.tap(find.text('专辑'));
+    await tester.pumpAndSettle();
+    int? albums() => tester
+        .widget<GridView>(find.byType(GridView))
+        .childrenDelegate
+        .estimatedChildCount;
+    expect(albums(), 8);
+    await tester.tap(find.text('加载更多'));
+    await tester.pumpAndSettle();
+    expect(albums(), 16);
+    expect(provider.trackCalls, hasLength(5));
+  });
+
   testWidgets('compact search opens local artist tracks and plays selection', (
     tester,
   ) async {
@@ -379,9 +445,16 @@ void main() {
     expect(find.byTooltip('本地音乐'), findsOneWidget);
     await tester.tap(find.text('星光'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('专辑'));
+    await tester.pumpAndSettle();
+    expect(find.text('已载入 2 首'), findsOneWidget);
+    await tester.tap(find.text('夜空'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('穿过夜空'));
     await tester.pumpAndSettle();
     expect(deck.current?.title, '穿过夜空');
+    await tester.tap(find.byTooltip('返回专辑'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('返回歌手搜索'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(_field).controller!.text, '星');
@@ -413,6 +486,14 @@ void main() {
       expect(provider.trackCalls, ['星光']);
       expect(find.text('山海相逢'), findsOneWidget);
       expect(find.text('满天星光'), findsNothing);
+      await tester.tap(find.text('专辑'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('山海集'));
+      await tester.pumpAndSettle();
+      expect(find.text('山海相逢'), findsOneWidget);
+      expect(provider.trackCalls, ['星光']);
+      await tester.tap(find.text('歌曲'));
+      await tester.pumpAndSettle();
       expect(find.text('星河'), findsNothing);
       await tester.tap(find.byTooltip('返回歌手搜索'));
       await tester.pumpAndSettle();

@@ -39,7 +39,12 @@ void main() {
       );
       expect(
         platform.allows('audio.resolve'),
-        platform == AccountPlatform.netease || platform == AccountPlatform.qq,
+        const {
+          AccountPlatform.netease,
+          AccountPlatform.qq,
+          AccountPlatform.kugou,
+          AccountPlatform.soda,
+        }.contains(platform),
       );
       expect(
         platform.permissions.toSet(),

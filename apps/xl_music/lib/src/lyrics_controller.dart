@@ -90,6 +90,36 @@ enum LyricLanguage {
   }
 }
 
+String _trackKey(LibraryTrack track) {
+  // Cloud paths are random playback handles, regenerated on every queue
+  // restore. Use the same catalog identity for prefetch, pins and replay.
+  if (track is TransientTrack) {
+    final row = track.musicRow;
+    if (row != null && row.item.id.isNotEmpty) {
+      return jsonEncode(['cloud-v1', track.historyAccount, row.key]);
+    }
+  }
+  return jsonEncode([
+    track.path,
+    track.title,
+    track.artist,
+    track.album,
+    track.durationMs,
+  ]);
+}
+
+/// A single speculative request. Only the foreground controller may publish
+/// or persist the result, even when the queue changes during a fetch.
+class _UpcomingLyrics {
+  _UpcomingLyrics(this.track);
+  final LibraryTrack track;
+  final lookup = LyricLookup();
+  final formats = <(LyricSource, String), String>{};
+  List<LyricMatch> matches = const [];
+  late final Future<StoredLyrics?> cache;
+  late final Future<ResolvedLyrics?> result;
+}
+
 typedef LyricsDisplay = ({
   bool words,
   bool translation,
@@ -164,6 +194,7 @@ final class LyricsController extends ChangeNotifier {
         (!installed(source) || !_catalog.containsKey(source))) {
       throw StateError('请先安装该歌词插件');
     }
+    _dropWarm();
     _preferred = source;
     _refresh();
     await _savePreferences();
@@ -215,6 +246,7 @@ final class LyricsController extends ChangeNotifier {
           LyricSource.netease,
           LyricSource.qq,
           LyricSource.soda,
+          LyricSource.kugou,
         }.contains(selected?.candidate.source)) {
       return line.translation;
     }
@@ -284,6 +316,9 @@ final class LyricsController extends ChangeNotifier {
   bool _disposed = false;
   bool _changing = false;
   Timer? _timer;
+  Completer<void>? _delay;
+  Timer? _warmTimer;
+  _UpcomingLyrics? _warm;
   LyricLookup? _lookup;
   LibraryTrack? _track;
   LyricQuery? _query;
@@ -323,6 +358,8 @@ final class LyricsController extends ChangeNotifier {
   void _cancel() {
     _timer?.cancel();
     _timer = null;
+    _delay?.complete();
+    _delay = null;
     _lookup?.close();
     _lookup = null;
     busy = false;
@@ -341,9 +378,81 @@ final class LyricsController extends ChangeNotifier {
     final track = deck.current;
     if (track == _track &&
         !(_query?.durationMs == 0 && deck.duration.inMilliseconds > 0)) {
+      _scheduleWarm();
       return;
     }
     _refresh();
+  }
+
+  bool _fresh(StoredLyrics entry) =>
+      entry.manual ||
+      (entry.scoreRanked &&
+          entry.matchRevision == lyricMatchRevision &&
+          entry.preferredSource == _activePreference &&
+          _active.keys.every(entry.checkedSources.contains));
+
+  void _dropWarm() {
+    _warmTimer?.cancel();
+    _warmTimer = null;
+    _warm?.lookup.close();
+    _warm = null;
+  }
+
+  void _scheduleWarm() {
+    if (_disposed || _changing) return;
+    // A decoder may briefly pause before announcing the next track.
+    if (!deck.playing && _warm == null) return;
+    final next = _active.isNotEmpty ? deck.upcomingTrack : null;
+    if (_warm != null && next == _warm!.track) return;
+    _dropWarm();
+    if (!deck.playing || busy || next == null || next == _track) return;
+    final job = _warm = _UpcomingLyrics(next);
+    // Let the current song settle before sending metadata to enabled sources.
+    _warmTimer = Timer(const Duration(milliseconds: 650), () {
+      _warmTimer = null;
+      if (!deck.playing) {
+        _dropWarm();
+        return;
+      }
+      job.cache = _store.read(_trackKey(next));
+      job.result = _preload(job);
+    });
+  }
+
+  Future<ResolvedLyrics?> _preload(_UpcomingLyrics job) async {
+    try {
+      final track = job.track;
+      final query = _metadata(track, track.durationMs);
+      final entry = await job.cache;
+      if (query.title.isEmpty ||
+          (entry != null &&
+              _fresh(entry) &&
+              LyricTimeline.parse(
+                entry.payload,
+                durationMs: query.durationMs,
+              ).usable)) {
+        return null;
+      }
+      if (_warm != job && _lookup != job.lookup) return null;
+      final providers = _active;
+      final preferred = _activePreference;
+      job.matches = await job.lookup.searchMatches(providers.values, query);
+      if (_warm != job && _lookup != job.lookup) return null;
+      return await resolveLyrics(
+        job.lookup,
+        providers,
+        job.matches,
+        query.durationMs,
+        preferredSource: preferred,
+        onFetched: (item) {
+          final c = item.match.candidate;
+          job.formats[(c.source, c.id)] = item.timeline.timingLabel;
+        },
+      );
+    } catch (_) {
+      // A failed speculation must not prevent a normal foreground lookup.
+      return null;
+    }
   }
 
   void _refresh() {
@@ -359,17 +468,23 @@ final class LyricsController extends ChangeNotifier {
           ? track.durationMs
           : deck.duration.inMilliseconds;
       _query = _metadata(track, ms);
-      _key = jsonEncode([
-        track.path,
-        track.title,
-        track.artist,
-        track.album,
-        track.durationMs,
-      ]);
+      _key = _trackKey(track);
       if (_active.isNotEmpty) {
-        busy = true;
-        _timer = Timer(debounce, () => unawaited(_automatic()));
+        final warm = _warm;
+        if (warm != null &&
+            _warmTimer == null &&
+            warm.track == track &&
+            warm.track.durationMs == ms) {
+          _warm = null;
+          unawaited(_automatic(warm: warm));
+        } else {
+          _dropWarm();
+          unawaited(_automatic());
+        }
+        return;
       }
+    } else {
+      _dropWarm();
     }
     notifyListeners();
   }
@@ -397,6 +512,7 @@ final class LyricsController extends ChangeNotifier {
   Future<void> _configure(Future<void> Function() action) async {
     await initialized;
     if (_disposed || _changing) return;
+    _dropWarm();
     _changing = true;
     _cancel();
     busy = true;
@@ -420,10 +536,13 @@ final class LyricsController extends ChangeNotifier {
 
   /// The owning lookup is also the generation token for every asynchronous
   /// write to visible state. A late response never replaces the next track.
-  Future<void> _run(Future<void> Function(LyricLookup) action) async {
+  Future<void> _run(
+    Future<void> Function(LyricLookup) action, {
+    LyricLookup? pending,
+  }) async {
     if (_disposed || _changing || _query == null || _active.isEmpty) return;
     _cancel();
-    final lookup = _lookup = LyricLookup();
+    final lookup = _lookup = pending ?? LyricLookup();
     busy = true;
     message = '';
     failures = const {};
@@ -451,6 +570,7 @@ final class LyricsController extends ChangeNotifier {
         failures = Map.unmodifiable(lookup.failures);
         busy = false;
         _lookup = null;
+        _scheduleWarm();
         notifyListeners();
       }
     }
@@ -463,6 +583,7 @@ final class LyricsController extends ChangeNotifier {
     await initialized;
     if (_disposed) return;
     if (_changing) throw StateError('歌词设置正在更新，请稍后再试');
+    _dropWarm();
     _changing = true;
     _cancel();
     _previews.clear();
@@ -494,7 +615,9 @@ final class LyricsController extends ChangeNotifier {
 
   Future<void> rematch() => _automatic(reset: true);
 
-  Future<void> _automatic({bool reset = false}) => _run((lookup) async {
+  Future<void> _automatic({bool reset = false, _UpcomingLyrics? warm}) => _run((
+    lookup,
+  ) async {
     final track = _query!;
     final key = _key;
     final preferred = _activePreference;
@@ -505,7 +628,7 @@ final class LyricsController extends ChangeNotifier {
       _clearSelection();
       candidates = const [];
     } else {
-      final entry = await _store.read(key);
+      final entry = await (warm?.cache ?? _store.read(key));
       if (_lookup != lookup) return;
       if (entry != null && enabled(entry.candidate.source)) {
         final match = rankLyrics(track, [entry.candidate]).single;
@@ -519,11 +642,7 @@ final class LyricsController extends ChangeNotifier {
           cached = true;
           manual = entry.manual;
           _recordFormat(match, timeline);
-          if (entry.manual ||
-              (entry.scoreRanked &&
-                  entry.matchRevision == lyricMatchRevision &&
-                  entry.preferredSource == preferred &&
-                  _active.keys.every(entry.checkedSources.contains))) {
+          if (_fresh(entry)) {
             return;
           }
           // Show cached lyrics immediately while checking newly enabled sources.
@@ -536,22 +655,44 @@ final class LyricsController extends ChangeNotifier {
       message = '缺少可搜索的歌名，请手动搜索';
       return;
     }
-    final providers = _active;
-    final matches = await lookup.searchMatches(providers.values, track);
-    if (_lookup != lookup) return;
-    candidates = matches;
-    notifyListeners();
-    final result = await resolveLyrics(
-      lookup,
-      providers,
-      matches,
-      track.durationMs,
-      preferredSource: preferred,
-      onFetched: (item) {
-        if (_lookup == lookup) _recordFormat(item.match, item.timeline);
-      },
-    );
-    if (_lookup != lookup) return;
+    ResolvedLyrics? result;
+    if (warm != null) {
+      result = await warm.result;
+      if (_lookup != lookup) return;
+      if (result != null) {
+        candidates = warm.matches;
+        _formats.addAll(warm.formats);
+      } else {
+        lookup.failures.clear();
+      }
+    }
+    if (result == null) {
+      if (!reset && warm == null && debounce > Duration.zero) {
+        final delay = _delay = Completer<void>();
+        _timer = Timer(debounce, () {
+          _delay = null;
+          delay.complete();
+        });
+        await delay.future;
+        if (_lookup != lookup) return;
+      }
+      final providers = _active;
+      final matches = await lookup.searchMatches(providers.values, track);
+      if (_lookup != lookup) return;
+      candidates = matches;
+      notifyListeners();
+      result = await resolveLyrics(
+        lookup,
+        providers,
+        matches,
+        track.durationMs,
+        preferredSource: preferred,
+        onFetched: (item) {
+          if (_lookup == lookup) _recordFormat(item.match, item.timeline);
+        },
+      );
+      if (_lookup != lookup) return;
+    }
     if (fallback != null &&
         (result == null ||
             !preferLyrics(
@@ -571,7 +712,7 @@ final class LyricsController extends ChangeNotifier {
       return;
     }
     await _select(result, pinned: false);
-  });
+  }, pending: warm?.lookup);
 
   /// Manual search changes only the candidates. Keep the current lyrics and
   /// always rank against the playing track, never against a search phrase.
@@ -644,7 +785,9 @@ final class LyricsController extends ChangeNotifier {
     if (!pinned && !result.timeline.safeForAuto(_query!.durationMs)) {
       message = '已选用歌词，时间轴可能与当前录音不一致';
     }
-    await _save(result, pinned: pinned);
+    final saving = _save(result, pinned: pinned);
+    notifyListeners();
+    await saving;
   }
 
   Future<void> _save(ResolvedLyrics result, {required bool pinned}) async {
@@ -680,6 +823,7 @@ final class LyricsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _dropWarm();
     _disposed = true;
     deck.removeListener(_trackChanged);
     _cancel();

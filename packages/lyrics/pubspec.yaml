@@ -1,6 +1,7 @@
 name: xl_lyrics
 description: XLMusic lyrics source contracts, match policy, timeline and optional adapters.
 publish_to: none
+repository: https://github.com/qylazy/XLMusic
 version: 0.1.0
 resolution: workspace
 environment:

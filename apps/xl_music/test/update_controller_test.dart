@@ -27,7 +27,7 @@ const _release = AvailableUpdate(
 
 class _Feed implements UpdateFeed {
   @override
-  final repository = 'QingyChen/XLMusic';
+  final repository = 'qylazy/XLMusic';
   @override
   final private = true;
   String? saved;
@@ -113,7 +113,7 @@ void main() {
     for (final corrupt in [
       null,
       '{',
-      '{"private":false, "connected":true,"repo":"QingyChen/XLMusic"}',
+      '{"private":false, "connected":true,"repo":"qylazy/XLMusic"}',
     ]) {
       if (corrupt != null) prefs.writeAsStringSync(corrupt);
       final c = create();

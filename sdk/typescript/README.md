@@ -5,9 +5,10 @@
 | 新增音乐平台，将来源标识、歌单、推荐、搜索和点播接入播放器 | [`packagePlatform`](platform.ts) | [弦音示例](../examples/strings.xlplugin) |
 | 在侧栏、歌单页签、歌曲菜单中新增、修改或移除入口 | [`packageWorkspace`](platform.ts) 或手写 JSON | [精简工作区](../examples/studio.xlplugin) |
 | 增加本地歌曲分类入口，定义维度与离线规则，可结合用户批准的 AI 建议 | [`packageClassifier`](classifier.ts) | [本地歌曲 AI 分类](../examples/classifier.xlplugin) |
+| 为本地推荐和智能续播提供匿名排序 | [`packageRecommender`](recommend.ts) | [XL Sense](../../apps/xl_music/assets/plugins/sense.xlplugin) |
 | 根据手动输入的曲名和歌手解析音频 | [`packageSource`](index.ts) | [巴赫前奏曲](../examples/bach.xlplugin) |
 
-前三项使用 v2。平台也可以同时声明界面改动，参见[平台与界面插件开发指南](../../docs/platform-plugins.md)。分类插件有独立的权限和入口，参见[本地歌曲 AI 分类开发与试用](../../docs/classifier-plugin.md)。在「设置 → 插件中心 → 本地插件」安装，核对权限后启用。
+前四项使用 v2。平台也可以同时声明界面改动，参见[平台与界面插件开发指南](../../docs/platform-plugins.md)。分类插件有独立的权限和入口，参见[本地歌曲 AI 分类开发与试用](../../docs/classifier-plugin.md)。推荐插件只接收本批候选的分数、歌手组号与熟悉度、近期标记，参见 [XL Sense 示例与验证](../../docs/sense.md#开发和离线验证)。在「插件中心 → 本地插件」安装，核对权限后启用。
 
 直接编写 JSON 时，按[编辑器配置示例](../../docs/platform-plugins.md#编辑器补全与校验)将 `*.xlplugin` 关联到 [xlplugin.schema.json](xlplugin.schema.json)。请勿在包内添加 `$schema` 字段。发布前用本机插件进程检查最终文件。
 

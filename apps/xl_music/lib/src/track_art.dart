@@ -62,6 +62,7 @@ class _SpinningVinylState extends State<SpinningVinyl> {
   @override
   Widget build(BuildContext context) {
     final reduced = Motion.reduced(context);
+    final isDark = context.palette.isDark;
     return ValueListenableBuilder<Duration>(
       valueListenable: widget.position,
       child: RepaintBoundary(
@@ -70,6 +71,15 @@ class _SpinningVinylState extends State<SpinningVinyl> {
           child: Stack(
             alignment: Alignment.center,
             children: [
+              if (isDark)
+                const Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Color(0xff0b0d12),
+                    ),
+                  ),
+                ),
               const Positioned.fill(
                 child: Image(
                   image: AssetImage('assets/branding/vinyl-lp.png'),
@@ -84,6 +94,36 @@ class _SpinningVinylState extends State<SpinningVinyl> {
                   color: Color(0xff08090b),
                 ),
                 child: SizedBox.square(dimension: widget.size * .022),
+              ),
+              // Subtle optical rim sheen keeps the black LP sculpted against
+              // pure-black dark canvases without altering the label artwork.
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(
+                          alpha: isDark ? .20 : .08,
+                        ),
+                        width: isDark ? 1.0 : .6,
+                      ),
+                      gradient: isDark
+                          ? SweepGradient(
+                              transform: const GradientRotation(-math.pi * .25),
+                              colors: [
+                                Colors.white.withValues(alpha: .0),
+                                Colors.white.withValues(alpha: .10),
+                                Colors.white.withValues(alpha: .0),
+                                Colors.white.withValues(alpha: .06),
+                                Colors.white.withValues(alpha: .0),
+                              ],
+                              stops: const [0.0, 0.22, 0.45, 0.72, 1.0],
+                            )
+                          : null,
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -321,7 +361,7 @@ class _TrackArtState extends State<TrackArt> {
     final trackPalette = TrackPalette.of(seed, brightness: p.brightness);
     final radius = widget.circular
         ? BorderRadius.circular(size * 0.5)
-        : (widget.borderRadius ?? BorderRadius.circular(size * 0.2));
+        : (widget.borderRadius ?? albumCoverRadius(size));
 
     Widget buildFallback() {
       if (widget.circular) {
@@ -534,7 +574,7 @@ class PlaylistCollageArt extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final radius = BorderRadius.circular(size * 0.2);
+    final radius = albumCoverRadius(size);
 
     if (tracks.isEmpty) {
       final tp = TrackPalette.of(seed, brightness: p.brightness);

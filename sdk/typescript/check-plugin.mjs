@@ -37,8 +37,8 @@ function run(worker, pkg, request) {
 
 export function checkPlugin(file, request, worker = defaultWorker) {
   if (request !== undefined && (
-    !['resolve', 'catalog', 'describe', 'classify'].includes(request?.action) || Object.hasOwn(request, 'package')
-  )) throw new Error('模拟请求仅支持 catalog、resolve、describe 和 classify，请省略 package')
+    !['resolve', 'catalog', 'describe', 'classify', 'rank'].includes(request?.action) || Object.hasOwn(request, 'package')
+  )) throw new Error('模拟请求仅支持 catalog、resolve、describe、classify 和 rank，请省略 package')
 
   const stat = statSync(file)
   if (!stat.isFile() || stat.size > 256 * 1024) throw new Error('请选择不超过 256 KiB 的常规文件')

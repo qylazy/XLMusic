@@ -52,6 +52,10 @@ xcrun swiftc -parse-as-library -O \
   "$sdk/Receiver.swift" "$sdk/Panel.swift" "$work/RunTests.swift" \
   -o "$work/panel-tests"
 "$work/panel-tests" "$work/panel-pngs"
+xcrun swiftc -parse-as-library "$sdk/Receiver.swift" "$sdk/Panel.swift" \
+  "$sdk/IslandSurfaceShape.swift" "$sdk/LyricsOverlays.swift" "$sdk/tests/OverlayHarness.swift" \
+  -o "$work/overlay-tests"
+"$work/overlay-tests" "$work/panel-pngs"
 
 cd "$root/apps/xl_music"
 if [[ -f tool/mac_audio_fallback_test.dart ]]; then

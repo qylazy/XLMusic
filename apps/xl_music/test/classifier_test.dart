@@ -10,6 +10,7 @@ import 'package:xl_music/src/collection_store.dart';
 import 'package:xl_music/src/library.dart';
 import 'package:xl_music/src/playback.dart';
 import 'package:xl_music/src/plugin_registry.dart';
+import 'package:xl_music/src/sense/tags.dart';
 import 'package:xl_music/src/sources.dart';
 
 class _Library extends Fake implements Library {
@@ -70,6 +71,7 @@ void main() {
   late _Deck deck;
   late AiConnections ai;
   late MusicClassifier controller;
+  late SenseTags tags;
   late Future<String> Function(int size) answer;
   late List<String> prompts;
   late List<int> chunks;
@@ -113,7 +115,9 @@ void main() {
         );
       },
     );
+    tags = SenseTags(dir);
     controller = MusicClassifier(
+      senseTags: tags,
       registry: registry,
       pluginId: info.id,
       store: store,
@@ -122,6 +126,7 @@ void main() {
   });
   tearDown(() async {
     controller.dispose();
+    tags.dispose();
     ai.dispose();
     registry.dispose();
     store.dispose();
@@ -162,10 +167,18 @@ void main() {
     expect(controller.groups[null], contains(unknown));
     expect(controller.selected, isNot(contains(null)));
     expect(store.playlists, hasLength(1));
+    expect(tags.count, 0);
     controller.correct(unknown, '爵士');
     controller.setSelected('摇滚', false);
     await Future.wait([controller.save(), controller.save()]);
     expect(controller.savedCount, 1);
+    expect(tags.count, 2);
+    expect(tags.labels(jazz), ['爵士']);
+    final restored = SenseTags(dir);
+    addTearDown(restored.dispose);
+    await restored.load();
+    expect(restored.labels(unknown), ['爵士']);
+    expect(restored.labels(library.tracks.last), isEmpty);
     expect(store.playlists.last.name, 'AI · 爵士 (2)');
     expect(store.playlists.first.tracks, isEmpty);
     expect(store.playlists.last.tracks, [jazz, unknown]);
@@ -319,6 +332,7 @@ void main() {
     await store.refresh();
     await controller.save();
     expect(controller.saveFailed, isTrue);
+    expect(tags.count, 0);
     expect(store.playlists, isEmpty);
     expect(controller.stage, ClassificationStage.preview);
   });

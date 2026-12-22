@@ -85,7 +85,10 @@ pub(super) fn validate(manifest: &Manifest) -> Result<(), String> {
             || !(READ.contains(&value)
                 || NETWORK.contains(&value)
                 || CLASSIFIER.contains(&value)
-                || matches!(value, "search.artists" | "track.actions" | "ui.extend"))
+                || matches!(
+                    value,
+                    "search.artists" | "track.actions" | "ui.extend" | "recommend.rank"
+                ))
     }) {
         return Err("插件声明了重复或不支持的权限".into());
     }
@@ -102,7 +105,16 @@ pub(super) fn validate(manifest: &Manifest) -> Result<(), String> {
         return Err("请检查界面扩展的权限、位置、标识和命令".into());
     }
 
-    if CLASSIFIER.iter().any(|permission| has(permission)) {
+    if has("recommend.rank") {
+        if permissions.len() != 2
+            || !has("ui.extend")
+            || manifest.platform.is_some()
+            || manifest.contributes.len() != 1
+            || manifest.contributes[0].command.as_deref() != Some("open.sense")
+        {
+            return Err("推荐插件只能声明独立的推荐入口和离线排序权限".into());
+        }
+    } else if CLASSIFIER.iter().any(|permission| has(permission)) {
         if permissions.len() != CLASSIFIER.len() + 1
             || !has("ui.extend")
             || !CLASSIFIER.iter().all(|permission| has(permission))
@@ -268,6 +280,7 @@ impl Contribution {
                         "open.albums" | "open.artists" | "open.queue" | "open.player"
                         | "play.shuffle",
                     ) => true,
+                    ("navigation", "open.sense") => has("recommend.rank"),
                     ("navigation", "open.classifier") => has("ai.classify"),
                     ("navigation", "open.platformPlaylists") => has("library.playlists"),
                     ("navigation", "open.platformFavorites") => has("library.favorites"),

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -10,6 +11,17 @@ enum AppLanguage {
   const AppLanguage(this.label, this.locale);
   final String label;
   final Locale locale;
+
+  static AppLanguage resolve(List<Locale>? locales) {
+    for (final locale in locales ?? const <Locale>[]) {
+      for (final language in values) {
+        if (locale.languageCode == language.locale.languageCode) {
+          return language;
+        }
+      }
+    }
+    return english;
+  }
 }
 
 class AppLanguageScope extends InheritedWidget {
@@ -34,34 +46,74 @@ String tr(BuildContext context, String chinese, String english) =>
 
 final appLanguage = AppLanguagePreference();
 
-final class AppLanguagePreference extends ValueNotifier<AppLanguage> {
-  AppLanguagePreference() : super(AppLanguage.chinese);
-
+final class AppLanguagePreference extends ChangeNotifier
+    with WidgetsBindingObserver
+    implements ValueListenable<AppLanguage> {
   File? _file;
   Future<void> _pending = Future.value();
+  WidgetsBinding? _binding;
+  AppLanguage _system = AppLanguage.chinese;
+
+  /// null follows the system. Only concrete languages reach the app and
+  /// Material localizations, including when the platform locale changes.
+  AppLanguage? get selection => _selection;
+  AppLanguage? _selection;
+
+  @override
+  AppLanguage get value => _selection ?? _system;
+  set value(AppLanguage language) => _setSelection(language);
+
+  void observeSystem(WidgetsBinding binding) {
+    _binding?.removeObserver(this);
+    _binding = binding..addObserver(this);
+    didChangeLocales(binding.platformDispatcher.locales);
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    final next = AppLanguage.resolve(locales);
+    if (_system == next) return;
+    _system = next;
+    if (_selection == null) notifyListeners();
+  }
+
+  void _setSelection(AppLanguage? language) {
+    if (_selection == language) return;
+    _selection = language;
+    // The menu must reflect a change even if the visible language is the same.
+    notifyListeners();
+  }
 
   Future<void> restore(Directory root) async {
     final file = _file = File(p.join(root.path, 'interface-language.txt'));
+    AppLanguage? selection;
     try {
       final saved = (await file.readAsString()).trim();
-      value = AppLanguage.values.asNameMap()[saved] ?? AppLanguage.chinese;
+      selection = AppLanguage.values.asNameMap()[saved];
     } on FileSystemException {
-      // A fresh install uses Chinese.
+      // No explicit choice on a fresh install.
     } on FormatException {
-      // Keep the default for invalid locally edited settings.
+      // Ignore malformed preferences.
     }
+    _setSelection(selection);
   }
 
-  Future<void> select(AppLanguage language) {
-    value = language;
+  Future<void> select(AppLanguage? language) {
+    _setSelection(language);
     final file = _file;
     if (file == null) return Future.value();
     final write = _pending.then((_) async {
       final staged = File('${file.path}.tmp');
-      await staged.writeAsString(language.name, flush: true);
+      await staged.writeAsString(language?.name ?? 'system', flush: true);
       await staged.rename(file.path);
     });
     _pending = write.then<void>((_) {}, onError: (Object _) {});
     return write;
+  }
+
+  @override
+  void dispose() {
+    _binding?.removeObserver(this);
+    super.dispose();
   }
 }

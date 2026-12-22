@@ -65,8 +65,8 @@ void main() {
 
     expect(provider, isNot(isA<QrLikesProvider>()));
     expect(provider, isNot(isA<QrRecommendationsProvider>()));
-    expect(provider, isNot(isA<QrDailyProvider>()));
-    expect(provider, isNot(isA<QrStreamProvider>()));
+    expect(provider, isA<QrDailyProvider>());
+    expect(provider, isA<QrStreamProvider>());
     final library = await provider.page(credential, null, 0, 2, op);
     expect(library.items.map((item) => item.name), ['我喜欢', '默认收藏']);
     expect(library.personalized, isFalse);

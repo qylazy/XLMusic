@@ -89,9 +89,9 @@ class _PlaybackPopoverState extends State<PlaybackPopover>
       _portal.show();
       _animation.duration = focus
           ? Duration.zero
-          : Motion.duration(context, Motion.menu);
+          : Motion.duration(context, Motion.normal);
       _animation.reverseDuration = Motion.duration(context, Motion.fast);
-      _animation.animateTo(1, curve: Motion.easeOut);
+      _animation.animateTo(1, curve: Motion.emphasized);
     }
     if (focus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -192,17 +192,17 @@ class _PlaybackPopoverState extends State<PlaybackPopover>
           child: IgnorePointer(
             ignoring: !_open,
             child: FadeTransition(
-              opacity: _animation,
+              opacity: _animation.drive(CurveTween(curve: Curves.easeOutCubic)),
               child: AnimatedBuilder(
                 animation: _animation,
                 builder: (context, child) {
                   if (Motion.reduced(context)) return child!;
                   final remaining = 1 - _animation.value;
                   return Transform.translate(
-                    offset: Offset(0, (above ? 6 : -6) * remaining),
+                    offset: Offset(0, (above ? 8 : -8) * remaining),
                     transformHitTests: false,
                     child: Transform.scale(
-                      scale: 1 - .045 * remaining,
+                      scale: 1 - .07 * remaining,
                       transformHitTests: false,
                       alignment: anchor,
                       child: child,
@@ -241,7 +241,7 @@ class _PlaybackPopoverState extends State<PlaybackPopover>
                             color: widget.panelColor ?? p.panel,
                             surfaceTintColor: Colors.transparent,
                             clipBehavior: Clip.antiAlias,
-                            elevation: 3,
+                            elevation: p.isDark ? 12 : 8,
                             shadowColor: p.shadow,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(
@@ -439,7 +439,7 @@ class _MusicMenuListState extends State<MusicMenuList> {
                   tween: SlidingHighlightTween(
                     Rect.fromLTWH(0, index * extent, 0, extent),
                   ),
-                  duration: Motion.duration(context, Motion.fast),
+                  duration: Motion.duration(context, Motion.menu),
                   builder: (_, area, child) => Transform.translate(
                     offset: Offset(0, area.top),
                     child: Transform.scale(
@@ -451,6 +451,9 @@ class _MusicMenuListState extends State<MusicMenuList> {
                     decoration: BoxDecoration(
                       color: p.accent.withValues(alpha: p.isDark ? .20 : .15),
                       borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: p.accent.withValues(alpha: p.isDark ? .24 : .18),
+                      ),
                     ),
                     child: const SizedBox(height: extent),
                   ),

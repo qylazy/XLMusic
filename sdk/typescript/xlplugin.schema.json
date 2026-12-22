@@ -73,6 +73,10 @@
         "catalog.fetch", "artwork.fetch", "ui.extend"
       ]
     },
+    "rankPermissions": {
+      "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,
+      "items": { "enum": ["ui.extend", "recommend.rank"] }
+    },
     "classifierPermission": {
       "enum": ["ui.extend", "library.metadata", "ai.classify", "playlists.create"]
     },
@@ -128,7 +132,8 @@
           "items": {
             "anyOf": [
               { "$ref": "#/definitions/platformPermission" },
-              { "$ref": "#/definitions/classifierPermission" }
+              { "$ref": "#/definitions/classifierPermission" },
+              { "const": "recommend.rank" }
             ]
           }
         },
@@ -176,9 +181,34 @@
                 "permissions": {
                   "oneOf": [
                     { "const": ["ui.extend"] },
-                    { "$ref": "#/definitions/classifierPermissions" }
+                    { "$ref": "#/definitions/classifierPermissions" },
+                    { "$ref": "#/definitions/rankPermissions" }
                   ]
                 }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "permissions": { "$ref": "#/definitions/rankPermissions" } } },
+          "then": {
+            "properties": {
+              "contributes": {
+                "type": "array",
+                "maxItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": ["command"],
+                  "properties": { "command": { "const": "open.sense" } }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "contributes": {
+                "type": "array",
+                "items": { "type": "object", "properties": { "command": { "not": { "const": "open.sense" } } } }
               }
             }
           }
@@ -370,6 +400,7 @@
             "command": {
               "anyOf": [
                 { "$ref": "#/definitions/navigationCommand" },
+                { "const": "open.sense" },
                 { "const": "open.classifier", "description": "本地音乐分类插件的唯一导航入口。" }
               ]
             }

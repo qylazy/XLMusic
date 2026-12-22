@@ -435,7 +435,7 @@ final class _FullQrProvider
 }
 
 final class _ListeningProvider extends _FullQrProvider
-    implements QrDailyProvider, QrStreamProvider {
+    implements QrDailyProvider, QrStreamProvider, QrFavoriteProvider {
   _ListeningProvider({
     required super.profileValue,
     required super.onPlaylists,
@@ -448,6 +448,17 @@ final class _ListeningProvider extends _FullQrProvider
 
   final Future<accounts.AccountPage> Function(int offset, int limit) onDaily;
   final requestedIds = <String>[];
+  final favoriteWrites = <(String, bool)>[];
+
+  @override
+  Future<void> setFavorite(
+    String credential,
+    String trackId,
+    bool favorite,
+    AccountOperation op,
+  ) async {
+    favoriteWrites.add((trackId, favorite));
+  }
 
   @override
   Future<accounts.AccountPage> daily(
@@ -834,6 +845,60 @@ void main() {
     },
   );
 
+  testWidgets('Daily mix aligns play and pause across sources', (tester) async {
+    final position = ValueNotifier(Duration.zero);
+    addTearDown(position.dispose);
+    for (final wide in [true, false]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: musicTheme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                CloudTrackRow(
+                  index: 0,
+                  item: const AccountItem('test', 'Test', 'Singer'),
+                  platform: AccountPlatform.qq,
+                  wide: wide,
+                  canPlay: true,
+                  loadOriginalCover: false,
+                  isWeb: false,
+                  busy: false,
+                  unified: true,
+                  playLast: true,
+                  onPlay: () {},
+                ),
+                CollectionTrackRow(
+                  index: 1,
+                  track: _localTrack(1),
+                  wide: wide,
+                  active: true,
+                  playing: true,
+                  position: position,
+                  favorite: false,
+                  onToggleFavorite: () {},
+                  onPlayNext: () {},
+                  onTogglePlayback: () {},
+                  onTap: () {},
+                  alignActions: true,
+                  showPlayButton: true,
+                  playLast: true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final buttons = find.byType(TrackPlayGlyph);
+      expect(buttons, findsNWidgets(2));
+      expect(
+        tester.getCenter(buttons.first).dx,
+        tester.getCenter(buttons.last).dx,
+      );
+      expect(tester.getSize(buttons.first), tester.getSize(buttons.last));
+    }
+  });
+
   testWidgets(
     'Row hover switches without a fade, and Enter and Space activate the focused row',
     (tester) async {
@@ -874,6 +939,7 @@ void main() {
         return (box.decoration! as BoxDecoration).color;
       }
 
+      final activeBackground = background(0);
       final mouse = await tester.createGesture(
         kind: ui.PointerDeviceKind.mouse,
       );
@@ -881,11 +947,11 @@ void main() {
       addTearDown(mouse.removePointer);
       await mouse.moveTo(tester.getCenter(rows.first));
       await tester.pump();
-      expect(background(0), isNot(Colors.transparent));
+      expect(background(0), isNot(activeBackground));
       expect(background(1), Colors.transparent);
       await mouse.moveTo(tester.getCenter(rows.last));
       await tester.pump();
-      expect(background(0), Colors.transparent);
+      expect(background(0), activeBackground);
       expect(background(1), isNot(Colors.transparent));
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
@@ -1313,8 +1379,9 @@ void main() {
       expect(find.text('本地晨风'), findsOneWidget);
       await tester.tap(find.byTooltip('清空筛选'));
       await _pumpCloudIdle(tester);
-      await store.toggleFavorite(local);
+      await tester.tap(find.byTooltip('取消收藏'));
       await _pumpCloudIdle(tester);
+      expect(store.isFavorite(local), isFalse);
 
       await tester.tap(find.byKey(const ValueKey('local-source-favorites')));
       await tester.pumpAndSettle();
@@ -1541,6 +1608,22 @@ void main() {
       await tester.tap(find.text('我的歌曲 #100'));
       await _pumpCloudIdle(tester);
       expect(deck.index, 100);
+      expect(provider.requestedIds.last, 'like100');
+      final playRect = tester.getRect(
+        find.byKey(const ValueKey('cloud-play-like100')),
+      );
+      final heartRect = tester.getRect(
+        find.byKey(const ValueKey('cloud-unfavorite-like100')),
+      );
+      expect(heartRect.left - playRect.right, greaterThanOrEqualTo(10));
+      await tester.tap(find.byKey(const ValueKey('cloud-unfavorite-like100')));
+      await _pumpCloudIdle(tester);
+      expect(provider.favoriteWrites, [('like100', false)]);
+      expect(find.text('100 首'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('cloud-unfavorite-like100')),
+        findsNothing,
+      );
       expect(provider.requestedIds.last, 'like100');
 
       await tester.tap(find.byKey(const ValueKey('nav-playlists')));

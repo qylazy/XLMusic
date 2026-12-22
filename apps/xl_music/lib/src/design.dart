@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_language.dart';
@@ -126,12 +128,23 @@ class TrackPlayGlyph extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedContainer(
     duration: Motion.duration(context, Motion.normal),
+    curve: Motion.emphasized,
     width: size,
     height: size,
     alignment: Alignment.center,
     decoration: BoxDecoration(
       color: color,
-      borderRadius: BorderRadius.circular(playing ? size * .34 : size / 2),
+      borderRadius: BorderRadius.circular(playing ? size * .32 : size / 2),
+      boxShadow: playing
+          ? [
+              BoxShadow(
+                color: color.withValues(alpha: .36),
+                blurRadius: 10,
+                spreadRadius: -2,
+                offset: const Offset(0, 2),
+              ),
+            ]
+          : null,
     ),
     child: PlayPauseGlyph(
       playing: playing,
@@ -141,7 +154,8 @@ class TrackPlayGlyph extends StatelessWidget {
   );
 }
 
-/// The same fill travels up or down across the shelf, rows and lyric page.
+/// The same fill travels up or down across the shelf, rows and lyric page,
+/// accented with a spring pop and radial sparkle burst on commit.
 /// The icon only commits after the backing favorite state has changed.
 class FavoriteGlyph extends StatelessWidget {
   const FavoriteGlyph({
@@ -156,23 +170,108 @@ class FavoriteGlyph extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(end: selected ? 1 : 0),
-    duration: Motion.duration(context, selected ? Motion.normal : Motion.fast),
-    curve: Motion.easeOut,
-    builder: (context, value, _) => Stack(
-      alignment: Alignment.center,
-      children: [
-        if (value < 1)
-          Icon(Icons.favorite_border_rounded, size: size, color: color),
-        if (value > 0)
-          ClipRect(
-            clipper: _FillClip(value),
-            child: Icon(Icons.favorite_rounded, size: size, color: color),
-          ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final reduced = Motion.reduced(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: selected ? 1.0 : 0.0),
+      duration: Motion.duration(
+        context,
+        selected ? Motion.celebration : Motion.fast,
+      ),
+      curve: selected ? Curves.easeOutCubic : Motion.easeOut,
+      builder: (context, value, _) {
+        final fillLevel = selected
+            ? (value * 1.45).clamp(0.0, 1.0)
+            : value.clamp(0.0, 1.0);
+        final pop = !reduced && selected && value > 0.01 && value < 0.99
+            ? 1.0 + 0.26 * math.sin(math.pi * math.min(1.0, value * 1.35))
+            : 1.0;
+        final burst = !reduced && selected && value > 0.04 && value < 0.96
+            ? value
+            : 0.0;
+        return Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            if (burst > 0)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _FavoriteBurstPainter(
+                      progress: burst,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ),
+            Transform.scale(
+              scale: pop,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (fillLevel < 1)
+                    Icon(
+                      Icons.favorite_border_rounded,
+                      size: size,
+                      color: color,
+                    ),
+                  if (fillLevel > 0)
+                    ClipRect(
+                      clipper: _FillClip(fillLevel),
+                      child: Icon(
+                        Icons.favorite_rounded,
+                        size: size,
+                        color: color,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _FavoriteBurstPainter extends CustomPainter {
+  const _FavoriteBurstPainter({required this.progress, required this.color});
+  final double progress;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final baseR = size.shortestSide * .48;
+    final fade = (1.0 - progress).clamp(0.0, 1.0);
+    // Subtle expanding halo ring
+    if (progress < 0.72) {
+      final ringT = progress / 0.72;
+      final ringPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (1.8 * (1.0 - ringT)).clamp(0.3, 1.8)
+        ..color = color.withValues(alpha: (1.0 - ringT) * .45);
+      canvas.drawCircle(center, baseR * (.65 + ringT * .92), ringPaint);
+    }
+    // 6 delicate radiating sparkle dots
+    final dotPaint = Paint()..style = PaintingStyle.fill;
+    const count = 6;
+    for (var i = 0; i < count; i++) {
+      final angle = -math.pi / 2 + i * (2 * math.pi / count);
+      final dist = baseR * (.72 + progress * .95);
+      final dotR = (2.1 * fade).clamp(0.4, 2.2);
+      dotPaint.color = color.withValues(alpha: fade * .78);
+      canvas.drawCircle(
+        center + Offset(math.cos(angle) * dist, math.sin(angle) * dist),
+        dotR,
+        dotPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FavoriteBurstPainter old) =>
+      old.progress != progress || old.color != color;
 }
 
 class _FillClip extends CustomClipper<Rect> {
@@ -210,14 +309,14 @@ enum ThemeAccent {
       accentBright: Color.lerp(color, Colors.white, .23),
       accentInk: ink,
       accentSoft: Color.alphaBlend(
-        color.withValues(alpha: dark ? .16 : .2),
+        color.withValues(alpha: dark ? .18 : .19),
         palette.canvas,
       ),
       accentSecondary: dark ? ink : Color.lerp(lightInk, color, .32),
       panelHover: dark
-          ? palette.panelHover
-          : Color.alphaBlend(color.withValues(alpha: .14), palette.canvas),
-      onAccent: const Color(0xff1b2529),
+          ? Color.alphaBlend(color.withValues(alpha: .08), palette.panelHover)
+          : Color.alphaBlend(color.withValues(alpha: .12), palette.canvas),
+      onAccent: const Color(0xff142029),
     );
   }
 }
@@ -282,51 +381,51 @@ final class MusicPalette extends ThemeExtension<MusicPalette> {
   static const light = MusicPalette(
     brightness: Brightness.light,
     canvas: Color(0xffffffff),
-    rail: Color(0xfff8f9fb),
+    rail: Color(0xfff7f9fc),
     panel: Color(0xffffffff),
-    panelMuted: Color(0xfff4f6f9),
-    panelHover: Color(0xfff0f8fd),
-    line: Color(0xffe7eaf0),
-    lineStrong: Color(0xffd2dce8),
-    ink: Color(0xff162337),
-    muted: Color(0xff4e6076),
-    subtle: Color(0xff62738b),
+    panelMuted: Color(0xfff2f5fa),
+    panelHover: Color(0xffecf6fe),
+    line: Color(0xffe3e9f1),
+    lineStrong: Color(0xffcdd8e6),
+    ink: Color(0xff131f33),
+    muted: Color(0xff4a5c73),
+    subtle: Color(0xff677890),
     accent: Color(0xff74c6f5),
-    accentBright: Color(0xff85cef7),
-    accentInk: Color(0xff196b9e),
-    accentSoft: Color(0xffe9f7ff),
-    accentSecondary: Color(0xff4e8ab5),
-    accentWarm: Color(0xff975d0d),
-    danger: Color(0xffbd344e),
-    onAccent: Color(0xff122c43),
+    accentBright: Color(0xff8cd2f8),
+    accentInk: Color(0xff146496),
+    accentSoft: Color(0xffe7f5ff),
+    accentSecondary: Color(0xff4a88b5),
+    accentWarm: Color(0xff9c5d0b),
+    danger: Color(0xffc93452),
+    onAccent: Color(0xff0f263b),
     onDanger: Color(0xffffffff),
-    shadow: Color(0x16162437),
-    sliderInactive: Color(0xffdce5f1),
+    shadow: Color(0x14122238),
+    sliderInactive: Color(0xffd9e3f0),
   );
 
   static const dark = MusicPalette(
     brightness: Brightness.dark,
     canvas: Color(0xff000000),
     rail: Color(0xff000000),
-    panel: Color(0xff121212),
-    panelMuted: Color(0xff1c1c1c),
-    panelHover: Color(0xff242424),
-    line: Color(0xff252525),
-    lineStrong: Color(0xff363636),
-    ink: Color(0xfff4f5f6),
-    muted: Color(0xffc7ccd1),
-    subtle: Color(0xffa9b0b7),
+    panel: Color(0xff0f1218),
+    panelMuted: Color(0xff171c25),
+    panelHover: Color(0xff202734),
+    line: Color(0xff222936),
+    lineStrong: Color(0xff343e50),
+    ink: Color(0xfff3f6fa),
+    muted: Color(0xffbcc5d3),
+    subtle: Color(0xff8a96a8),
     accent: Color(0xff74c6f5),
-    accentBright: Color(0xffa2daf7),
-    accentInk: Color(0xff90d2f8),
-    accentSoft: Color(0xff12202a),
-    accentSecondary: Color(0xffa2beda),
-    accentWarm: Color(0xfff4c36c),
-    danger: Color(0xffff8ea0),
-    onAccent: Color(0xff102636),
-    onDanger: Color(0xff290d16),
-    shadow: Color(0x66000000),
-    sliderInactive: Color(0xff33383d),
+    accentBright: Color(0xffa6ddf9),
+    accentInk: Color(0xff94d5fa),
+    accentSoft: Color(0xff102230),
+    accentSecondary: Color(0xff9cbcd9),
+    accentWarm: Color(0xfff5c46c),
+    danger: Color(0xffff8aa0),
+    onAccent: Color(0xff0c2233),
+    onDanger: Color(0xff2a0b15),
+    shadow: Color(0x78000000),
+    sliderInactive: Color(0xff283140),
   );
 
   @override
@@ -575,7 +674,7 @@ Widget _buttonMotion(
   final hovered = states.contains(WidgetState.hovered);
   final scale = disabled || Motion.reduced(context)
       ? 1.0
-      : (pressed ? .97 : (hovered ? 1.02 : 1.0));
+      : (pressed ? .965 : (hovered ? 1.022 : 1.0));
   return AnimatedScale(
     duration: Motion.duration(
       context,
@@ -585,7 +684,7 @@ Widget _buttonMotion(
           ? Motion.fast
           : Motion.release,
     ),
-    curve: Motion.easeOut,
+    curve: pressed ? Motion.easeOut : Motion.springSoft,
     scale: scale,
     child: child,
   );
@@ -862,16 +961,25 @@ ThemeData musicTheme([
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.selected)) return p.onAccent;
+        if (states.contains(WidgetState.disabled)) {
+          return isDark ? p.subtle : Colors.white.withValues(alpha: .7);
+        }
+        if (states.contains(WidgetState.selected)) {
+          return isDark ? p.onAccent : Colors.white;
+        }
         return isDark ? p.muted : Colors.white;
       }),
       trackColor: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.selected)) return p.accent;
+        if (states.contains(WidgetState.selected)) {
+          return isDark ? p.accent : p.accentInk;
+        }
         return isDark ? p.panelHover : p.lineStrong;
       }),
-      trackOutlineColor: WidgetStateProperty.resolveWith((_) {
-        return Colors.transparent;
+      trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return Colors.transparent;
+        return isDark ? p.lineStrong : Colors.transparent;
       }),
+      trackOutlineWidth: const WidgetStatePropertyAll(1),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
@@ -1118,9 +1226,9 @@ class RecordArt extends StatelessWidget {
       Color(0xff91647a),
       Color(0xff8a7557),
     ][seed % 7];
-    final ink = Color.lerp(tone, p.ink, p.isDark ? .52 : .16)!;
-    final paper = Color.lerp(p.canvas, tone, p.isDark ? .42 : .17)!;
-    final radius = BorderRadius.circular(size * .15);
+    final ink = Color.lerp(tone, p.ink, p.isDark ? .55 : .14)!;
+    final paper = Color.lerp(p.canvas, tone, p.isDark ? .40 : .16)!;
+    final radius = BorderRadius.circular(size * .18);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: paper,
@@ -1128,9 +1236,17 @@ class RecordArt extends StatelessWidget {
         boxShadow: elevated
             ? [
                 BoxShadow(
+                  color: p.isDark
+                      ? tone.withValues(alpha: .28)
+                      : tone.withValues(alpha: .22),
+                  blurRadius: size * .22,
+                  spreadRadius: -size * .04,
+                  offset: Offset(0, size * .06),
+                ),
+                BoxShadow(
                   color: p.shadow,
-                  blurRadius: size * .16,
-                  offset: Offset(0, size * .04),
+                  blurRadius: size * .14,
+                  offset: Offset(0, size * .03),
                 ),
               ]
             : null,
@@ -1139,7 +1255,7 @@ class RecordArt extends StatelessWidget {
         borderRadius: radius,
         child: CustomPaint(
           size: Size.square(size),
-          painter: _SleevePrint(seed, paper, ink),
+          painter: _SleevePrint(seed, paper, ink, p.isDark),
         ),
       ),
     );
@@ -1147,10 +1263,11 @@ class RecordArt extends StatelessWidget {
 }
 
 class _SleevePrint extends CustomPainter {
-  const _SleevePrint(this.seed, this.paper, this.ink);
+  const _SleevePrint(this.seed, this.paper, this.ink, this.isDark);
   final int seed;
   final Color paper;
   final Color ink;
+  final bool isDark;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1158,18 +1275,33 @@ class _SleevePrint extends CustomPainter {
     if (d <= 0) return;
     canvas.save();
     canvas.scale(d, d);
+    // Subtle satin surface gradient
+    final bg = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          Color.lerp(paper, Colors.white, isDark ? .07 : .24)!,
+          paper,
+          Color.lerp(paper, ink, isDark ? .14 : .08)!,
+        ],
+      ).createShader(const Rect.fromLTWH(0, 0, 1, 1));
+    canvas.drawRect(const Rect.fromLTWH(0, 0, 1, 1), bg);
+
     // Three overlapping sound arcs are readable even at row-thumbnail size.
     final fill = Paint();
     final bias = (seed % 9 - 4) / 70;
     for (int i = 0; i < 3; i++) {
       final centre = Offset(.08 + i * .44, .93 - i * .18 + bias);
-      fill.color = Color.lerp(paper, ink, .16 + i * .09)!;
+      fill.color = Color.lerp(paper, ink, .15 + i * .09)!;
       canvas.drawCircle(centre, .53 + bias * i, fill);
     }
     final groove = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = d < 64 ? .018 : .007
-      ..color = paper.withValues(alpha: .62);
+      ..color = (isDark ? Colors.white : paper).withValues(
+        alpha: isDark ? .14 : .64,
+      );
     canvas.drawCircle(Offset(.96, .57 + bias), .45, groove);
     if (d >= 64) {
       canvas.drawCircle(Offset(.96, .57 + bias), .405, groove);
@@ -1177,7 +1309,7 @@ class _SleevePrint extends CustomPainter {
     }
     final wave = Paint()
       ..color = ink
-      ..strokeWidth = .053
+      ..strokeWidth = .054
       ..strokeCap = StrokeCap.round;
     final levels = const [
       [.10, .23, .38, .16, .06],
@@ -1189,10 +1321,32 @@ class _SleevePrint extends CustomPainter {
       final x = .5 + (i - 2) * .096;
       canvas.drawLine(Offset(x, .49 - h / 2), Offset(x, .49 + h / 2), wave);
     }
+    // Delicate inner glass rim
+    if (d >= 36) {
+      final rim = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (1.0 / d).clamp(.004, .022)
+        ..color = (isDark ? Colors.white : Colors.white).withValues(
+          alpha: isDark ? .12 : .42,
+        );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(.005, .005, .99, .99),
+          const Radius.circular(.18),
+        ),
+        rim,
+      );
+    }
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(_SleevePrint old) =>
-      old.seed != seed || old.paper != paper || old.ink != ink;
+      old.seed != seed ||
+      old.paper != paper ||
+      old.ink != ink ||
+      old.isDark != isDark;
 }
+
+// Use one contour for the image, its placeholder and the sleeve shadow.
+BorderRadius albumCoverRadius(double side) => BorderRadius.circular(side * .2);

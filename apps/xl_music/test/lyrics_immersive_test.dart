@@ -214,6 +214,14 @@ void main() {
         final rotation = find.byKey(const ValueKey('sleeve-disc-rotation'));
         final title = find.text('傍晚的轮廓');
         final cover = tester.getRect(art);
+        final sleeve = tester.widget<TrackArt>(art);
+        expect(sleeve.borderRadius, albumCoverRadius(sleeve.size));
+        final clip = tester
+            .widgetList<ClipRRect>(
+              find.ancestor(of: art, matching: find.byType(ClipRRect)),
+            )
+            .first;
+        expect(clip.borderRadius, sleeve.borderRadius);
         double discOffset() => tester.getTopLeft(disc).dx;
         final pausedOffset = discOffset();
         final pausedRotation = tester.widget<Transform>(rotation).transform;
@@ -299,6 +307,17 @@ void main() {
         await tester.drag(find.byType(ListView), const Offset(0, 200));
         await tester.pumpAndSettle();
         expect(find.byTooltip('回到当前行'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 3));
+        await tester.drag(find.byType(ListView), const Offset(0, 200));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 3));
+        expect(find.byTooltip('回到当前行'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('回到当前行'), findsNothing);
+        expect(find.text('Stop 107').hitTestable(), findsOneWidget);
+        await tester.drag(find.byType(ListView), const Offset(0, 200));
+        await tester.pumpAndSettle();
         await tap(find.byTooltip('回到当前行'));
         expect(find.byTooltip('回到当前行'), findsNothing);
         expect(find.text('Stop 107').hitTestable(), findsOneWidget);

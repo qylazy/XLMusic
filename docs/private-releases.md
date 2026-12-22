@@ -1,13 +1,13 @@
 # XLMusic 私有 macOS 更新
 
-`scripts/xl-release` 用于 `QingyChen/XLMusic` 的私有 GitHub Releases。初次安装需手动装入已配置公钥且内含 Sparkle 2.11.0 的应用。之后可从应用内检查并安装新包。Mac 的应用代码签名与更新包 Ed25519 签名各自独立，需分别通过校验。
+`scripts/xl-release` 用于 `qylazy/XLMusic` 的私有 GitHub Releases。初次安装需手动装入已配置公钥且内含 Sparkle 2.11.0 的应用。之后可从应用内检查并安装新包。Mac 的应用代码签名与更新包 Ed25519 签名各自独立，需分别通过校验。
 
 命令在仓库根目录执行。准备好 Python 3.9 或更新版本、Xcode 命令行工具、Rust 和项目依赖。本地命令用 `cargo build --release --locked --offline` 编译签名工具。依赖未缓存时先在可信的开发环境执行 `cargo fetch --locked`。只在手动发布时需要已登录的 GitHub CLI，账号必须有目标私有仓库的发布权限。
 
 ## 播放器里如何使用
 
 1. 首次安装已配置更新的版本后，打开「设置 → 应用管理 → 关于与更新 → 连接私有仓库」。
-2. 点「前往 GitHub 创建」。在 [GitHub 细粒度令牌设置](https://github.com/settings/personal-access-tokens/new) 中选择资源所有者 `QingyChen`，仅授权 `XLMusic` 一个仓库，将 [Contents 权限](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) 设为只读。按使用需要设置有效期，将生成的令牌只填入播放器，点「验证并保存」。请勿粘贴到聊天、代码或发布公告。Git 推送密钥和更新签名密钥均不用于读取发布附件。
+2. 点「前往 GitHub 创建」。在 [GitHub 细粒度令牌设置](https://github.com/settings/personal-access-tokens/new) 中选择资源所有者 `qylazy`，仅授权 `XLMusic` 一个仓库，将 [Contents 权限](https://docs.github.com/en/rest/releases/assets#get-a-release-asset) 设为只读。按使用需要设置有效期，将生成的令牌只填入播放器，点「验证并保存」。请勿粘贴到聊天、代码或发布公告。Git 推送密钥和更新签名密钥均不用于读取发布附件。
 3. 播放器在验证仓库访问权限后，才通过 macOS 原生凭据存储保存令牌。私有仓库还没有正式 Release 时会单独提示。之后可以点「管理连接」替换过期令牌，或断开连接并移除本机凭据。
 4. 开启自动检查后，每 24 小时检查一次。超过 24 小时未运行时，在下次启动约 15 秒后检查。关闭开关后仍可手动检查。检查只获取版本和签名清单。点「下载并安装」后会重新核对发行信息，再交给 Sparkle 下载、验签和安装。切换账号、签名失败、取消安装等情形均可回到该页检查状态。
 
@@ -110,7 +110,7 @@ scripts/xl-release publish "$dir" --commit "$(git rev-parse HEAD)" --confirm
 set -euo pipefail
 set +x
 tool=target/release/examples/sign_release
-repo=QingyChen/XLMusic
+repo=qylazy/XLMusic
 build=$(awk '$1 == "version:" {split($2, v, "+"); print v[2]}' apps/xl_music/pubspec.yaml)
 zip="$dir/XLMusic-$version-$build-macos-universal.zip"
 XL_RELEASE_PUBLIC_KEY=$("$tool" --public-key < "$release_home/ed25519.seed")

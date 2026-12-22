@@ -19,6 +19,7 @@ import 'src/diagnostic_log.dart';
 import 'src/desktop_controls.dart';
 import 'src/player_preferences.dart';
 import 'src/home.dart';
+import 'src/sense/page.dart' show SenseOverlayHost;
 import 'src/library.dart';
 import 'src/playback.dart';
 import 'src/sources.dart';
@@ -30,6 +31,7 @@ final _titlebarInset = ValueNotifier<double>(0);
 
 Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
+  appLanguage.observeSystem(binding);
   final previousFlutterError = FlutterError.onError;
   FlutterError.onError = (details) {
     diagnosticLog.record(
@@ -243,13 +245,13 @@ class MusicApp extends ConsumerWidget {
                                     math.max(0, media.size.height - inset),
                                   ),
                                 ),
-                                child: content!,
+                                child: SenseOverlayHost(child: content!),
                               ),
                             ),
                           );
                         },
                       )
-                    : child!,
+                    : SenseOverlayHost(child: child!),
               ),
             );
           },

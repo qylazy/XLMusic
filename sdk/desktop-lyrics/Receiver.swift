@@ -1,12 +1,35 @@
 import Darwin
 import Foundation
 
+enum IslandCommand {
+    case previous, toggle, next, seek(Int)
+
+    var frame: String {
+        switch self {
+        case .previous: return #"{"v":1,"type":"control","action":"previous"}"#
+        case .toggle: return #"{"v":1,"type":"control","action":"toggle"}"#
+        case .next: return #"{"v":1,"type":"control","action":"next"}"#
+        case .seek(let ms): return #"{"v":1,"type":"control","action":"seek","positionMs":\#(ms)}"#
+        }
+    }
+}
+
+struct DesktopOptions: Decodable, Equatable, Sendable {
+    let desktop, island, locked, info: Bool
+    let size, color, opacity: Int
+    let alignment: String
+    var attachToNotch: Bool? = nil
+}
+
 struct DesktopSnapshot: Equatable, Sendable {
     let title: String
     let artist: String
     let playing: Bool
     let positionMs: Int
     let lines: [DesktopLine]
+    var appearance: DesktopOptions? = nil
+    var cover: String? = nil
+    var showWords = true
 }
 
 struct DesktopLine: Decodable, Equatable, Sendable {
@@ -33,7 +56,7 @@ enum DesktopLyricsUpdate: Sendable {
 /// clock, anchors interpolation between the parent's authoritative positions.
 struct DesktopLyricsClock {
     private var current: DesktopSnapshot?
-    private var durationMs = 0
+    private(set) var durationMs = 0
     private var anchorMs: UInt64 = 0
 
     static var nowMs: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }
@@ -46,7 +69,8 @@ struct DesktopLyricsClock {
         case let .clock(position, playing):
             if let current {
                 self.current = DesktopSnapshot(title: current.title, artist: current.artist,
-                    playing: playing, positionMs: position, lines: current.lines)
+                    playing: playing, positionMs: position, lines: current.lines,
+                    appearance: current.appearance, cover: current.cover, showWords: current.showWords)
             }
         case .clear:
             current = nil
@@ -60,7 +84,8 @@ struct DesktopLyricsClock {
         let elapsed = nowMs >= anchorMs ? min(nowMs - anchorMs, 250) : 0
         let upper = durationMs == 0 ? DesktopLyricsReceiver.maxTime : durationMs
         return DesktopSnapshot(title: current.title, artist: current.artist, playing: true,
-            positionMs: min(current.positionMs + Int(elapsed), upper), lines: current.lines)
+            positionMs: min(current.positionMs + Int(elapsed), upper), lines: current.lines,
+                    appearance: current.appearance, cover: current.cover, showWords: current.showWords)
     }
 }
 
@@ -73,6 +98,14 @@ enum DesktopLyricsReceiverError: Error {
 /// File descriptor ownership stays with the caller. Callers must handle SIGPIPE
 /// or keep the reply read-end open for the lifetime of this invocation.
 enum DesktopLyricsReceiver {
+    // The AppKit thread and the IPC reader share the same line-delimited pipe.
+    private static let outputLock = NSLock()
+    static func write(_ line: String, to output: FileHandle) throws {
+        outputLock.lock()
+        defer { outputLock.unlock() }
+        try output.write(contentsOf: Data((line + "\n").utf8))
+    }
+
     static let maxFrame = 4 * 1_024 * 1_024
     static let maxTime = 0x7fff_ffff
 
@@ -118,7 +151,7 @@ enum DesktopLyricsReceiver {
                 }
             }
             let reply = next == 0 ? "ready" : "ack"
-            try output.write(contentsOf: Data("{\"v\":1,\"seq\":\(next),\"type\":\"\(reply)\"}\n".utf8))
+            try write("{\"v\":1,\"seq\":\(next),\"type\":\"\(reply)\"}", to: output)
             next += 1
             deadline = DesktopLyricsClock.nowMs + 5_000
         }
@@ -135,6 +168,9 @@ enum DesktopLyricsReceiver {
         let positionMs: Int?
         let playing: Bool?
         let lines: [DesktopLine]?
+        let appearance: DesktopOptions?
+        let cover: String?
+        let showWords: Bool?
 
         func clock(duration: Int) throws -> (Int, Bool) {
             guard let positionMs, let playing,
@@ -152,6 +188,11 @@ enum DesktopLyricsReceiver {
                 throw DesktopLyricsReceiverError.invalidFrame
             }
             let (position, playing) = try clock(duration: durationMs)
+            if let a = appearance {
+                guard (14...64).contains(a.size), (0...100).contains(a.opacity),
+                      (0...0xffffff).contains(a.color), ["left","center","right"].contains(a.alignment)
+                else { throw DesktopLyricsReceiverError.invalidFrame }
+            }
             var previousStart = 0
             var wordCount = 0
             for line in lines {
@@ -172,7 +213,7 @@ enum DesktopLyricsReceiver {
                 }
             }
             return (DesktopSnapshot(title: title, artist: artist, playing: playing,
-                positionMs: position, lines: lines), durationMs)
+                positionMs: position, lines: lines, appearance: appearance, cover: cover, showWords: showWords ?? true), durationMs)
         }
     }
 

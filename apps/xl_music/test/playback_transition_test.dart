@@ -297,7 +297,11 @@ void main() {
       expect(deck.position.value.inMilliseconds, 1700);
       expect(releases, 1);
       expect(await audio.exists(), isFalse);
-      expect(File('${root.path}/playback.json').existsSync(), isFalse);
+      final saved = File('${root.path}/playback.json').readAsStringSync();
+      expect(saved, isNot(contains(cloud.path)));
+      expect(saved, isNot(contains(audio.path)));
+      expect(saved, isNot(contains(cloud.title)));
+      expect(saved, contains(songs.first.path));
       await deck.revokeTransientPlayback(cloud.owner);
       expect(deck.index, 0);
       expect(deck.current, same(songs.first));

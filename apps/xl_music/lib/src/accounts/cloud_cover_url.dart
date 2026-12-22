@@ -51,6 +51,13 @@ final _applePath = RegExp(
   r'([1-9][0-9]{0,2})x([1-9][0-9]{0,2})(?:bb)?\.(?:jpg|jpeg|png)$',
 );
 
+// Resolve missing artwork lazily, only when online artwork is enabled.
+Uri kugouArtworkLookup(String hash) => Uri.https(
+  'm.kugou.com',
+  '/app/i/getSongInfo.php',
+  {'hash': hash.toUpperCase(), 'cmd': 'playInfo'},
+);
+
 /// Normalizes known CDN cover URLs for account items.
 Uri? cloudCoverUrl(AccountPlatform platform, Object? raw) {
   final source = switch (raw) {
@@ -72,6 +79,30 @@ Uri? cloudCoverUrl(AccountPlatform platform, Object? raw) {
   if (port != null && port != (scheme == 'https' ? '443' : '80')) return null;
 
   switch (platform) {
+    case AccountPlatform.soda:
+      if (scheme == 'https' &&
+          query == null &&
+          RegExp(r'^p[0-9]+-luna\.douyinpic\.com$').hasMatch(host) &&
+          RegExp(r'^/img/tos-[a-z0-9-]+/[a-zA-Z0-9_~:-]+\.image$')
+              .hasMatch(path)) {
+        return Uri.parse(source);
+      }
+      return null;
+    case AccountPlatform.kugou:
+      if (scheme == 'https' &&
+          host == 'm.kugou.com' &&
+          path == '/app/i/getSongInfo.php' &&
+          query != null &&
+          RegExp(r'^hash=[A-F0-9]{32}&cmd=playInfo$').hasMatch(query)) {
+        return Uri.parse(source);
+      }
+      if (query == null &&
+          host == 'imge.kugou.com' &&
+          RegExp(r'^/stdmusic/[0-9]+/[0-9]{8}/[0-9a-zA-Z_-]+\.jpg$')
+              .hasMatch(path)) {
+        return Uri.https(host, path);
+      }
+      return null;
     case AccountPlatform.qq:
       return _qqCoverUrl(host, path, query);
     case AccountPlatform.netease:
@@ -99,8 +130,6 @@ Uri? cloudCoverUrl(AccountPlatform platform, Object? raw) {
         return null;
       }
       return Uri.https(host, path);
-    default:
-      return null;
   }
 }
 
@@ -179,6 +208,14 @@ Uri? cloudCoverRequestUrl(
   if (highResolution && !smaller) {
     const size = cloudCoverHighResolutionSize;
     return switch (platform) {
+      AccountPlatform.kugou when cover.host == 'm.kugou.com' => cover,
+      AccountPlatform.kugou => cover.replace(
+        path: cover.path.replaceFirst(
+          RegExp(r'^/stdmusic/[0-9]+/'),
+          '/stdmusic/800/',
+        ),
+      ),
+      AccountPlatform.soda => cover,
       AccountPlatform.qq => _qqCoverUrl(
         cover.host,
         cover.path,

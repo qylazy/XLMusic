@@ -862,7 +862,9 @@ class CloudTrackRow extends StatelessWidget {
     this.externalLabel,
     this.activeIndicator,
     this.onRemove,
+    this.onUnfavorite,
     this.unified = false,
+    this.playLast = false,
     required this.isWeb,
     required this.busy,
     this.onPlay,
@@ -881,7 +883,9 @@ class CloudTrackRow extends StatelessWidget {
   final String? externalLabel;
   final Widget? activeIndicator;
   final VoidCallback? onRemove;
+  final VoidCallback? onUnfavorite;
   final bool unified;
+  final bool playLast;
   final bool loadOriginalCover;
   final bool isWeb;
   final bool busy;
@@ -994,10 +998,18 @@ class CloudTrackRow extends StatelessWidget {
                 ),
               if (!wide && activeIndicator != null) activeIndicator!,
               const SizedBox(width: 8),
+              if (playLast && menu.isNotEmpty)
+                TrackOptions(menu: menu, size: wide ? 36 : 30),
               SizedBox(
-                width: wide && !unified ? 82 : null,
+                width: playLast
+                    ? (wide ? 36 : 30)
+                    : wide && !unified
+                    ? 82
+                    : null,
                 child: Align(
-                  alignment: Alignment.centerRight,
+                  alignment: playLast
+                      ? Alignment.center
+                      : Alignment.centerRight,
                   child: buffering
                       ? Semantics(
                           key: ValueKey('cloud-buffering-${item.id}'),
@@ -1074,7 +1086,30 @@ class CloudTrackRow extends StatelessWidget {
                         ),
                 ),
               ),
-              if (menu.isNotEmpty)
+              if (onUnfavorite != null) const SizedBox(width: 10),
+              if (onUnfavorite != null)
+                SizedBox.square(
+                  dimension: 36,
+                  child: Tooltip(
+                    message: '取消收藏',
+                    positionDelegate: favoriteTooltipPosition,
+                    child: IconButton(
+                      key: ValueKey('cloud-unfavorite-${item.id}'),
+
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onUnfavorite,
+                      icon: FavoriteGlyph(
+                        selected: true,
+                        size: 20,
+                        color: p.isDark
+                            ? const Color(0xfff47892)
+                            : const Color(0xffde4a6b),
+                      ),
+                    ),
+                  ),
+                ),
+              if (!playLast && menu.isNotEmpty)
                 TrackOptions(menu: menu, size: wide ? 36 : 30),
               if (onRemove != null)
                 SizedBox.square(

@@ -149,7 +149,8 @@ final _audioSuffix = RegExp(
 
 AccountItem _song(Object? value) {
   final row = _map(value);
-  final hash = row['fileHash'] ?? row['file_hash'] ?? row['hash'];
+  final hash =
+      row['fileHash'] ?? row['filehash'] ?? row['file_hash'] ?? row['hash'];
   if (hash is! String || !_trackHash.hasMatch(hash)) {
     throw invalidAccountResponse;
   }
@@ -175,6 +176,20 @@ AccountItem _song(Object? value) {
         : hasArtist
         ? filename.substring(0, split).trim()
         : '',
+    coverUrl:
+        cloudCoverUrl(
+          AccountPlatform.kugou,
+          _optionalName(row['album_img'] ?? row['cover'] ?? row['img'])
+              .replaceAll('{size}', '300'),
+        ) ??
+        kugouArtworkLookup(hash),
+    kugouAlbumId: kugouAlbumIdOf(
+      row['album_id'] ??
+          row['albumId'] ??
+          row['albumID'] ??
+          row['albumid'] ??
+          row['AlbumID'],
+    ),
     album: _optionalName(row['albumName'] ?? row['album_name']),
     durationMs: durationMs > 0
         ? durationMs

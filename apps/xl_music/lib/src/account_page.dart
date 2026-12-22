@@ -7,6 +7,7 @@ import 'account_ui.dart';
 import 'account_web_ui.dart';
 import 'accounts.dart' as accounts show AccountPage;
 import 'accounts.dart' hide AccountPage;
+import 'cloud_playback.dart';
 import 'design.dart';
 import 'motion.dart';
 import 'qq_signin_dialog.dart';
@@ -24,6 +25,7 @@ class AccountPage extends StatefulWidget {
     required this.controller,
     this.onOpenFavorites,
     this.onOpenPlaylists,
+    this.cloudPlayback,
     this.onOpenPlaylistDetail,
     super.key,
   });
@@ -31,6 +33,7 @@ class AccountPage extends StatefulWidget {
   final AccountController controller;
   final VoidCallback? onOpenFavorites;
   final VoidCallback? onOpenPlaylists;
+  final CloudPlayback? cloudPlayback;
   final ValueChanged<AccountItem>? onOpenPlaylistDetail;
 
   @override
@@ -1109,6 +1112,13 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _playTrack(AccountPlatform platform, AccountItem track) async {
+    final playback = widget.cloudPlayback;
+    final source = (platform: platform, web: false);
+    if (playback != null && playback.canPlay(source)) {
+      final tracks = _views[platform]!.tracks;
+      await playback.play(source, tracks, tracks.indexOf(track));
+      return;
+    }
     if (!widget.controller.state(platform).capabilities.canControlPlayback) {
       return;
     }
@@ -1478,6 +1488,12 @@ class _AccountPageState extends State<AccountPage> {
                               _views[state.platform]!.selectedDeviceId =
                                   deviceId;
                             }),
+                            canStream:
+                                widget.cloudPlayback?.canPlay((
+                                  platform: state.platform,
+                                  web: false,
+                                )) ??
+                                false,
                             onPlayTrack: (track) =>
                                 _playTrack(state.platform, track),
                             onPause: () => _pausePlayback(state.platform),
@@ -2050,6 +2066,7 @@ class _AccountPlatformCard extends StatefulWidget {
     required this.onLoadMoreTracks,
     required this.onRefreshDevices,
     required this.onSelectDevice,
+    required this.canStream,
     required this.onPlayTrack,
     required this.onPause,
     required this.onResume,
@@ -2109,6 +2126,7 @@ class _AccountPlatformCard extends StatefulWidget {
   final VoidCallback onLoadMoreTracks;
   final VoidCallback onRefreshDevices;
   final ValueChanged<String?> onSelectDevice;
+  final bool canStream;
   final ValueChanged<AccountItem> onPlayTrack;
   final VoidCallback onPause;
   final VoidCallback onResume;
@@ -2406,9 +2424,9 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                                 (AccountPlatform.soda, false) =>
                                   '请用抖音 App 扫码，只读查看喜欢的歌曲、个人歌单和推荐歌单。',
                                 (AccountPlatform.kugou, true) =>
-                                  '可查看云收藏中的歌单和曲目。',
+                                  '支持搜索、每日推荐和云收藏，可播放平台授权的完整曲目。',
                                 (AccountPlatform.kugou, false) =>
-                                  '用酷狗音乐 App 扫码，查看云收藏中的歌单和曲目。',
+                                  '用酷狗音乐 App 扫码，搜索歌曲、查看云收藏并按权限点播。',
                                 _ => caps.description,
                               }
                             : isSoda
@@ -2697,7 +2715,7 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
               const SizedBox(height: 8),
               const _InfoStrip(
                 icon: Icons.info_outline_rounded,
-                text: '曲库只读。XLMusic 与汽水音乐客户端的登录状态相互独立。',
+                text: '可搜索歌曲和歌手，仅支持平台返回的完整直连音频。曲库只读，登录状态与汽水客户端相互独立。',
                 tone: AccountBadgeTone.neutral,
               ),
             ],
@@ -3233,6 +3251,7 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                   onLoadMoreTracks: widget.onLoadMoreTracks,
                   onRefreshDevices: widget.onRefreshDevices,
                   onSelectDevice: widget.onSelectDevice,
+                  canStream: widget.canStream,
                   onPlayTrack: widget.onPlayTrack,
                   onPause: widget.onPause,
                   onResume: widget.onResume,

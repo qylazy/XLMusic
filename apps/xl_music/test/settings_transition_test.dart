@@ -66,6 +66,25 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('nav-settings')));
       await tester.pumpAndSettle();
+      // The scroll viewport must not cut off shadows at the card margins.
+      final settings = find.byKey(const PageStorageKey('settings-main-scroll'));
+      expect(tester.widget<ListView>(settings).clipBehavior, Clip.none);
+      final clip = tester.widget<ClipRect>(
+        find.ancestor(of: settings, matching: find.byType(ClipRect)).first,
+      );
+      final size = tester.getSize(settings);
+      final bounds = clip.clipper!.getClip(size);
+      expect(bounds.left, lessThan(0));
+      expect(bounds.right, greaterThan(size.width));
+      expect(bounds.top, 0);
+      expect(bounds.bottom, size.height);
+      final skip = find.byKey(const ValueKey('settings-skip-on-failure'));
+      await tester.ensureVisible(skip);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(skip).value, isFalse);
+      await tester.tap(skip);
+      await tester.pumpAndSettle();
+      expect(deck.skipOnFailure, isTrue);
       final toggle = find.byKey(const ValueKey('settings-smart-transition'));
       final length = find.byKey(const ValueKey('settings-transition-6'));
       final below = find.byKey(const ValueKey('settings-track-notification'));

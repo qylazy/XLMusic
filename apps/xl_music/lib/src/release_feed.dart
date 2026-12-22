@@ -97,7 +97,7 @@ final class GitHubReleaseFeed implements UpdateFeed {
     Future<T> Function(_Download) task,
   ) async {
     if (!_repo.hasMatch(repository) ||
-        (private && repository != 'QingyChen/XLMusic')) {
+        (private && repository != 'qylazy/XLMusic')) {
       throw const UpdateException(UpdateIssue.repository);
     }
     if (private && !validToken(token)) {

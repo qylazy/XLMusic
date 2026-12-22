@@ -216,12 +216,21 @@ class _Flow {
                   'visibility': 'list',
                   'slug': 'second',
                   'display_name': 'Model 2',
+                  'supported_reasoning_levels': [
+                    {'effort': 'high'},
+                    'low',
+                  ],
                 },
               ],
             ],
           }),
         );
       case '$_resource/responses':
+        req.onEvent?.call('{"type":"response.created"}');
+        req.onEvent?.call(
+          '{"type":"response.reasoning.delta","delta":"hidden"}',
+        );
+        req.onEvent?.call('{"type":"response.output_text.delta","delta":"OK"}');
         return completion ??
             const AiReply(
               200,
@@ -296,6 +305,16 @@ void main() {
       expect(jsonDecode(f.calls.last.body!), containsPair('stream', true));
       expect(jsonDecode(f.calls.last.body!), containsPair('store', false));
       expect(jsonDecode(f.calls.last.body!), containsPair('model', 'second'));
+      expect(jsonDecode(f.calls.last.body!), isNot(contains('reasoning')));
+      expect(f.ai.state(_plan).effortsFor('second'), ['high', 'low']);
+      await expectLater(
+        f.ai.save(_plan, effort: 'xhigh'),
+        throwsA(AiException.invalidModel),
+      );
+      await f.ai.save(_plan, effort: 'high');
+      await f.ai.generate('ping');
+      expect(jsonDecode(f.calls.last.body!)['reasoning'], {'effort': 'high'});
+
       await f.ai.disconnect(_plan);
       expect(f.calls.last.uri.path, '/api/accounts/oauth/revoke');
       expect(Uri.splitQueryString(f.calls.last.body!), {
@@ -330,6 +349,9 @@ void main() {
       expect(f.query['state'], isNot(q['state']));
       expect(other.showPlanWelcome, isFalse);
       expect(other.state(_plan).model, 'second');
+      expect(other.state(_plan).effort, 'high');
+      await other.save(_plan, model: 'first');
+      expect(other.state(_plan).effort, isEmpty);
       await other.manageUsage();
       expect(f.urls.last.toString(), 'https://chatgpt.com/settings/usage');
     },
@@ -444,6 +466,31 @@ void main() {
       );
       expect(f.stored, isNot(contains('tokens')));
       expect(f.ai.state(_plan).configured, isFalse);
+    },
+  );
+
+  test(
+    'ChatGPT previews only public text and rejects incomplete answers',
+    () async {
+      await f.ai.connectChatGpt();
+      final chunks = <String>[];
+      var accepted = false;
+      final meter = AiUsageMeter(
+        maxOutputTokens: 100,
+        onAccepted: () => accepted = true,
+        onText: chunks.add,
+      );
+      expect(await f.ai.generate('test', meter: meter), 'OK');
+      expect(accepted, isTrue);
+      expect(chunks, ['OK']);
+      f.completion = const AiReply(
+        200,
+        'data: {"type":"response.output_text.delta","delta":"OK"}\n\n',
+      );
+      await expectLater(
+        f.ai.generate('again', meter: meter),
+        throwsA(AiException.invalidResponse),
+      );
     },
   );
 

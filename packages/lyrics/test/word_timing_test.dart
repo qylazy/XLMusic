@@ -188,8 +188,59 @@ void main() {
       expect(result?.match.score, 95);
       expect(result?.match.candidate.source, LyricSource.soda);
       expect(result?.timeline.wordSynced, isTrue);
+      expect(result!.timeline.lines.first.translation, '甲乙');
+      expect(LyricTimeline.parse(result.payload).lines.last.translation, '丙');
     },
   );
+
+  test('fills only matching missing lines, keeping offsets and original translations', () async {
+    final main = _Version(
+      LyricSource.kugou,
+      const LyricPayload(
+        text: '[offset:1000]\n[00:02]A B\n[00:05]C\n[00:08]D\n[00:11]E',
+        translation: '[00:05]已有',
+        wordTimings: {
+          2000: [
+            LyricWord(text: 'A ', startMs: 2000, endMs: 2450),
+            LyricWord(text: 'B', startMs: 2750, endMs: 3100),
+          ],
+        },
+      ),
+    );
+    final other = _Version(
+      LyricSource.qq,
+      const LyricPayload(
+        text: '[00:01.411]a b!\n[00:04]C\n[00:07]Different\n[00:10.501]E',
+        translation: '[00:01.411]补充\n[00:04]替换\n[00:07]错句\n[00:10.501]错时',
+      ),
+    );
+    final result = (await pick([main, other]))!;
+    expect(result.timeline.lines.map((l) => l.translation), [
+      '补充',
+      '已有',
+      '',
+      '',
+    ]);
+    expect(result.timeline.lines.first.words.first.startMs, 1000);
+  });
+
+  test('preferred words win within five points but lose at seven', () async {
+    final kugou = _Version(LyricSource.kugou, _timed);
+    final close = _Version(LyricSource.soda, _timed, album: '');
+    final weaker = _Version(
+      LyricSource.soda,
+      _timed,
+      album: '',
+      duration: 202000,
+    );
+    final near = await pick([kugou, close], preferred: LyricSource.soda);
+    expect(near?.match.score, 95);
+    expect(near?.match.candidate.source, LyricSource.soda);
+    final far = await pick([weaker, kugou], preferred: LyricSource.soda);
+    expect(weaker.calls, 1);
+    expect(far?.match.score, 100);
+    expect(far?.match.candidate.source, LyricSource.kugou);
+  });
 
   test('uses the preferred source when timing coverage is equal', () async {
     final qq = _Version(LyricSource.qq, _timed, duration: 203000);

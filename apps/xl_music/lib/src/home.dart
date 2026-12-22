@@ -32,6 +32,9 @@ import 'motion.dart';
 import 'playback.dart';
 import 'playback_popover.dart';
 import 'plugin_features.dart';
+import 'sense/controller.dart';
+import 'sense/page.dart';
+import 'sense/tags.dart';
 import 'plugin_hub.dart';
 import 'plugin_registry.dart';
 import 'plugin_tracks.dart';
@@ -54,6 +57,7 @@ enum _HomeSection {
   search('搜索', Icons.search_rounded, Icons.search_rounded),
   settings('设置', Icons.settings_outlined, Icons.settings_rounded),
   plugins('插件中心', Icons.extension_outlined, Icons.extension_rounded),
+  sense('XL Sense', Icons.radio_outlined, Icons.radio_rounded),
   classifier('AI 分类', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded),
   about('关于与更新', Icons.info_outline_rounded, Icons.info_rounded);
 
@@ -73,6 +77,7 @@ enum _HomeSection {
     _HomeSection.search => 'Search',
     _HomeSection.settings => 'Settings',
     _HomeSection.plugins => 'Plugins',
+    _HomeSection.sense => label,
     _HomeSection.classifier => 'AI classification',
     _HomeSection.about => 'About and updates',
   });
@@ -112,6 +117,7 @@ const _navigationIds = [
   'favorites',
   'playlists',
   'history',
+  'plugins',
 ];
 const _settingsEntry = FeatureEntry('settings');
 
@@ -188,6 +194,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   late final PluginRegistry plugins;
   late final CloudLibrary cloudLibrary;
   late final CloudPlayback cloudPlayback;
+  late final SenseController sense;
   late final CollectionStore collections;
   late final LocalCoverLookup localCovers;
   late final StreamSubscription<String> errors;
@@ -246,9 +253,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     final injectedAccounts = widget.accounts;
     _ownsAccounts = injectedAccounts == null;
     accounts = injectedAccounts ?? (AccountController(root)..load());
-    plugins = PluginRegistry(widget.sources)
-      ..addListener(_checkShortcut)
-      ..load();
+    plugins = PluginRegistry(widget.sources)..addListener(_checkShortcut);
+    final pluginsReady = plugins.load();
+    accounts.addListener(_checkConnections);
+    _checkConnections();
     cloudLibrary = CloudLibrary(accounts, plugins: plugins);
     cloudPlayback = CloudPlayback(widget.deck, accounts, plugins: plugins);
     collections = CollectionStore(
@@ -257,7 +265,15 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       widget.library,
       historyAccount: cloudPlayback.historyAccount,
       pluginByName: plugins.byName,
-    )..load();
+    );
+    sense = SenseController(
+      root,
+      collections,
+      cloudLibrary,
+      cloudPlayback,
+      plugins,
+      _ai,
+    )..load(collections.load());
     localCovers = LocalCoverLookup(accounts, collections);
     widget.deck.addListener(_loadCurrentFavorite);
     errors = widget.deck.errors.stream.listen(_showPlaybackError);
@@ -273,13 +289,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       if (_preferences.startPage == StartPage.nowPlaying) {
         unawaited(_showNowPlaying(allowEmpty: true));
       }
-      if (_preferences.autoPlay) unawaited(_startPlayback());
+      unawaited(_startPlayback(pluginsReady));
     });
   }
 
   void _applyPlaybackPreferences() {
     widget.deck.fadePlayback = _preferences.fade;
     widget.deck.transitionSeconds = _preferences.transitionSeconds;
+    widget.deck.skipOnFailure = _preferences.skipOnFailure;
     widget.deck.smartTransition = _preferences.smartTransition;
     if (_preferences.notification && widget.deck.playing) {
       _lastPlayingPath ??= widget.deck.current?.path;
@@ -353,9 +370,30 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     }
   }
 
-  Future<void> _startPlayback() async {
+  Future<void> _startPlayback(Future<void> pluginsReady) async {
     final deck = widget.deck;
     await guard(context, () async {
+      if (deck is PlaybackDeck) {
+        await cloudPlayback.restoreQueue(pluginsReady: pluginsReady);
+        if (!mounted) return;
+        if (deck.missingStartupTrack) {
+          message(
+            context,
+            tr(
+              context,
+              '上次播放的歌曲暂不可用，已暂停。请检查平台登录或本地文件',
+              'Last track unavailable. Check your music account or local file.',
+            ),
+          );
+          return;
+        }
+        if (!_preferences.autoPlay) return;
+        if (!deck.canStartLibrary) {
+          await deck.resumeOnStartup();
+          return;
+        }
+      }
+      if (!_preferences.autoPlay) return;
       if (deck.current != null) {
         if (!deck.playing) await deck.toggle();
         return;
@@ -363,6 +401,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       final tracks = await catalog.allTracks();
       if (mounted &&
           deck.current == null &&
+          (deck is! PlaybackDeck || deck.canStartLibrary) &&
           _preferences.autoPlay &&
           tracks.isNotEmpty) {
         await deck.open(tracks, 0);
@@ -445,6 +484,30 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     child: child,
   );
 
+  final _reported = <AccountPlatform, AccountErrorCode>{};
+  bool _noticePending = false;
+  void _checkConnections() {
+    final issues = accounts.connectionIssues;
+    _reported.removeWhere((p, _) => !issues.containsKey(p));
+    if (_noticePending ||
+        !issues.entries.any((e) => _reported[e.key] != e.value)) {
+      return;
+    }
+    _noticePending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _noticePending = false;
+      if (!mounted) return;
+      final lines = <String>[];
+      for (final e in accounts.connectionIssues.entries) {
+        if (_reported[e.key] == e.value) continue;
+        _reported[e.key] = e.value;
+        lines.add(connectionIssueText(context, e));
+      }
+      if (lines.isNotEmpty) message(context, lines.join('\n'));
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   void _showPlaybackError(String reason) {
     if (!mounted) return;
     final deck = widget.deck;
@@ -476,6 +539,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     _queueMotion.dispose();
     errors.cancel();
     _preferences.removeListener(_applyPlaybackPreferences);
+    sense.dispose();
     _ai?.dispose();
     _updates?.dispose();
     widget.deck.removeListener(_notifyTrackChange);
@@ -488,6 +552,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     widget.deck.removeListener(_loadCurrentFavorite);
     catalog.dispose();
     cloudPlayback.dispose();
+    accounts.removeListener(_checkConnections);
     cloudLibrary.dispose();
     plugins
       ..removeListener(_checkShortcut)
@@ -564,80 +629,130 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
               color: sheetContext.palette.canvas,
               child: SafeArea(
                 child: SizedBox.expand(
-                  child: Column(
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      SizedBox(
-                        key: const ValueKey('now-playing-drag-handle'),
-                        height: actionButtonHeight,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Center(
-                              child: Tooltip(
-                                message: tr(
-                                  sheetContext,
-                                  '拖动收起 · 触控板可双指下滑',
-                                  'Drag to close · Swipe down with two fingers',
-                                ),
-                                child: SizedBox(
-                                  width: 96,
-                                  height: actionButtonHeight,
-                                  child: Center(
-                                    child: DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(4),
-                                        color: sheetContext.palette.subtle
-                                            .withValues(alpha: .46),
-                                      ),
-                                      child: const SizedBox(
-                                        width: 38,
-                                        height: 4,
+                      if (AmbientAura.showPageBackground(sheetContext))
+                        ListenableBuilder(
+                          listenable: widget.deck,
+                          builder: (ctx, _) {
+                            final p = ctx.palette;
+                            final current = widget.deck.current;
+                            final trackPalette = current == null
+                                ? null
+                                : TrackPalette.of(
+                                    (current.album.isEmpty
+                                            ? current.title
+                                            : current.album)
+                                        .hashCode,
+                                    brightness: p.brightness,
+                                  );
+                            return AmbientAura(
+                              color: trackPalette?.glow ?? p.accent,
+                              secondaryColor:
+                                  trackPalette?.primary ?? p.accentSecondary,
+                              alignment: const Alignment(-0.52, -0.35),
+                              secondaryAlignment: const Alignment(0.75, 0.55),
+                              radius: 1.38,
+                              intensity: p.isDark ? 0.22 : 0.13,
+                            );
+                          },
+                        ),
+                      Column(
+                        children: [
+                          SizedBox(
+                            key: const ValueKey('now-playing-drag-handle'),
+                            height: actionButtonHeight + 4,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Center(
+                                  child: Tooltip(
+                                    message: tr(
+                                      sheetContext,
+                                      '拖动收起 · 触控板可双指下滑',
+                                      'Drag to close · Swipe down with two fingers',
+                                    ),
+                                    child: SizedBox(
+                                      width: 96,
+                                      height: actionButtonHeight,
+                                      child: Center(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(
+                                              4,
+                                            ),
+                                            color: sheetContext.palette.subtle
+                                                .withValues(alpha: .42),
+                                          ),
+                                          child: const SizedBox(
+                                            width: 40,
+                                            height: 4,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ),
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Padding(
-                                padding: const EdgeInsets.only(left: 12),
-                                child: IconButton(
-                                  tooltip: '收起播放页',
-                                  icon: const Icon(
-                                    Icons.keyboard_arrow_down_rounded,
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 14),
+                                    child: IconButton(
+                                      tooltip: '收起播放页',
+                                      style: IconButton.styleFrom(
+                                        backgroundColor: sheetContext
+                                            .palette
+                                            .panel
+                                            .withValues(
+                                              alpha: sheetContext.palette.isDark
+                                                  ? .48
+                                                  : .65,
+                                            ),
+                                        side: BorderSide(
+                                          color: sheetContext.palette.line
+                                              .withValues(alpha: .8),
+                                        ),
+                                      ),
+                                      icon: const Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                      ),
+                                      onPressed: () =>
+                                          Navigator.of(sheetContext).pop(),
+                                    ),
                                   ),
-                                  onPressed: () =>
-                                      Navigator.of(sheetContext).pop(),
                                 ),
-                              ),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: ListenableBuilder(
-                          listenable: Listenable.merge([
+                          ),
+                          Expanded(
+                            child: ListenableBuilder(
+                              listenable: Listenable.merge([
+                                widget.deck,
+                                collections,
+                                cloudLibrary,
+                              ]),
+                              builder: (context, _) {
+                                final favorite = _currentFavorite();
+                                return LyricsPage(
+                                  lyrics,
+                                  immersive: true,
+                                  desktopLyrics: Platform.isMacOS
+                                      ? desktopLyrics
+                                      : null,
+                                  isFavorite: favorite.selected,
+                                  favoriteBusy: favorite.busy,
+                                  favoriteSource: favorite.source,
+                                  onToggleFavorite: favorite.action,
+                                );
+                              },
+                            ),
+                          ),
+                          NowPlayingControls(
                             widget.deck,
-                            collections,
-                            cloudLibrary,
-                          ]),
-                          builder: (context, _) {
-                            final favorite = _currentFavorite();
-                            return LyricsPage(
-                              lyrics,
-                              immersive: true,
-                              isFavorite: favorite.selected,
-                              favoriteBusy: favorite.busy,
-                              favoriteSource: favorite.source,
-                              onToggleFavorite: favorite.action,
-                            );
-                          },
-                        ),
-                      ),
-                      NowPlayingControls(
-                        widget.deck,
-                        onQueue: () => _showNowPlayingQueue(sheetContext),
+                            onQueue: () => _showNowPlayingQueue(sheetContext),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -682,6 +797,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 Scaffold(
                   body: SafeArea(
                     child: QueueStage(
+                      radioBar: SenseQueueBar(controller: sense),
                       key: const ValueKey('now-playing-queue-stage'),
                       deck: widget.deck,
                       store: collections,
@@ -737,6 +853,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     final row = track.musicRow;
     if (row == null) {
       return (selected: false, busy: false, source: null, action: null);
+    }
+    if (collections.canBookmarkTrack(track)) {
+      return (
+        selected: collections.isFavorite(track),
+        busy: false,
+        source: tr(context, '本机收藏', 'Local favorites'),
+        action: () => guard(context, () => collections.toggleFavorite(track)),
+      );
     }
     final page = cloudLibrary.page(CloudSection.favorites, row.source);
     final source = row.source.title(accounts);
@@ -805,7 +929,18 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   void _checkShortcut() {
-    if (!mounted || section != _HomeSection.classifier) return;
+    if (!mounted) return;
+    if (section == _HomeSection.sense) {
+      final id = _selectedShortcut?.split(':').first;
+      final ranker = id == null ? null : plugins.recommender(id);
+      if (ranker == null) {
+        select(_HomeSection.library);
+      } else {
+        sense.select(ranker);
+      }
+      return;
+    }
+    if (section != _HomeSection.classifier) return;
     final active = plugins.classifier(_selectedShortcut!.split(':').first);
     if (active == null) select(_HomeSection.library);
   }
@@ -831,7 +966,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   String _selectedEntry(List<FeatureEntry> entries) {
-    if (section == _HomeSection.plugins || section == _HomeSection.about) {
+    if (section == _HomeSection.about) {
       return _settingsEntry.id;
     }
     // Multiple packages may point at the same destination. Prefer the one
@@ -839,6 +974,8 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     String? fallback;
     for (final entry in entries) {
       final selected = switch (entry.command) {
+        'open.sense' =>
+          section == _HomeSection.sense && _selectedShortcut == entry.id,
         'open.classifier' =>
           section == _HomeSection.classifier && _selectedShortcut == entry.id,
         'open.albums' => section == _HomeSection.albums,
@@ -870,6 +1007,12 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       return;
     }
     switch (entry.command) {
+      case 'open.sense':
+        final plugin = plugins.recommender(entry.id.split(':').first);
+        if (plugin != null) {
+          sense.select(plugin);
+          select(_HomeSection.sense, shortcut: entry.id);
+        }
       case 'open.classifier':
         if (plugins.classifier(entry.id.split(':').first) != null) {
           select(_HomeSection.classifier, shortcut: entry.id);
@@ -1045,6 +1188,9 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     final customNavigation = features.has('navigation');
     final entries = features.compose('navigation', _navigationIds);
     final selectedId = _selectedEntry(entries);
+    final senseEntry = entries
+        .where((e) => e.command == 'open.sense')
+        .firstOrNull;
     void activate(FeatureEntry entry) {
       if (mounted && identical(plugins.features, features)) _navigate(entry);
     }
@@ -1105,139 +1251,261 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                           ),
                         ),
                       Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            horizontalPad,
-                            wide ? (lowHeight ? 12 : 20) : (lowHeight ? 8 : 12),
-                            horizontalPad,
-                            lowHeight ? 4 : 8,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (compactStrip != null) ...[
-                                compactStrip,
-                                SizedBox(height: lowHeight ? 3 : 6),
-                              ],
-                              Expanded(
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    PageFadeSlide(
-                                      duration: section == _HomeSection.search
-                                          ? Duration.zero
-                                          : Motion.normal,
-                                      child: KeyedSubtree(
-                                        key: ValueKey(section),
-                                        child: switch (section) {
-                                          _HomeSection.library =>
-                                            ListenableBuilder(
-                                              listenable: Listenable.merge([
-                                                catalog,
-                                                collections,
-                                              ]),
-                                              builder: (context, _) =>
-                                                  _localLibrary(
-                                                    context,
-                                                    wide,
-                                                    lowHeight,
-                                                    header,
-                                                    tabs!,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (AmbientAura.showPageBackground(context))
+                              ListenableBuilder(
+                                listenable: widget.deck,
+                                builder: (ctx, _) {
+                                  final p = ctx.palette;
+                                  final current = widget.deck.current;
+                                  final trackPalette = current == null
+                                      ? null
+                                      : TrackPalette.of(
+                                          (current.album.isEmpty
+                                                  ? current.title
+                                                  : current.album)
+                                              .hashCode,
+                                          brightness: p.brightness,
+                                        );
+                                  return AmbientAura(
+                                    color: trackPalette?.glow ?? p.accent,
+                                    secondaryColor:
+                                        trackPalette?.primary ??
+                                        p.accentSecondary,
+                                    alignment: const Alignment(0.76, -1.05),
+                                    secondaryAlignment: const Alignment(
+                                      -0.65,
+                                      -0.95,
+                                    ),
+                                    radius: 1.25,
+                                    intensity: p.isDark ? 0.12 : 0.068,
+                                  );
+                                },
+                              ),
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                horizontalPad,
+                                wide
+                                    ? (lowHeight ? 12 : 22)
+                                    : (lowHeight ? 8 : 12),
+                                horizontalPad,
+                                0,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (compactStrip != null) ...[
+                                    compactStrip,
+                                    SizedBox(height: lowHeight ? 3 : 6),
+                                  ],
+                                  Expanded(
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        PageFadeSlide(
+                                          duration:
+                                              section == _HomeSection.search
+                                              ? Duration.zero
+                                              : Motion.page,
+                                          child: KeyedSubtree(
+                                            key: ValueKey(section),
+                                            child: switch (section) {
+                                              _HomeSection.library =>
+                                                ListenableBuilder(
+                                                  listenable: Listenable.merge([
+                                                    catalog,
+                                                    collections,
+                                                  ]),
+                                                  builder: (context, _) =>
+                                                      _localLibrary(
+                                                        context,
+                                                        wide,
+                                                        lowHeight,
+                                                        header,
+                                                        tabs!,
+                                                      ),
+                                                ),
+                                              _HomeSection.favorites ||
+                                              _HomeSection.playlists ||
+                                              _HomeSection.albums ||
+                                              _HomeSection.artists ||
+                                              _HomeSection
+                                                  .history => CollectionPage(
+                                                section:
+                                                    section.collectionSection!,
+                                                store: collections,
+                                                deck: widget.deck,
+                                                wide: wide,
+                                                lowHeight: lowHeight,
+                                                headerBuilder: collectionHeader,
+                                                senseButton: senseEntry == null
+                                                    ? null
+                                                    : OutlinedButton.icon(
+                                                        style:
+                                                            actionButtonStyle,
+                                                        icon: const Icon(
+                                                          Icons
+                                                              .graphic_eq_rounded,
+                                                          size: 18,
+                                                        ),
+                                                        onPressed: () =>
+                                                            activate(
+                                                              senseEntry,
+                                                            ),
+                                                        label: Text(
+                                                          senseEntry.title(
+                                                            context,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                cloudLibrary: cloudLibrary,
+                                                cloudPlayback: cloudPlayback,
+                                                openLocalPlaylists:
+                                                    _selectedShortcut ==
+                                                    'saved-classification',
+                                                initialCloudSource:
+                                                    _pendingCloudSource,
+                                                initialCloudPlaylist:
+                                                    _pendingCloudPlaylist,
+                                                onPlayTracks:
+                                                    _playCollectionTracks,
+                                                onPlayNext: _playNextTrack,
+                                              ),
+                                              _HomeSection.search =>
+                                                GlobalMusicSearch(
+                                                  library: widget.library,
+                                                  cloud: cloudLibrary,
+                                                  playback: cloudPlayback,
+                                                  store: collections,
+                                                  wide: wide,
+                                                  focus: _globalSearchFocus,
+                                                  request: _searchRequest,
+                                                ),
+                                              _HomeSection.sense => SensePage(
+                                                key: ValueKey(
+                                                  _selectedShortcut,
+                                                ),
+                                                controller: sense,
+                                              ),
+                                              _HomeSection.classifier =>
+                                                _ClassifierWorkspace(
+                                                  key: ObjectKey(
+                                                    plugins.classifier(
+                                                      _selectedShortcut!
+                                                          .split(':')
+                                                          .first,
+                                                    ),
                                                   ),
-                                            ),
-                                          _HomeSection.favorites ||
-                                          _HomeSection.playlists ||
-                                          _HomeSection.albums ||
-                                          _HomeSection.artists ||
-                                          _HomeSection
-                                              .history => CollectionPage(
-                                            section: section.collectionSection!,
-                                            store: collections,
-                                            deck: widget.deck,
-                                            wide: wide,
-                                            lowHeight: lowHeight,
-                                            headerBuilder: collectionHeader,
-                                            cloudLibrary: cloudLibrary,
-                                            cloudPlayback: cloudPlayback,
-                                            openLocalPlaylists:
-                                                _selectedShortcut ==
-                                                'saved-classification',
-                                            initialCloudSource:
-                                                _pendingCloudSource,
-                                            initialCloudPlaylist:
-                                                _pendingCloudPlaylist,
-                                            onPlayTracks: _playCollectionTracks,
-                                            onPlayNext: _playNextTrack,
-                                          ),
-                                          _HomeSection.search =>
-                                            GlobalMusicSearch(
-                                              library: widget.library,
-                                              cloud: cloudLibrary,
-                                              playback: cloudPlayback,
-                                              store: collections,
-                                              wide: wide,
-                                              focus: _globalSearchFocus,
-                                              request: _searchRequest,
-                                            ),
-                                          _HomeSection.classifier =>
-                                            _ClassifierWorkspace(
-                                              key: ObjectKey(
-                                                plugins.classifier(
-                                                  _selectedShortcut!
+                                                  registry: plugins,
+                                                  pluginId: _selectedShortcut!
                                                       .split(':')
                                                       .first,
+                                                  store: collections,
+                                                  ai: _ai,
+                                                  senseTags: sense.tags,
+                                                  onPlaylists: () => select(
+                                                    _HomeSection.playlists,
+                                                    shortcut:
+                                                        'saved-classification',
+                                                  ),
+                                                ),
+                                              _HomeSection.settings =>
+                                                _settings(),
+                                              _HomeSection.plugins => PluginHub(
+                                                store: widget.sources,
+                                                deck: widget.deck,
+                                                lyrics: lyrics,
+
+                                                accounts: accounts,
+                                                cloudPlayback: cloudPlayback,
+                                                onOpenPlatform: _openPlatform,
+                                                onOpenFavorites:
+                                                    _openQqFavorites,
+                                                onOpenPlaylists:
+                                                    _openQqPlaylists,
+                                                onOpenPlaylistDetail:
+                                                    _openQqPlaylists,
+                                              ),
+                                              _HomeSection.about => UpdatePage(
+                                                controller: _updates,
+                                                onBack: () => select(
+                                                  _HomeSection.settings,
                                                 ),
                                               ),
-                                              registry: plugins,
-                                              pluginId: _selectedShortcut!
-                                                  .split(':')
-                                                  .first,
-                                              store: collections,
-                                              ai: _ai,
-                                              onPlaylists: () => select(
-                                                _HomeSection.playlists,
-                                                shortcut:
-                                                    'saved-classification',
-                                              ),
-                                            ),
-                                          _HomeSection.settings => _settings(),
-                                          _HomeSection.plugins => PluginHub(
-                                            onBack: () =>
-                                                select(_HomeSection.settings),
-                                            store: widget.sources,
-                                            deck: widget.deck,
-                                            lyrics: lyrics,
-                                            desktop: desktopLyrics,
-                                            accounts: accounts,
-                                            onOpenPlatform: _openPlatform,
-                                            onOpenFavorites: _openQqFavorites,
-                                            onOpenPlaylists: _openQqPlaylists,
-                                            onOpenPlaylistDetail:
-                                                _openQqPlaylists,
+                                            },
                                           ),
-                                          _HomeSection.about => UpdatePage(
-                                            controller: _updates,
-                                            onBack: () =>
-                                                select(_HomeSection.settings),
-                                          ),
-                                        },
-                                      ),
-                                    ),
-                                    if (showShelf)
-                                      Positioned(
-                                        right: shelfRight,
-                                        top: (shelfHeight - shelfSide) / 2,
-                                        child: _PlayingShelf(
-                                          deck: widget.deck,
-                                          side: shelfSide,
-                                          onOpen: () => _showNowPlaying(),
                                         ),
-                                      ),
-                                  ],
-                                ),
+                                        if (showShelf)
+                                          Positioned(
+                                            right: shelfRight,
+                                            top: (shelfHeight - shelfSide) / 2,
+                                            child: ListenableBuilder(
+                                              listenable: Listenable.merge([
+                                                catalog,
+                                                widget.deck,
+                                              ]),
+                                              builder: (context, _) {
+                                                // Avoid duplicating the giant empty-state
+                                                // hero artwork when nothing is loaded or playing.
+                                                final emptyIdleLibrary =
+                                                    section ==
+                                                        _HomeSection.library &&
+                                                    catalog.tracks.isEmpty &&
+                                                    catalog.query.isEmpty &&
+                                                    !catalog.loading &&
+                                                    catalog.error == null &&
+                                                    widget.deck.current == null;
+                                                return AnimatedSwitcher(
+                                                  duration: Motion.duration(
+                                                    context,
+                                                    Motion.smooth,
+                                                  ),
+                                                  switchInCurve:
+                                                      Motion.emphasized,
+                                                  switchOutCurve:
+                                                      Curves.easeInCubic,
+                                                  transitionBuilder:
+                                                      (
+                                                        child,
+                                                        anim,
+                                                      ) => FadeTransition(
+                                                        opacity: anim,
+                                                        child: ScaleTransition(
+                                                          scale: Tween(
+                                                            begin: .92,
+                                                            end: 1.0,
+                                                          ).animate(anim),
+                                                          child: child,
+                                                        ),
+                                                      ),
+                                                  child: emptyIdleLibrary
+                                                      ? const SizedBox.shrink(
+                                                          key: ValueKey(
+                                                            'shelf-hidden',
+                                                          ),
+                                                        )
+                                                      : _PlayingShelf(
+                                                          key: const ValueKey(
+                                                            'shelf-visible',
+                                                          ),
+                                                          deck: widget.deck,
+                                                          side: shelfSide,
+                                                          onOpen: () =>
+                                                              _showNowPlaying(),
+                                                        ),
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -1258,6 +1526,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                         CurveTween(curve: Curves.easeInOut),
                       ),
                       child: QueueStage(
+                        radioBar: SenseQueueBar(controller: sense),
                         key: const ValueKey('play-queue-stage'),
                         deck: widget.deck,
                         store: collections,
@@ -1268,6 +1537,13 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                     ),
                   ),
                 ),
+              ),
+            if (wide || keyboardHidden)
+              Positioned.fill(
+                left: sideRail ? 84 : 16,
+                right: 16,
+                bottom: 18,
+                child: SenseLearningPulse(sense),
               ),
           ],
         ),
@@ -1315,6 +1591,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   Widget _settings() => SettingsPage(
+    desktopLyrics: Platform.isMacOS ? desktopLyrics : null,
     lyrics: lyrics,
     collections: collections,
     localCovers: localCovers,
@@ -1322,68 +1599,102 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     sources: widget.sources,
     preferences: _preferences,
     aiConnections: _ai,
+    sense: sense,
     updates: _updates,
     desktop: widget.desktop,
     unavailableShortcuts: _unavailableShortcuts,
     setGlobalShortcut: _setGlobalShortcut,
-    onPlugins: () => select(_HomeSection.plugins),
     onAbout: () => select(_HomeSection.about),
   );
 
-  Widget _libraryViews() => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      key: const ValueKey('local-library-view'),
-      children: [
-        for (final (view, label) in const [
-          (_HomeSection.library, '歌曲'),
-          (_HomeSection.albums, '专辑'),
-          (_HomeSection.artists, '歌手'),
-        ])
-          Builder(
-            builder: (context) {
-              final p = context.palette;
-              final selected = section == view;
-              return Semantics(
-                selected: selected,
-                child: TactilePress(
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: selected ? p.accentInk : p.muted,
-                      minimumSize: const Size(0, actionButtonHeight),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding: const EdgeInsets.symmetric(horizontal: 15),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    onPressed: () => select(view),
-                    child: SizedBox(
-                      height: 40,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Text(label),
-                          Positioned(
-                            bottom: 2,
-                            child: AnimatedContainer(
-                              duration: Motion.duration(context, Motion.fast),
-                              width: 14,
-                              height: 2,
-                              color: selected ? p.accent : Colors.transparent,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+  Widget _libraryViews() {
+    const views = [
+      (_HomeSection.library, '歌曲', Icons.music_note_rounded),
+      (_HomeSection.albums, '专辑', Icons.album_outlined),
+      (_HomeSection.artists, '歌手', Icons.person_outline_rounded),
+    ];
+    final currentIndex = views
+        .indexWhere((item) => item.$1 == section)
+        .clamp(0, views.length - 1);
+    const segmentWidth = 82.0;
+    const height = 34.0;
+    return Builder(
+      builder: (context) {
+        final p = context.palette;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Container(
+            key: const ValueKey('local-library-view'),
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: p.panelMuted,
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(color: p.line),
+            ),
+            child: Stack(
+              children: [
+                IgnorePointer(
+                  child: SlidingIndicator(
+                    index: currentIndex,
+                    count: views.length,
+                    width: segmentWidth,
+                    height: height,
+                    color: p.panel,
+                    markerKey: const ValueKey('local-library-view-highlight'),
                   ),
                 ),
-              );
-            },
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (view, label, icon) in views)
+                      Semantics(
+                        selected: section == view,
+                        child: SizedBox(
+                          width: segmentWidth,
+                          height: height,
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                              foregroundColor: section == view
+                                  ? p.accentInk
+                                  : p.muted,
+                              minimumSize: Size.zero,
+                              fixedSize: const Size(segmentWidth, height),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              padding: EdgeInsets.zero,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: () => select(view),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 5,
+                              children: [
+                                Icon(icon, size: 15),
+                                Text(
+                                  label,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: section == view
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
-      ],
-    ),
-  );
+        );
+      },
+    );
+  }
 
   Widget _localLibrary(
     BuildContext context,
@@ -1402,82 +1713,118 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         : collections.allTracks.isNotEmpty
         ? collections.allTracks.length
         : catalog.matchCount;
+    final emptyLibrary = tracks.isEmpty && !searching && !catalog.loading;
+
+    final headerContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text(
+                _HomeSection.library.localized(context),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontSize: wide ? (lowHeight ? 28 : 32) : 24,
+                  letterSpacing: -0.8,
+                ),
+              ),
+            ),
+            if (total != null && total > 0) ...[
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: p.panelMuted,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: p.line),
+                ),
+                child: Text(
+                  tr(context, '$total 首', '$total tracks'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: p.muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        SizedBox(height: lowHeight ? 8 : 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            if (tracks.isNotEmpty)
+              FilledButton.icon(
+                onPressed: () => _playCatalog(),
+                style: actionButtonStyle,
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: Text(tr(context, '播放全部', 'Play all')),
+              ),
+            if (tracks.isNotEmpty)
+              _AddMusicMenuButton(
+                importing: catalog.importing,
+                wide: wide,
+                onSelected: add,
+              ),
+            Tooltip(
+              message: tr(context, '重新载入本地音乐', 'Reload local music'),
+              child: OutlinedButton(
+                style: compactTools
+                    ? actionButtonStyle.copyWith(
+                        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+                        fixedSize: const WidgetStatePropertyAll(
+                          Size.square(actionButtonHeight),
+                        ),
+                      )
+                    : actionButtonStyle,
+                onPressed: catalog.loading || catalog.importing
+                    ? null
+                    : () => guard(context, () async {
+                        await Future.wait([
+                          catalog.reload(),
+                          collections.refresh(),
+                        ]);
+                      }),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 7,
+                  children: [
+                    const Icon(Icons.refresh_rounded, size: 17),
+                    if (!compactTools)
+                      Text(tr(context, wide ? '重新载入' : '重载', 'Reload')),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        header(
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _HomeSection.library.localized(context),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.headlineMedium
-                    ?.copyWith(fontSize: wide ? (lowHeight ? 28 : 32) : 24),
-              ),
-              if (total != null && total > 0)
-                Text(
-                  tr(context, '$total 首', '$total tracks'),
-                  style: TextStyle(fontSize: 12, color: p.muted),
-                ),
-              SizedBox(height: lowHeight ? 4 : 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  if (tracks.isNotEmpty)
-                    FilledButton.icon(
-                      onPressed: () => _playCatalog(),
-                      style: actionButtonStyle,
-                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                      label: Text(tr(context, '播放全部', 'Play all')),
-                    ),
-                  if (tracks.isNotEmpty)
-                    _AddMusicMenuButton(
-                      importing: catalog.importing,
-                      wide: wide,
-                      onSelected: add,
-                    ),
-                  Tooltip(
-                    message: tr(context, '重新载入本地音乐', 'Reload local music'),
-                    child: OutlinedButton(
-                      style: compactTools
-                          ? actionButtonStyle.copyWith(
-                              padding: const WidgetStatePropertyAll(
-                                EdgeInsets.zero,
-                              ),
-                              fixedSize: const WidgetStatePropertyAll(
-                                Size.square(actionButtonHeight),
-                              ),
-                            )
-                          : actionButtonStyle,
-                      onPressed: catalog.loading || catalog.importing
-                          ? null
-                          : () => guard(context, () async {
-                              await Future.wait([
-                                catalog.reload(),
-                                collections.refresh(),
-                              ]);
-                            }),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 8,
-                        children: [
-                          const Icon(Icons.refresh_rounded, size: 18),
-                          if (!compactTools)
-                            Text(tr(context, wide ? '重新载入' : '重载', 'Reload')),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
+        if (emptyLibrary)
+          ListenableBuilder(
+            listenable: deck,
+            child: headerContent,
+            builder: (context, child) => deck.current == null
+                ? Padding(
+                    padding: EdgeInsets.only(bottom: lowHeight ? 8 : 14),
+                    child: child,
+                  )
+                : header(child!),
+          )
+        else
+          header(headerContent),
         Row(
           children: [
             Expanded(child: views),
@@ -1500,16 +1847,25 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
               ),
           ],
         ),
-        if (_localFilterOpen)
-          _StudioSearchField(
-            controller: search,
-            dense: lowHeight,
-            onChanged: catalog.filter,
-            onClear: () {
-              search.clear();
-              catalog.filter('');
-            },
-          ),
+        AnimatedSize(
+          duration: Motion.duration(context, Motion.normal),
+          curve: Motion.emphasized,
+          alignment: Alignment.topCenter,
+          child: _localFilterOpen
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _StudioSearchField(
+                    controller: search,
+                    dense: lowHeight,
+                    onChanged: catalog.filter,
+                    onClear: () {
+                      search.clear();
+                      catalog.filter('');
+                    },
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
         if (catalog.importing)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -1671,81 +2027,101 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (!veryCompact) ...[
-                  AcousticHeroStage(scale: stageScale),
+                  StaggeredEntrance(
+                    index: 0,
+                    offsetY: 18,
+                    child: AcousticHeroStage(scale: stageScale),
+                  ),
                   SizedBox(height: compact ? 12 : 24),
                 ],
-                Text(
-                  '把喜欢的音乐放进来',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: compact ? 18.5 : 22,
-                    letterSpacing: -0.55,
-                    color: p.ink,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  desktop ? '选择歌曲或文件夹，在本机建立音乐库' : '选择歌曲，保存到本机离线收听',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: compact ? 12.5 : 14,
-                    color: p.muted,
-                    height: 1.45,
-                  ),
-                ),
-                SizedBox(height: compact ? 12 : 22),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 10,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    TactilePress(
-                      enabled: !catalog.importing,
-                      pressedScale: 0.96,
-                      child: FilledButton.icon(
-                        onPressed: catalog.importing ? null : () => add(false),
-                        icon: const Icon(Icons.add_rounded, size: 20),
-                        label: Text(catalog.importing ? '正在导入…' : '添加音乐'),
-                      ),
+                StaggeredEntrance(
+                  index: 1,
+                  child: Text(
+                    '把喜欢的音乐放进来',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: compact ? 18.5 : 23,
+                      letterSpacing: -0.6,
+                      color: p.ink,
                     ),
-                    if (desktop)
+                  ),
+                ),
+                const SizedBox(height: 6),
+                StaggeredEntrance(
+                  index: 2,
+                  child: Text(
+                    desktop ? '选择歌曲或文件夹，在本机建立音乐库' : '选择歌曲，保存到本机离线收听',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: compact ? 12.5 : 14,
+                      color: p.muted,
+                      height: 1.45,
+                    ),
+                  ),
+                ),
+                SizedBox(height: compact ? 14 : 24),
+                StaggeredEntrance(
+                  index: 3,
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.center,
+                    children: [
                       TactilePress(
                         enabled: !catalog.importing,
                         pressedScale: 0.96,
-                        child: OutlinedButton.icon(
-                          onPressed: catalog.importing ? null : () => add(true),
-                          icon: const Icon(
-                            Icons.create_new_folder_outlined,
-                            size: 18,
-                          ),
-                          label: const Text('添加文件夹'),
+                        child: FilledButton.icon(
+                          onPressed: catalog.importing
+                              ? null
+                              : () => add(false),
+                          icon: const Icon(Icons.add_rounded, size: 20),
+                          label: Text(catalog.importing ? '正在导入…' : '添加音乐'),
                         ),
                       ),
-                  ],
+                      if (desktop)
+                        TactilePress(
+                          enabled: !catalog.importing,
+                          pressedScale: 0.96,
+                          child: OutlinedButton.icon(
+                            onPressed: catalog.importing
+                                ? null
+                                : () => add(true),
+                            icon: const Icon(
+                              Icons.create_new_folder_outlined,
+                              size: 18,
+                            ),
+                            label: const Text('添加文件夹'),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
                 if (!compact) ...[
                   const SizedBox(height: 24),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: p.panel.withValues(alpha: p.isDark ? .72 : .86),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: p.line),
-                    ),
-                    child: Text(
-                      box.maxWidth < 400 || textScale > 1.1
-                          ? 'FLAC · WAV · MP3 · M4A · OGG · OPUS'
-                          : 'FLAC · WAV · MP3 · M4A · OGG · OPUS · DSF  ·  本地离线解码',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.3,
-                        color: p.subtle,
+                  StaggeredEntrance(
+                    index: 4,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.panel.withValues(alpha: p.isDark ? .82 : .90),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: p.line),
+                      ),
+                      child: Text(
+                        box.maxWidth < 400 || textScale > 1.1
+                            ? 'FLAC · WAV · MP3 · M4A · OGG · OPUS'
+                            : 'FLAC · WAV · MP3 · M4A · OGG · OPUS · DSF  ·  本地离线解码',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.3,
+                          color: p.subtle,
+                        ),
                       ),
                     ),
                   ),
@@ -1764,6 +2140,7 @@ class _PlayingShelf extends StatelessWidget {
     required this.deck,
     required this.side,
     required this.onOpen,
+    super.key,
   });
 
   final Deck deck;
@@ -1998,7 +2375,7 @@ class _DesktopSidebarState extends State<_DesktopSidebar> {
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final tight = constraints.maxHeight < 410;
+          final tight = constraints.maxHeight < 480;
           final vertical = tight ? 7.0 : 12.0;
           final logo = tight ? 40.0 : 48.0;
           final logoGap = tight ? 4.0 : 12.0;
@@ -2029,6 +2406,21 @@ class _DesktopSidebarState extends State<_DesktopSidebar> {
                       targetTop >= listTop - itemHeight / 2 &&
                       targetTop + itemHeight / 2 <=
                           settingsTop - dividerHeight));
+          final selectedId = widget.selectedId;
+          final selectedIndex = entries.indexWhere(
+            (item) => item.id == selectedId,
+          );
+          final selectedTop = selectedId == _settingsEntry.id
+              ? settingsTop
+              : listTop +
+                    selectedIndex * itemExtent +
+                    (splitSearch && selectedIndex >= 1 ? dividerHeight : 0) -
+                    scrollOffset;
+          final showSelectedPill =
+              selectedId == _settingsEntry.id ||
+              (selectedIndex >= 0 &&
+                  selectedTop >= listTop - itemHeight / 2 &&
+                  selectedTop + itemHeight / 2 <= settingsTop - dividerHeight);
           Widget item(FeatureEntry destination) => _SidebarNavItem(
             key: destination.navKey,
             destination: destination,
@@ -2049,10 +2441,10 @@ class _DesktopSidebarState extends State<_DesktopSidebar> {
               ),
               _ => null,
             },
-            selected: widget.selectedId == destination.id,
+            selected: selectedId == destination.id,
             height: itemHeight,
             spacing: itemGap,
-            iconSize: tight ? 23 : 25,
+            iconSize: tight ? 23 : 24,
             onHover: (hovering) {
               if (hovering) {
                 setState(() {
@@ -2075,6 +2467,78 @@ class _DesktopSidebarState extends State<_DesktopSidebar> {
             padding: EdgeInsets.symmetric(horizontal: 8, vertical: vertical),
             child: Stack(
               children: [
+                if (showSelectedPill)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    child: IgnorePointer(
+                      child: TweenAnimationBuilder<Rect>(
+                        tween: SlidingHighlightTween(
+                          Rect.fromLTWH(
+                            0,
+                            selectedTop.clamp(
+                              listTop,
+                              settingsTop.clamp(listTop, double.infinity),
+                            ),
+                            constraints.maxWidth - 16,
+                            itemHeight,
+                          ),
+                        ),
+                        duration: Motion.duration(context, Motion.page),
+                        builder: (context, area, child) => Transform.translate(
+                          offset: Offset(0, area.top),
+                          child: Transform.scale(
+                            scaleY: area.height / itemHeight,
+                            scaleX: 1,
+                            alignment: Alignment.topCenter,
+                            child: child,
+                          ),
+                        ),
+                        child: Container(
+                          key: const ValueKey('sidebar-active-pill'),
+                          height: itemHeight,
+                          decoration: BoxDecoration(
+                            color: p.accentSoft,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: p.accent.withValues(
+                                alpha: p.isDark ? .34 : .26,
+                              ),
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: p.accent.withValues(
+                                  alpha: p.isDark ? .16 : .14,
+                                ),
+                                blurRadius: 12,
+                                spreadRadius: -3,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              margin: const EdgeInsets.only(left: 3),
+                              width: 3.5,
+                              height: itemHeight * .44,
+                              decoration: BoxDecoration(
+                                color: p.accent,
+                                borderRadius: BorderRadius.circular(4),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: p.accent.withValues(alpha: .55),
+                                    blurRadius: 6,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 Positioned(
                   left: 0,
                   right: 0,
@@ -2123,7 +2587,7 @@ class _DesktopSidebarState extends State<_DesktopSidebar> {
                           height: itemHeight,
                           decoration: BoxDecoration(
                             color: p.accent.withValues(
-                              alpha: p.isDark ? .13 : .10,
+                              alpha: p.isDark ? .12 : .09,
                             ),
                             borderRadius: BorderRadius.circular(16),
                           ),
@@ -2136,12 +2600,16 @@ class _DesktopSidebarState extends State<_DesktopSidebar> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Center(
-                      child: SizedBox.square(
-                        dimension: logo,
-                        child: Image.asset(
-                          appBrandAsset(context),
-                          semanticLabel: 'XLMusic',
-                          fit: BoxFit.contain,
+                      child: TactilePress(
+                        hoverScale: 1.05,
+                        pressedScale: 0.96,
+                        child: SizedBox.square(
+                          dimension: logo,
+                          child: Image.asset(
+                            appBrandAsset(context),
+                            semanticLabel: 'XLMusic',
+                            fit: BoxFit.contain,
+                          ),
                         ),
                       ),
                     ),
@@ -2254,28 +2722,22 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
               setState(() => _hovered = hovered);
               widget.onHover(hovered);
             },
-            child: Container(
+            child: SizedBox(
               width: double.infinity,
               height: widget.height,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: active ? p.accentSoft : Colors.transparent,
-                borderRadius: BorderRadius.circular(16),
-                border: active
-                    ? Border.all(color: p.accent.withValues(alpha: .25))
-                    : null,
-              ),
-              child: AnimatedScale(
-                scale: active && !Motion.reduced(context) ? 1.045 : 1,
-                duration: Motion.duration(
-                  context,
-                  active ? Motion.menu : Motion.release,
-                ),
-                curve: Motion.easeOut,
-                child: Icon(
-                  destination.glyph(active),
-                  size: widget.iconSize,
-                  color: active || _hovered ? p.accentInk : p.muted,
+              child: Center(
+                child: AnimatedScale(
+                  scale: active && !Motion.reduced(context) ? 1.09 : 1,
+                  duration: Motion.duration(
+                    context,
+                    active ? Motion.normal : Motion.release,
+                  ),
+                  curve: active ? Motion.spring : Motion.easeOut,
+                  child: Icon(
+                    destination.glyph(active),
+                    size: widget.iconSize,
+                    color: active || _hovered ? p.accentInk : p.muted,
+                  ),
                 ),
               ),
             ),
@@ -2303,7 +2765,12 @@ class _MobileDockNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final items =
-        entries ?? const [FeatureEntry('library'), FeatureEntry('search')];
+        entries ??
+        const [
+          FeatureEntry('library'),
+          FeatureEntry('search'),
+          FeatureEntry('plugins'),
+        ];
 
     Widget button(FeatureEntry item) {
       final selected = entries == null && item.section == _HomeSection.library
@@ -2775,12 +3242,14 @@ class _ClassifierWorkspace extends StatefulWidget {
     required this.pluginId,
     required this.store,
     required this.ai,
+    required this.senseTags,
     required this.onPlaylists,
   });
   final PluginRegistry registry;
   final String pluginId;
   final CollectionStore store;
   final AiConnections? ai;
+  final SenseTags senseTags;
   final VoidCallback onPlaylists;
 
   @override
@@ -2797,6 +3266,7 @@ class _ClassifierWorkspaceState extends State<_ClassifierWorkspace> {
       pluginId: widget.pluginId,
       store: widget.store,
       ai: widget.ai,
+      senseTags: widget.senseTags,
       english: appLanguage.value == AppLanguage.english,
     );
     unawaited(_controller.initialize());

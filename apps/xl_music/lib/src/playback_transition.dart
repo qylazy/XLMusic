@@ -316,6 +316,8 @@ extension _SmartTransition on PlaybackDeck {
     _output = incoming;
     _loaded = mix.source;
     _loadedFile = mix.file;
+    next.appendBatch = null;
+    _listening = next.track;
     _next.remove(next);
     index = next.index;
     duration = mix.duration;

@@ -10,6 +10,204 @@ import 'package:xl_music/src/accounts/qr_http.dart';
 
 void main() {
   test(
+    'KuGou exchanges the current session and resolves only the selected hash',
+    () async {
+      final hash = 'a' * 32;
+      final api = _Fixture([
+        _created,
+        _confirmed,
+        _web(),
+        _web(),
+        _response({
+          'hash': hash,
+          'url': 'https://sharefs.kugou.com/test.mp3',
+          'status': 1,
+          'errcode': 0,
+          'timeLength': 200,
+        }),
+      ]);
+      final credential = await api.authorize();
+      final url = await api.provider.streamUri(credential, hash, api.op);
+      expect(
+        api.requests.last.uri.queryParameters.containsKey('album_id'),
+        isFalse,
+      );
+      expect(url.host, 'sharefs.kugou.com');
+      expect(api.requests.last.uri.host, 'm.kugou.com');
+      expect(api.requests.last.uri.queryParameters['hash'], hash.toUpperCase());
+    },
+  );
+
+  test('KuGou preserves the selected album for a shared recording', () async {
+    final hash = 'a' * 32;
+    final api = _Fixture([
+      _created,
+      _confirmed,
+      _web(),
+      _web(),
+      _response({
+        'hash': hash,
+        'url': 'https://sharefs.kugou.com/test.mp3',
+        'status': 1,
+        'errcode': 0,
+        'timeLength': 134,
+      }),
+    ]);
+    final credential = await api.authorize();
+    await api.provider.streamUri(credential, hash, api.op, albumId: 1008840);
+    expect(api.requests.last.uri.queryParameters['album_id'], '1008840');
+  });
+
+  group('KuGou release metadata recovery', () {
+    const hash = '31e4a261e53edc9f21a20a21ec8a1c9a';
+    const song = AccountItem(hash, '水星记', '郭顶');
+    final denied = _response({'status': 0, 'errcode': 0, 'error': '需要付费'});
+    final full = _response({
+      'status': 1,
+      'errcode': 0,
+      'hash': hash.toUpperCase(),
+      'timeLength': 325,
+      'url': 'https://sharefs.kugou.com/full.mp3',
+    });
+    QrResponse catalog(String id) => _response({
+      'status': 1,
+      'error_code': 0,
+      'data': {
+        'lists': [
+          {
+            'FileHash': id,
+            'SongName': '水星记',
+            'SingerName': '郭顶',
+            'AlbumID': '201626532',
+          },
+        ],
+      },
+    });
+    _Fixture fixture(List<QrResponse> rows) =>
+        _Fixture([_created, _confirmed, _web(), _web(), ...rows]);
+
+    test(
+      'old queue uses current catalog release only for an exact recording',
+      () async {
+        final api = fixture([denied, catalog(hash.toUpperCase()), full]);
+        final uri = await api.provider.streamUri(
+          await api.authorize(),
+          hash,
+          api.op,
+          track: song,
+        );
+        expect(uri.path, '/full.mp3');
+        final search = api.requests[api.requests.length - 2];
+        expect(search.uri.queryParameters['keyword'], '水星记 郭顶');
+        expect(search.headers.containsKey('cookie'), isFalse);
+        expect(api.requests.last.uri.queryParameters['album_id'], '201626532');
+        expect(
+          api.requests.last.uri.queryParameters['hash'],
+          hash.toUpperCase(),
+        );
+      },
+    );
+    test('a stale album does not break an already playable hash', () async {
+      final api = fixture([denied, full]);
+      await api.provider.streamUri(
+        await api.authorize(),
+        hash,
+        api.op,
+        albumId: 1823892,
+        track: song,
+      );
+      expect(
+        api.requests.last.uri.queryParameters.containsKey('album_id'),
+        isFalse,
+      );
+    });
+    test(
+      'a different recording with identical credits is never substituted',
+      () async {
+        final api = fixture([denied, catalog('a' * 32)]);
+        await expectLater(
+          api.provider.streamUri(
+            await api.authorize(),
+            hash,
+            api.op,
+            track: song,
+          ),
+          throwsA(qrStreamNotAuthorized),
+        );
+      },
+    );
+    test(
+      'a refreshed release must still authorize complete playback',
+      () async {
+        final api = fixture([denied, catalog(hash), denied]);
+        await expectLater(
+          api.provider.streamUri(
+            await api.authorize(),
+            hash,
+            api.op,
+            track: song,
+          ),
+          throwsA(qrStreamNotAuthorized),
+        );
+      },
+    );
+  });
+
+  test(
+    'verified gateway directory, scoped detail and actual daily feed',
+    () async {
+      final directory = _envelope({
+        'userid': 42,
+        'info': [
+          {'global_collection_id': 'abc', 'name': 'Cloud'},
+        ],
+      });
+      final songs = _envelope({
+        'songs': [
+          {'hash': 'a' * 32, 'filename': 'Artist - Title'},
+        ],
+      });
+      final api = _Fixture([
+        _created,
+        _confirmed,
+        _web(),
+        _web(),
+        QrResponse(302, const []),
+        directory,
+        _web(),
+        directory,
+        songs,
+        _web(),
+        songs,
+        _web(),
+        _envelope({'userid': 99, 'songs': []}),
+      ]);
+      final credential = await api.authorize();
+      final page = await api.provider.page(credential, null, 0, 10, api.op);
+      expect(page.items.single.name, 'Cloud');
+      final tracks = await api.provider.page(
+        credential,
+        page.items.single.id,
+        0,
+        10,
+        api.op,
+      );
+      expect(tracks.items.single.name, 'Title');
+      expect(
+        api.requests.last.uri.queryParameters['global_collection_id'],
+        'abc',
+      );
+      final daily = await api.provider.daily(credential, 0, 10, api.op);
+      expect(daily.personalized, isTrue);
+      expect(daily.items.single.subtitle, 'Artist');
+      expect(api.requests.last.uri.path, '/everyday_song_recommend');
+      await expectLater(
+        api.provider.daily(credential, 0, 10, api.op),
+        throwsA(isA<AccountException>()),
+      );
+    },
+  );
+  test(
     'uses the official Web QR and maps waiting, scanned, and expired',
     () async {
       final api = _Fixture([
@@ -631,6 +829,7 @@ void main() {
             ..._web(uid: 99).headers,
           },
         ),
+        QrResponse(302, const []),
         _web(),
         QrResponse(
           200,
@@ -646,7 +845,6 @@ void main() {
           throwsA(
             isA<AccountException>()
                 .having((e) => e.code, 'code', AccountErrorCode.invalidResponse)
-                .having((e) => e.message, 'reason', contains('返回了网页'))
                 .having(
                   (e) => e.message,
                   'safe message',
@@ -654,7 +852,10 @@ void main() {
                 ),
           ),
         );
-        expect(api.op.qrStage, QrStage.libraryDirectory);
+        expect(
+          api.op.qrStage,
+          i == 0 ? QrStage.libraryGateway : QrStage.libraryDirectory,
+        );
         expect(api.op.providerError, i == 0 ? 302 : null);
         expect(api.op.takeQrRenewal('42'), isNull);
       }
@@ -666,7 +867,9 @@ void main() {
         api.op,
       );
       expect(recovered.items, hasLength(3));
-      expect(api.requests, hasLength(9));
+      expect(api.requests, hasLength(10));
+      expect(api.requests[5].uri.host, 'gateway.kugou.com');
+      expect(api.requests[5].headers.containsKey('cookie'), isFalse);
     },
   );
 

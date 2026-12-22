@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_music/src/ai/ai_connections.dart';
 
+import 'package:xl_music/src/ai/ai_transport.dart' show AiOperation;
+
 void main() {
   late Directory directory;
   late AiConnections connections;
@@ -252,7 +254,7 @@ void main() {
       302: AiException.redirect,
       401: AiException.rejected,
       429: AiException.rateLimit,
-      503: AiException.offline,
+      503: AiException.serverUnavailable,
     }.entries) {
       transport = (_) async => AiReply(item.key, secret);
       await expectLater(connections.test(p), throwsA(item.value));
@@ -322,6 +324,52 @@ void main() {
       expect(secure[p.name], isNot(contains('conflict')));
     },
   );
+
+  test('transport delivers an SSE event before the server completes', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final release = Completer<void>();
+    final first = Completer<String>();
+    addTearDown(() async {
+      if (!release.isCompleted) release.complete();
+      await server.close(force: true);
+    });
+    server.listen((request) async {
+      await request.drain<void>();
+      final response = request.response;
+      response.headers.contentType = ContentType(
+        'text',
+        'event-stream',
+        charset: 'utf-8',
+      );
+      response.bufferOutput = false;
+      final data = utf8.encode(
+        'data: {"type":"response.output_text.delta","delta":"旋律"}\r\n\r\n',
+      );
+      response.add(data.sublist(0, data.length - 8));
+      await response.flush();
+      response.add(data.sublist(data.length - 8));
+      await response.flush();
+      await release.future;
+      response.write('data: {"type":"response.completed"}\n\n');
+      await response.close();
+    });
+    final operation = AiOperation(null);
+    addTearDown(operation.cancel);
+    final response = operation.send(
+      AiRequest(
+        Uri.parse('http://127.0.0.1:${server.port}/responses'),
+        onEvent: (data) {
+          if (!first.isCompleted) first.complete(data);
+        },
+      ),
+    );
+    expect(
+      await first.future.timeout(const Duration(seconds: 3)),
+      contains('旋律'),
+    );
+    release.complete();
+    expect((await response).body, contains('response.completed'));
+  });
 
   test(
     'loopback compatible services can omit keys and may not redirect',

@@ -89,6 +89,18 @@ enum MacOSHelperAcceptance {
             throw TestFailure("Incorrect v2 classification")
         }
         print("PASS xl-source-worker v2 (workspace, platform catalog, local classification)")
+        let ranked = try call("sense", [
+            "action": "rank",
+            "candidates": [
+                ["score": 870, "artist": 0, "familiar": true, "recent": false],
+                ["score": 866, "artist": 0, "familiar": true, "recent": false],
+                ["score": 856, "artist": 1, "familiar": false, "recent": false],
+            ],
+        ])
+        guard ranked["order"] as? [Int] == [0, 2, 1] else {
+            throw TestFailure("Incorrect XL Sense ranking")
+        }
+        print("PASS xl-source-worker XL Sense ranking")
     }
 
     private static func workerResult(_ executable: URL, request: [String: Any]) throws -> Any {

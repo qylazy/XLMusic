@@ -118,7 +118,7 @@ final class AccountController extends ChangeNotifier {
                 : null,
           ),
           AccountPlatform.kugou: KugouQrProvider(),
-          AccountPlatform.soda: SodaQrProvider(),
+          AccountPlatform.soda: SodaQrProvider(root: root),
         },
       );
 
@@ -166,6 +166,7 @@ final class AccountController extends ChangeNotifier {
     null => null,
   };
   Future<void>? _loading;
+  Future<void>? _qrStartup;
   StreamSubscription<(AccountPlatform, bool)>? _websiteEventsSubscription;
   AccountPlatform? _websitePlatform;
   AccountWebSnapshot? _websiteSnapshot;
@@ -213,10 +214,26 @@ final class AccountController extends ChangeNotifier {
 
   Future<void> load() {
     if (_disposed) return Future.value();
-    return _loading ??= Future<void>.microtask(_load);
+    _qrStartup ??= Future<void>.microtask(_startQrSessions);
+    return _loading ??= _qrStartup!.then((_) => _loadDesktop());
   }
 
-  Future<void> _load() async {
+  /// Join only the in-flight verifications needed by the saved queue. A
+  /// failed verification leaves that source unavailable to the caller.
+  Future<void> waitForPlaybackAccounts(Set<String> names) async {
+    if (_disposed || !_qrProviders.keys.any((p) => names.contains(p.name))) {
+      return;
+    }
+    await (_qrStartup ??= Future<void>.microtask(_startQrSessions));
+    await Future.wait([
+      for (final platform in _qrProviders.keys)
+        if (names.contains(platform.name))
+          if (_slots[platform]!.qrRestore case final restoring?)
+            restoring.catchError((Object _) {}),
+    ]);
+  }
+
+  Future<void> _startQrSessions() async {
     if (_disposed) return;
     if (_settings != null) {
       final entries = await Future.wait(
@@ -232,6 +249,10 @@ final class AccountController extends ChangeNotifier {
     for (final platform in _qrProviders.keys) {
       _restoreQrInBackground(platform, _slots[platform]!);
     }
+  }
+
+  Future<void> _loadDesktop() async {
+    if (_disposed) return;
     // A sleeping desktop player must not delay verifying unrelated QR sessions.
     await Future.wait([
       for (final platform in [AccountPlatform.apple, AccountPlatform.spotify])
@@ -291,6 +312,7 @@ final class AccountController extends ChangeNotifier {
       _mutate(platform, (slot) async {
         _requireInstalled(slot);
         await _disconnect(platform, slot, slot.config.copyWith(linked: false));
+        _connectionIssues.remove(platform);
       }, blockAccess: true);
 
   Future<void> uninstall(AccountPlatform platform) =>
@@ -1076,6 +1098,9 @@ final class AccountController extends ChangeNotifier {
         if (error.code == AccountErrorCode.unauthorized) {
           await _invalidateQr(platform, slot, operation);
         } else {
+          if (error.code != AccountErrorCode.cancelled) {
+            _connectionIssues[platform] = error.code;
+          }
           _resetSession(platform, slot);
           slot.authorization = AccountAuthorization.unavailable;
         }
@@ -1102,10 +1127,15 @@ final class AccountController extends ChangeNotifier {
       _clearQrLibraryCache(platform);
       slot.streamRevision = ++_streamRevision;
     }
+    _connectionIssues.remove(platform);
     slot.qrCredential = credential;
     slot.profile = profile;
     slot.authorization = AccountAuthorization.authorized;
   }
+
+  final _connectionIssues = <AccountPlatform, AccountErrorCode>{};
+  Map<AccountPlatform, AccountErrorCode> get connectionIssues =>
+      Map.unmodifiable(_connectionIssues);
 
   Future<void> _invalidateQr(
     AccountPlatform platform,
@@ -1113,6 +1143,7 @@ final class AccountController extends ChangeNotifier {
     AccountOperation operation,
   ) => _serialize(slot, () async {
     operation.check();
+    _connectionIssues[platform] = AccountErrorCode.unauthorized;
     _resetSession(platform, slot);
     await _writeConfig(platform, slot, slot.config.copyWith(linked: false));
     await _invoke(platform, 'secretDelete');
@@ -1885,6 +1916,7 @@ final class AccountController extends ChangeNotifier {
     AccountPlatform platform,
     String trackId, {
     bool web = false,
+    AccountItem? kugouTrack,
     bool preferStandardMp3 = false,
   }) => _run(platform, (slot, operation) async {
     if (_usesQqWebsiteStream(platform, web)) {
@@ -1914,7 +1946,34 @@ final class AccountController extends ChangeNotifier {
       _ => provider.streamUri,
     };
     return _readQrAccount(platform, slot, operation, (credential) async {
-      final uri = await lookup(credential, trackId, operation);
+      final Uri uri;
+      try {
+        uri = provider is KugouQrProvider && platform == AccountPlatform.kugou
+            ? await provider.streamUri(
+                credential,
+                trackId,
+                operation,
+                albumId: kugouTrack?.kugouAlbumId,
+                track: kugouTrack,
+              )
+            : await lookup(credential, trackId, operation);
+      } on AccountException catch (error) {
+        if (platform != AccountPlatform.qq ||
+            error.code != AccountErrorCode.unauthorized) {
+          rethrow;
+        }
+        // A stream denial alone does not establish account revocation.
+        final profile = await _readQrProfile(
+          _qrProviders[platform]!,
+          credential,
+          operation,
+        );
+        if (profile.id != slot.profile?.id) rethrow;
+        throw const AccountException(
+          AccountErrorCode.forbidden,
+          'QQ 音乐未授权播放这首歌，账号仍在线',
+        );
+      }
       return accountHttpsUri(uri.toString()) ?? (throw qrStreamUnsafeMedia);
     });
   });
@@ -2886,6 +2945,7 @@ final class AccountController extends ChangeNotifier {
   }
 
   void _changed() {
+    _connectionIssues.removeWhere((p, _) => !_slots[p]!.config.enabled);
     if (!_disposed) notifyListeners();
   }
 

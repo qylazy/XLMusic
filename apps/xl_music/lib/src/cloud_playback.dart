@@ -8,7 +8,9 @@ import 'package:flutter/foundation.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'accounts.dart';
+import 'accounts/catalog_media.dart';
 import 'cloud_library.dart';
+import 'cloud_track_reference.dart';
 import 'diagnostic_log.dart';
 import 'playback.dart';
 import 'plugin_registry.dart';
@@ -44,6 +46,43 @@ final class CloudPlayback {
   final Directory? _temporaryRoot;
   final _sessions = <CloudSource, _Session>{};
   bool _disposed = false;
+
+  // Recommendations only. A direct play always requests a fresh grant.
+  final _deniedUntil = <(CloudSource, int, String), DateTime>{};
+
+  bool recentlyDenied(MusicRow row) {
+    if (row is! CloudMusicRow || _deniedUntil.isEmpty) return false;
+    final key = (row.source, _revision(row.source), row.item.id);
+    return _deniedUntil[key]?.isAfter(DateTime.now()) ?? false;
+  }
+
+  /// Rebuild lazy handles only after the matching account or plugin is ready.
+  /// Restoring a queue never looks up audio, starts playback or changes grants.
+  Future<void> restoreQueue({Future<void>? pluginsReady}) async {
+    final player = deck;
+    if (_disposed || player is! PlaybackDeck) return;
+    final names = player.pendingSources;
+    if (names.isEmpty) return;
+    await Future.wait([
+      accounts.waitForPlaybackAccounts(names),
+      if (pluginsReady != null &&
+          names.any((name) => name.startsWith('plugin.')))
+        pluginsReady,
+    ]);
+    if (_disposed) return;
+    final identities = <CloudSource, String?>{};
+    player.restoreSources((data) {
+      final ref = readCloudTrackReference(data, plugins?.byName);
+      if (ref == null) return null;
+      final source = ref.row.source;
+      final account = identities.putIfAbsent(
+        source,
+        () => historyAccount(source),
+      );
+      if (account != ref.account) return null;
+      return _asTrack(ref.row, account: account);
+    });
+  }
 
   bool canPlay(CloudSource source) {
     if (_disposed || deck is! PlaybackDeck) return false;
@@ -97,7 +136,10 @@ final class CloudPlayback {
   bool matchesRow(MusicRow row, LibraryTrack? track) => switch (row) {
     LocalMusicRow(track: final local) => local.path == track?.path,
     CloudMusicRow() =>
-      track is TransientTrack && track.musicRow?.key == row.key,
+      track is TransientTrack &&
+          track.musicRow?.key == row.key &&
+          (row.item.kugouAlbumId == null ||
+              row.item.kugouAlbumId == track.musicRow?.item.kugouAlbumId),
   };
 
   bool canQueue(MusicRow row) => switch (row) {
@@ -113,6 +155,39 @@ final class CloudPlayback {
   Future<void> playNextRow(CloudMusicRow row) async {
     if (_disposed || !canQueue(row)) return;
     await deck.playNext(_queueTrack(row));
+  }
+
+  /// Reuse authorized sessions. Build only lazy handles, without downloading
+  /// audio or replacing the queue's current playback grants.
+  Future<QueueAppend?> appendRows(
+    List<MusicRow> rows, {
+    bool Function()? stillValid,
+    int limit = 1000,
+  }) async {
+    final room = limit - deck.tracks.length;
+    if (_disposed ||
+        deck.current == null ||
+        room <= 0 ||
+        stillValid?.call() == false) {
+      return null;
+    }
+    final added = rows.where(canQueue).take(room).map(_queueTrack).toList();
+    bool currentOwner(TransientTrack track) {
+      final session = _sessions[track.musicRow?.source];
+      return session != null &&
+          identical(session.owner, track.owner) &&
+          _valid(session) &&
+          historyAccount(session.source) == track.historyAccount;
+    }
+
+    return deck.appendTracks(
+      added,
+      limit: limit,
+      stillValid: () =>
+          !_disposed &&
+          stillValid?.call() != false &&
+          added.whereType<TransientTrack>().every(currentOwner),
+    );
   }
 
   bool isCurrentCloudTrack(TransientTrack track) {
@@ -151,7 +226,7 @@ final class CloudPlayback {
     final CloudMusicRow row => _asTrack(row),
   };
 
-  TransientTrack _asTrack(CloudMusicRow row) {
+  TransientTrack _asTrack(CloudMusicRow row, {String? account}) {
     final session = _sessions.putIfAbsent(
       row.source,
       () => (
@@ -168,12 +243,12 @@ final class CloudPlayback {
       durationMs: row.item.durationMs,
       resolve: switch (row.source.platform) {
         PluginPlatform platform => _pluginResolver(session, platform, row.item),
-        AccountPlatform() => _resolver(session, row.item.id),
+        AccountPlatform() => _resolver(session, row.item),
       },
       coverPlatform: row.source.platform,
       coverUrl: row.item.coverUrl,
       musicRow: row,
-      historyAccount: historyAccount(row.source),
+      historyAccount: account ?? historyAccount(row.source),
     );
   }
 
@@ -200,7 +275,7 @@ final class CloudPlayback {
 
   Future<TransientPlaybackFile> Function(PlaybackLoad) _resolver(
     _Session session,
-    String id,
+    AccountItem item,
   ) => (load) async {
     void log(
       DiagnosticEvent event, {
@@ -230,7 +305,7 @@ final class CloudPlayback {
       var renewed = false;
       late final Uri uri;
       try {
-        uri = await _streamUri(session, id, load);
+        uri = await _streamUri(session, item, load);
       } on AccountException catch (error) {
         if (error != qrStreamInvalidResponse) rethrow;
         log(
@@ -238,8 +313,14 @@ final class CloudPlayback {
           result: DiagnosticResult.invalidGrant,
         );
         renewed = true;
-        uri = await _streamUri(session, id, load, preferStandardMp3: isNetease);
+        uri = await _streamUri(
+          session,
+          item,
+          load,
+          preferStandardMp3: isNetease,
+        );
       }
+      _deniedUntil.remove((session.source, session.revision, item.id));
       downloading = true;
       try {
         return await _download(session, uri, load);
@@ -259,7 +340,7 @@ final class CloudPlayback {
         downloading = false;
         final refreshed = await _streamUri(
           session,
-          id,
+          item,
           load,
           preferStandardMp3: preferStandardMp3,
         );
@@ -271,7 +352,7 @@ final class CloudPlayback {
             load,
             denial,
             officialTrackId: preferStandardMp3 && denial.status == 403
-                ? id
+                ? item.id
                 : null,
           );
         }
@@ -311,12 +392,20 @@ final class CloudPlayback {
       }
       rethrow;
     } on AccountException catch (error) {
+      if ((error == qrStreamNotAuthorized || error == qrStreamVersionUnavailable) &&
+          !load.isCancelled &&
+          _valid(session)) {
+        final now = DateTime.now();
+        _deniedUntil.removeWhere((_, until) => !until.isAfter(now));
+        _deniedUntil[(session.source, session.revision, item.id)] =
+            now.add(const Duration(minutes: 30));
+      }
       if (error.code != AccountErrorCode.cancelled) {
         log(
           DiagnosticEvent.streamGrantFailed,
           result: switch (error) {
             qrStreamInvalidResponse => DiagnosticResult.invalidGrant,
-            qrStreamNotAuthorized => DiagnosticResult.deniedGrant,
+            qrStreamNotAuthorized || qrStreamVersionUnavailable => DiagnosticResult.deniedGrant,
             qrStreamAddressMissing => DiagnosticResult.missingGrant,
             qrStreamUnsafeMedia => DiagnosticResult.invalidMedia,
             _ => error.code,
@@ -365,7 +454,7 @@ final class CloudPlayback {
 
   Future<Uri> _streamUri(
     _Session session,
-    String id,
+    AccountItem item,
     PlaybackLoad load, {
     bool preferStandardMp3 = false,
   }) async {
@@ -401,7 +490,8 @@ final class CloudPlayback {
         final grant = await Future.any([
           accounts.streamUri(
             platform,
-            id,
+            item.id,
+            kugouTrack: platform == AccountPlatform.kugou ? item : null,
             web: web,
             preferStandardMp3: preferStandardMp3,
           ),
@@ -809,7 +899,11 @@ Future<void> _delete(Directory folder) async {
 
 String _accountError(AccountException error, String platform) =>
     switch (error) {
+      qrStreamNotAuthorized when platform.contains('网易云') =>
+        '网易云音乐暂未提供完整版，可能仅限试听或当前账号无播放权限',
+      qrStreamNotAuthorized when platform.contains('酷狗') => '酷狗未提供这首歌的完整音频，请检查曲目版本或播放权限',
       qrStreamNotAuthorized => '$platform未授予当前账号这首歌曲的完整播放权限',
+      qrStreamVersionUnavailable => qrStreamVersionUnavailable.message,
       qrStreamAddressMissing => qrStreamAddressMissing.message,
       qrStreamUnsafeMedia => qrStreamUnsafeMedia.message,
       _ => switch (error.code) {
@@ -892,6 +986,8 @@ void _checkCompleteRangeResponse(HttpClientResponse response) {
 
 void _checkAudioUri(AccountPlatform platform, Uri uri) {
   final approved = switch (platform) {
+    AccountPlatform.kugou ||
+    AccountPlatform.soda => platformAudioHost(platform, uri.host),
     AccountPlatform.qq => _qqAudioHosts.contains(uri.host),
     AccountPlatform.netease => _neteaseAudioHost.hasMatch(uri.host),
     _ => false,

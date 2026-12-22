@@ -13,12 +13,14 @@ import 'package:xl_music/main.dart';
 import 'package:xl_music/src/app_language.dart';
 import 'package:xl_music/src/appearance.dart';
 import 'package:xl_music/src/design.dart';
+import 'package:xl_music/src/desktop_controls.dart';
 import 'package:xl_music/src/diagnostic_log.dart';
 import 'package:xl_music/src/library.dart';
 import 'package:xl_music/src/motion.dart';
 import 'package:xl_music/src/playback.dart';
 import 'package:xl_music/src/player_preferences.dart';
 import 'package:xl_music/src/sources.dart';
+import 'package:xl_music/src/theme_switcher.dart';
 import 'package:xl_music/src/track_art.dart';
 import 'package:xl_music/src/transport.dart';
 
@@ -104,6 +106,30 @@ class _LogSavePicker extends FilePickerPlatform {
 }
 
 void main() {
+  testWidgets('now playing follows a queue restored after startup', (
+    tester,
+  ) async {
+    final deck = _Deck();
+    addTearDown(deck.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: musicTheme(),
+        home: Scaffold(
+          body: Center(child: NowPlayingControls(deck, onQueue: () {})),
+        ),
+      ),
+    );
+    final button = find.byKey(const ValueKey('now-playing-queue-button'));
+    for (final count in [157, 2]) {
+      await deck.open(List.filled(count, song('春天')), 0);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: button, matching: find.text('$count')),
+        findsOneWidget,
+      );
+    }
+  });
+
   testWidgets('the edge timeline seeks continuously and slows an upward drag', (
     tester,
   ) async {
@@ -203,6 +229,10 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final deck = _Deck();
       final library = _Library()..files.add(song('夜曲'));
+      const controls = MethodChannel('com.xinglanzhenke.xlmusic/controls');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(controls, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(controls, null));
       final preferences = PlayerPreferences();
       addTearDown(preferences.dispose);
       addTearDown(deck.dispose);
@@ -217,7 +247,7 @@ void main() {
               ),
             ),
           ],
-          child: MusicApp(preferences: preferences),
+          child: MusicApp(preferences: preferences, desktop: DesktopControls()),
         ),
       );
       await tester.pumpAndSettle();
@@ -271,8 +301,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(deck.fadePlayback, true);
 
-      await tester.ensureVisible(find.text('管理快捷键'));
-      await tester.tap(find.text('管理快捷键'));
+      await tester.ensureVisible(find.byKey(const ValueKey('shortcut-toggle')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('shortcut-toggle')));
       await tester.pumpAndSettle();
@@ -293,8 +322,32 @@ void main() {
         preferences.localShortcut(PlayerCommand.toggle)?.key,
         LogicalKeyboardKey.keyP.keyId,
       );
-      await tester.tap(find.text('完成'));
+      final global = find.byKey(const ValueKey('shortcut-global-toggle'));
+      final local = find.byKey(const ValueKey('shortcut-toggle'));
+      expect(
+        tester.getCenter(global).dx,
+        greaterThan(tester.getCenter(local).dx),
+      );
+      expect(
+        tester.getCenter(global).dy,
+        closeTo(tester.getCenter(local).dy, 1),
+      );
+      await tester.tap(global);
       await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences.globalShortcut(PlayerCommand.toggle)?.key,
+        LogicalKeyboardKey.keyG.keyId,
+      );
+      expect(
+        preferences.localShortcut(PlayerCommand.toggle)?.key,
+        LogicalKeyboardKey.keyP.keyId,
+      );
       await deck.open(library.files, 0);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
@@ -519,6 +572,7 @@ void main() {
         final center = size.width / 2;
         expect(play.center.dx, closeTo(center, .01));
         expect(seek.center.dx, closeTo(center, .01));
+        expect(seek.center.dy - tester.getTopLeft(surface).dy, closeTo(2, .01));
         expect(seek.width, closeTo(size.width, .01));
         expect(seek.bottom, lessThanOrEqualTo(play.top));
         final clock = tester.getRect(inSurface(find.text('3:30')));
@@ -946,9 +1000,9 @@ void main() {
       await tester.tap(romanization);
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(romanization).value, isTrue);
-      await tester.ensureVisible(find.text('插件中心').last);
+      await tester.ensureVisible(find.byKey(const ValueKey('nav-plugins')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('插件中心').last);
+      await tester.tap(find.byKey(const ValueKey('nav-plugins')));
       await tester.pumpAndSettle();
       expect(find.text('插件中心'), findsWidgets);
 
@@ -1169,8 +1223,40 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('English').last);
     await tester.pumpAndSettle();
-    expect(find.text('Settings'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.header == true,
+        ),
+        matching: find.text('Settings'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Cache management'), findsOneWidget);
+    tester.platformDispatcher.localesTestValue = const [Locale('en', 'US')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    appLanguage.observeSystem(tester.binding);
+    final languageMenu = find.byKey(
+      const ValueKey('settings-interface-language'),
+    );
+    await tester.tap(languageMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Follow system').last);
+    await tester.pumpAndSettle();
+    expect(appLanguage.selection, isNull);
+    expect(
+      find.descendant(of: languageMenu, matching: find.text('Follow system')),
+      findsOneWidget,
+    );
+    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'TW')];
+    await tester.pumpAndSettle();
+    expect(find.text('界面语言'), findsOneWidget);
+    expect(
+      find.descendant(of: languageMenu, matching: find.text('跟随系统')),
+      findsOneWidget,
+    );
+    tester.platformDispatcher.localesTestValue = const [Locale('en', 'GB')];
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('global-search-entry')));
     await tester.pumpAndSettle();
     expect(find.text('Search songs, artists or albums'), findsOneWidget);
@@ -1230,9 +1316,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(historySetting).value, isFalse);
     expect(find.text('为本地歌曲查找封面'), findsOneWidget);
-    await tester.ensureVisible(find.text('跟随系统').last);
+    final followTheme = find.descendant(
+      of: find.byType(AppearanceSegmentedControl),
+      matching: find.text('跟随系统'),
+    );
+    await tester.ensureVisible(followTheme);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('跟随系统').last);
+    await tester.tap(followTheme);
     await tester.pumpAndSettle();
     expect(appearance.value, ThemeMode.system);
     await tester.tap(find.text('白天').last);

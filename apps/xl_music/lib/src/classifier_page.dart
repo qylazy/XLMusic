@@ -701,7 +701,7 @@ class _Status extends StatelessWidget {
                 const SizedBox(height: 18),
                 InlineBusyIndicator(label: title),
               ] else ...[
-                if (!saved && c.error != null)
+                if (c.error != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(

@@ -19,6 +19,8 @@ const sample = name => JSON.parse(readFileSync(join(examples, name)))
 const studio = sample('studio.xlplugin')
 const classifier = sample('classifier.xlplugin')
 const classifyEntry = classifier.manifest.contributes[0]
+const sense = JSON.parse(readFileSync(new URL('../../apps/xl_music/assets/plugins/sense.xlplugin', import.meta.url)))
+const rankEntry = sense.manifest.contributes[0]
 const strings = sample('strings.xlplugin')
 const v1 = sample('bach.xlplugin')
 const signed = sample('bach-signed.xlplugin')
@@ -62,6 +64,11 @@ function* valid() {
   assert.ok(example, 'expected the albums.xlplugin example in the developer guide')
   yield ['guide example', JSON.parse(example[1])]
   yield ['dynamic catalog', JSON.parse(execFileSync(process.execPath, [join(examples, 'catalog.mts')]))]
+  yield ['bundled XL Sense', sense]
+  yield ['reordered rank permissions and custom entry', manifest(sense, {
+    permissions: ['recommend.rank', 'ui.extend'],
+    contributes: [{ ...rankEntry, id: 'custom', icon: 'album', position: undefined }],
+  })]
   yield ['signed v2', JSON.parse(signSource(JSON.stringify(studio), generateKeyPairSync('ed25519').privateKey))]
   yield ['optional PNG', manifest(strings, { platform: { ...strings.manifest.platform, iconPng: png } })]
   yield ['combined permissions', manifest(strings, {
@@ -126,6 +133,18 @@ function* invalid() {
   yield ['missing ui.extend', platform(['library.daily'], { contributes: [add] })]
   yield ['missing track.actions', manifest(strings, { permissions: ['audio.resolve', 'library.daily'] })]
   yield ['workspace with classifier command', ui(classifyEntry)]
+  yield ['workspace with rank command', ui(rankEntry)]
+  yield ['platform with rank command', platform(['ui.extend', 'library.daily'], { contributes: [rankEntry] })]
+  yield ['classifier with rank command', manifest(classifier, { contributes: [rankEntry] })]
+  yield ['rank without code', { ...sense, code: '' }]
+  for (const patch of [
+    { hosts: ['a.org'] }, { qualities: ['standard'] }, { platform: { badge: 'FM', color: '#112233' } },
+    { contributes: [rankEntry, add] }, { contributes: undefined }, { contributes: [classifyEntry] },
+    { contributes: [remove] }, { contributes: [add] }, { contributes: [{ ...rankEntry, slot: 'trackMenu' }] },
+    { permissions: ['recommend.rank'] }, { permissions: ['ui.extend'] },
+    ...['library.metadata', 'ai.classify', 'search.tracks', 'catalog.fetch', 'recommend.rank']
+      .map(key => ({ permissions: [...sense.manifest.permissions, key] })),
+  ]) yield ['invalid ranker ' + JSON.stringify(patch), manifest(sense, patch)]
   yield ['platform with classifier command', platform(['ui.extend', 'library.daily'], { contributes: [classifyEntry] })]
   yield ['classifier without code', { ...classifier, code: '' }]
   for (const patch of [

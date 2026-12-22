@@ -763,9 +763,14 @@ final class NeteaseQrProvider
     final details = await _songDetails(requested, cookies, op);
     final songs = details['songs'];
     if (songs is! List<Object?>) throw invalidAccountResponse;
+    final unavailable = <String?>{
+      if (details['privileges'] case final List privileges)
+        for (final privilege in privileges)
+          if (privilege case {'id': final id, 'st': -200, 'pl': 0}) _id(id),
+    };
     final byId = <String, AccountItem>{};
     for (final value in songs) {
-      final item = _trackItem(value);
+      final item = _trackItem(value, unavailable: unavailable);
       if (!requested.contains(item.id) || byId.containsKey(item.id)) {
         throw invalidAccountResponse;
       }
@@ -1055,7 +1060,7 @@ AccountItem _playlistItem(Object? value) {
   throw invalidAccountResponse;
 }
 
-AccountItem _trackItem(Object? value) {
+AccountItem _trackItem(Object? value, {Set<String?> unavailable = const {}}) {
   if (value
       case final Map<Object?, Object?> song &&
           {'id': final id, 'name': String name, 'ar': List<Object?> artists}
@@ -1077,6 +1082,13 @@ AccountItem _trackItem(Object? value) {
           {'name': String album} => album.trim(),
           _ => '',
         },
+        versionUnavailable:
+            unavailable.contains(itemId) ||
+            song['st'] == -1 ||
+            (switch (song['privilege']) {
+              {'st': -200, 'pl': 0} => true,
+              _ => false,
+            }),
         durationMs: accountTrackDuration(song['dt']),
         coverUrl: switch (song['al']) {
           {'picUrl': final cover} => cloudCoverUrl(

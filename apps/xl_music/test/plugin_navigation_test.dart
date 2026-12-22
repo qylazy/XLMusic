@@ -167,6 +167,69 @@ void main() {
   }
 
   testWidgets(
+    'bundled Sense can be reviewed, installed, opened from playlists and disabled',
+    (tester) async {
+      library.songs.add(
+        const LibraryTrack(
+          path: '/demo/quiet.flac',
+          title: '安静',
+          artist: 'A',
+          album: 'Steel',
+          durationMs: 123000,
+        ),
+      );
+      await pumpHome(tester);
+      final nav = _nav('org.xlmusic.sense:sense');
+      expect(nav, findsNothing);
+      Future<void> waitFor(Finder finder) async {
+        final clock = Stopwatch()..start();
+        while (finder.evaluate().isEmpty ||
+            find.byType(LinearProgressIndicator).evaluate().isNotEmpty) {
+          if (clock.elapsed > const Duration(seconds: 10)) {
+            fail('Not visible: $finder');
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(_nav('plugins'));
+      await waitFor(_key('install-sense'));
+      await tester.tap(_key('install-sense'));
+      await waitFor(find.text('安装并启用'));
+      expect(find.textContaining('recommend.rank'), findsOneWidget);
+      expect(nav, findsNothing);
+      await tester.tap(find.text('安装并启用'));
+      await waitFor(nav);
+      await tester.tap(_nav('playlists'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('XL Sense').hitTestable().last);
+      await waitFor(_key('sense-more'));
+      await tester.tap(_key('sense-more'));
+      await tester.pumpAndSettle();
+      expect(find.text('保存歌单'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(_selected(tester, nav), isTrue);
+      expect(_key('sense-generate'), findsOneWidget);
+      expect(find.text('安静'), findsWidgets);
+      expect(deck.current, isNull);
+      final info = await tester.runAsync(
+        () async => (await store.list()).single,
+      );
+      await tester.runAsync(() => store.setEnabled(info!, false));
+      await tester.pumpAndSettle();
+      expect(nav, findsNothing);
+      expect(_key('sense-generate'), findsNothing);
+      expect(_selected(tester, _nav('library')), isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'installed classifier opens, previews and saves a local playlist; disabling removes the entry',
     (tester) async {
       library.songs.add(

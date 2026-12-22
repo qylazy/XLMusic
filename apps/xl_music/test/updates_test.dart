@@ -206,10 +206,10 @@ class _Response extends Stream<List<int>> implements HttpClientResponse {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-const _repository = 'QingyChen/XLMusic';
+const _repository = 'qylazy/XLMusic';
 // This key belongs only to the signed dummy archive in fixtures. Its seed
 // was discarded at generation time. No release machine key is needed in CI.
-const _testKey = 'f+MojI41hJUiZLbuu9tmtADG1We3qMT5IZaGc+GgHFw=';
+const _testKey = 'wTtAp/zOeEeuCE4Lt2N1i1IEgUoYZ5UbSiSLjlq90sI=';
 final _token = 'github_pat_${List.filled(35, 'M').join()}';
 
 GitHubReleaseFeed _feed({

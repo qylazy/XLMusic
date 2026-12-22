@@ -15,7 +15,6 @@ import 'package:xl_music/src/account_qr_dialog.dart';
 import 'package:xl_music/src/accounts.dart' as accounts show AccountPage;
 import 'package:xl_music/src/accounts.dart' hide AccountPage;
 import 'package:xl_music/src/design.dart';
-import 'package:xl_music/src/desktop_lyrics.dart';
 import 'package:xl_music/src/lyrics_controller.dart';
 import 'package:xl_music/src/playback.dart';
 import 'package:xl_music/src/plugin_hub.dart';
@@ -927,7 +926,6 @@ void main() {
         );
         final deck = _ReviewDeck();
         late LyricsController lyrics;
-        late DesktopLyricsController desktop;
         await tester.runAsync(() async {
           lyrics = LyricsController(
             deck,
@@ -941,13 +939,6 @@ void main() {
             debounce: Duration.zero,
           );
           await lyrics.initialized;
-          desktop = DesktopLyricsController(
-            tempDir,
-            deck,
-            lyrics,
-            helperPath: p.join(tempDir.path, 'missing-xl-lyrics-desktop'),
-          );
-          await desktop.load();
         });
 
         final hubAccounts = AccountController.withDependencies(
@@ -992,7 +983,6 @@ void main() {
                 store: SourceStore(tempDir),
                 deck: deck,
                 lyrics: lyrics,
-                desktop: desktop,
                 accounts: hubAccounts,
               ),
             ),
@@ -1027,7 +1017,6 @@ void main() {
 
         await tester.pumpWidget(const SizedBox.shrink());
         hubAccounts.dispose();
-        desktop.dispose();
         lyrics.dispose();
         deck.dispose();
         if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);

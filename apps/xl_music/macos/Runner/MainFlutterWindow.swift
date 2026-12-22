@@ -122,7 +122,7 @@ class MainFlutterWindow: NSWindow {
         reply(installer.available)
       case "openCredentialPage":
         guard call.arguments == nil,
-              let url = URL(string: "https://github.com/settings/personal-access-tokens/new?name=XLMusic+Updates&target_name=QingyChen&contents=read"),
+              let url = URL(string: "https://github.com/settings/personal-access-tokens/new?name=XLMusic+Updates&target_name=qylazy&contents=read"),
               NSWorkspace.shared.open(url)
         else { return reply(FlutterError(code: "open", message: nil, details: nil)) }
         reply(nil)

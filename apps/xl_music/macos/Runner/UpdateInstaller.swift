@@ -64,7 +64,7 @@ struct UpdateRelease {
       url = asset
       requiresCredential = false
     } else if let identifier = Self.integer(fields["assetId"]), identifier > 0,
-              let api = URL(string: "https://api.github.com/repos/QingyChen/XLMusic/releases/assets/\(identifier)") {
+              let api = URL(string: "https://api.github.com/repos/qylazy/XLMusic/releases/assets/\(identifier)") {
       url = api
       requiresCredential = true
     } else { return nil }

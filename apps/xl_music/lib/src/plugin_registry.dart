@@ -91,6 +91,9 @@ final class _Activation {
   final SourceStore store;
   final SourceInfo info;
   late final PluginPlatform? platform;
+  late final recommender = info.permissions.contains('recommend.rank')
+      ? RankPlugin._(this)
+      : null;
   late final classifier = info.permissions.contains('ai.classify')
       ? ClassifierPlugin._(this)
       : null;
@@ -153,6 +156,21 @@ final class ClassifierPlugin {
   );
 }
 
+/// A ranker never receives stable identifiers, track metadata or account state.
+final class RankPlugin {
+  RankPlugin._(this._owner);
+  final _Activation _owner;
+  String get id => _owner.info.id;
+  bool get active => _owner.live;
+  Future<List<int>> rank(
+    AccountOperation op,
+    List<Map<String, Object>> candidates,
+  ) => _owner.read(
+    op,
+    () => _owner.store.rankCandidates(_owner.info, op, candidates),
+  );
+}
+
 /// Shared by collections, search, the player and UI. Activation never runs JS
 /// or sends a network request. No plugin receives the AccountController.
 final class PluginRegistry extends ChangeNotifier {
@@ -171,6 +189,9 @@ final class PluginRegistry extends ChangeNotifier {
   FeatureSet get features => _features;
   Iterable<PluginPlatform> get platforms =>
       _active.values.map((entry) => entry.platform).whereType<PluginPlatform>();
+  RankPlugin? recommender(String id) => _active[id]?.recommender;
+  RankPlugin? get firstRecommender =>
+      _active.values.map((a) => a.recommender).nonNulls.firstOrNull;
   ClassifierPlugin? classifier(String id) => _active[id]?.classifier;
   PluginPlatform? byId(String id) => _active[id]?.platform;
   PluginPlatform? byName(String name) =>

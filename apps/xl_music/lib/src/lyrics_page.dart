@@ -8,6 +8,8 @@ import 'package:xl_lyrics/xl_lyrics.dart';
 
 import 'app_language.dart';
 import 'design.dart';
+import 'desktop_lyrics.dart';
+import 'desktop_lyrics_settings.dart';
 import 'lyrics_controller.dart';
 import 'motion.dart';
 import 'track_art.dart';
@@ -54,6 +56,7 @@ class LyricsPage extends StatelessWidget {
     this.controller, {
     super.key,
     this.immersive = false,
+    this.desktopLyrics,
     this.isFavorite = false,
     this.onToggleFavorite,
     this.favoriteBusy = false,
@@ -62,6 +65,7 @@ class LyricsPage extends StatelessWidget {
 
   /// Full-width content between the sheet handle and playback controls.
   /// Embedded callers retain their own margins and lyric toolbar.
+  final DesktopLyricsController? desktopLyrics;
   final bool immersive;
   final LyricsController controller;
   final bool isFavorite;
@@ -125,6 +129,7 @@ class LyricsPage extends StatelessWidget {
             ),
           );
           final tools = _LyricTools(
+            desktopLyrics: desktopLyrics,
             controller: controller,
             immersive: immersive,
             onOpenSources: sources,
@@ -390,6 +395,11 @@ class _FavoriteButton extends StatelessWidget {
         ? '取消收藏'
         : '收藏';
     final tip = platform.isEmpty ? action : '$action · $platform';
+    final heartColor = onPressed == null
+        ? p.subtle
+        : isFavorite
+        ? (p.isDark ? const Color(0xfff47892) : const Color(0xffde4a6b))
+        : p.muted;
     return Semantics(
       toggled: isFavorite,
       liveRegion: busy,
@@ -398,10 +408,17 @@ class _FavoriteButton extends StatelessWidget {
         onPressed: busy ? null : onPressed,
         style: IconButton.styleFrom(
           minimumSize: const Size.square(44),
-          foregroundColor: isFavorite ? p.danger : p.muted,
+          fixedSize: const Size.square(44),
+          shape: const CircleBorder(),
+          foregroundColor: heartColor,
           backgroundColor: isFavorite
-              ? p.danger.withValues(alpha: .10)
-              : p.panel,
+              ? heartColor.withValues(alpha: p.isDark ? .16 : .11)
+              : p.panel.withValues(alpha: p.isDark ? .45 : .70),
+          side: BorderSide(
+            color: isFavorite
+                ? heartColor.withValues(alpha: .36)
+                : p.line.withValues(alpha: p.isDark ? .8 : .9),
+          ),
         ),
         icon: busy
             ? SizedBox.square(
@@ -413,22 +430,16 @@ class _FavoriteButton extends StatelessWidget {
                         color: p.accent,
                       ),
               )
-            : FavoriteGlyph(
-                selected: isFavorite,
-                color: onPressed == null
-                    ? p.subtle
-                    : isFavorite
-                    ? p.danger
-                    : p.muted,
-                size: 22,
-              ),
+            : FavoriteGlyph(selected: isFavorite, color: heartColor, size: 22),
       ),
     );
   }
 }
 
 class _LyricTools extends StatelessWidget {
+  final DesktopLyricsController? desktopLyrics;
   const _LyricTools({
+    required this.desktopLyrics,
     required this.controller,
     required this.immersive,
     required this.onOpenSources,
@@ -460,7 +471,16 @@ class _LyricTools extends StatelessWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             padding: EdgeInsets.zero,
             foregroundColor: active == true ? p.accentInk : p.muted,
-            backgroundColor: active == true ? p.accentSoft : null,
+            backgroundColor: active == true
+                ? p.accentSoft
+                : (immersive
+                      ? p.panel.withValues(alpha: p.isDark ? .42 : .65)
+                      : null),
+            side: active == true
+                ? BorderSide(color: p.accent.withValues(alpha: .34))
+                : (immersive
+                      ? BorderSide(color: p.line.withValues(alpha: .65))
+                      : null),
             overlayColor: p.accent.withValues(alpha: .17),
             shape: const RoundedRectangleBorder(
               borderRadius: actionButtonRadius,
@@ -473,6 +493,12 @@ class _LyricTools extends StatelessWidget {
 
     final display = controller.display;
     final sourceTools = [
+      if (immersive && desktopLyrics != null)
+        tool(
+          tr(context, '桌面歌词与灵动岛', 'Desktop Lyrics & Island'),
+          const Icon(Icons.desktop_mac_outlined, size: 20),
+          () => showDesktopLyricsSettings(context, desktopLyrics!),
+        ),
       if (immersive) ...[
         tool(
           tr(context, '显示歌词译文', 'Show translated lyrics'),

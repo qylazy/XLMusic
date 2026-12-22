@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'accounts/qr_http.dart';
+
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -36,7 +40,10 @@ Future<Uint8List?> loadCloudCover(
       : cloudCoverMaxDimension;
   if (thumbnail == null || _activeLoads >= _maxLoads) return null;
 
-  final key = '${platform.name}:$thumbnail';
+  final lookup =
+      platform == AccountPlatform.kugou && thumbnail.host == 'm.kugou.com';
+  final key =
+      '${platform.name}:$thumbnail${lookup && highResolution ? ":hd" : ""}';
   final generation = artworkDiskCache.generation;
   _activeLoads++;
   HttpClient? client;
@@ -149,6 +156,28 @@ Future<Uint8List?> loadCloudCover(
     }
     if (stopped) return null;
     try {
+      if (lookup) {
+        final response = await qrTransportFor(const ['m.kugou.com'])(
+          QrRequest(thumbnail),
+          operation,
+        );
+        if (stopped || response.status != 200) return null;
+        final data = jsonDecode(response.text);
+        if (data is! Map ||
+            data['hash'] != thumbnail.queryParameters['hash'] ||
+            data['album_img'] is! String) {
+          return null;
+        }
+        final cover = cloudCoverUrl(
+          platform,
+          (data['album_img'] as String).replaceAll(
+            '{size}',
+            highResolution ? '800' : '300',
+          ),
+        );
+        if (cover == null || cover.host != 'imge.kugou.com') return null;
+        return await loadThumbnail(cover);
+      }
       return await loadThumbnail(thumbnail);
     } on _CoverTooLarge {
       if (stopped || highResolution) return null;

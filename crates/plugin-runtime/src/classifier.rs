@@ -97,7 +97,7 @@ fn plain_text(text: &str) -> bool {
 
 // Read the original JS values. JSON.stringify would silently convert holes,
 // undefined and non-finite numbers into accepted nulls, and omit extra keys.
-fn exact_fields(object: &Object, fields: &[&str]) -> bool {
+pub(super) fn exact_fields(object: &Object, fields: &[&str]) -> bool {
     let mut keys = object.own_keys::<String>(Filter::new().string().symbol());
     (0..fields.len()).all(|_| {
         keys.next()
@@ -105,7 +105,7 @@ fn exact_fields(object: &Object, fields: &[&str]) -> bool {
     }) && keys.next().is_none()
 }
 
-fn items<'js>(
+pub(super) fn items<'js>(
     object: &Object<'js>,
     field: &str,
     min: usize,

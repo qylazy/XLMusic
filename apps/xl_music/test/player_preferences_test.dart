@@ -17,6 +17,7 @@ void main() {
       expect(settings.accent, ThemeAccent.sky);
       expect(settings.startPage, StartPage.playlists);
       expect(settings.autoPlay, false);
+      expect(settings.skipOnFailure, false);
       expect(settings.smartTransition, isFalse);
       expect(settings.transitionSeconds, 4);
       expect(settings.globalShortcut(PlayerCommand.next), isNull);
@@ -35,6 +36,7 @@ void main() {
         settings.update(
           background: true,
           autoPlay: true,
+          skipOnFailure: true,
           fade: true,
           smartTransition: true,
           transitionSeconds: 6,
@@ -46,6 +48,7 @@ void main() {
       final restored = PlayerPreferences();
       addTearDown(restored.dispose);
       await restored.restore(root);
+      expect(restored.skipOnFailure, isTrue);
       expect(restored.accent, ThemeAccent.sage);
       expect(restored.startPage, StartPage.favorites);
       expect(restored.transitionSeconds, 6);

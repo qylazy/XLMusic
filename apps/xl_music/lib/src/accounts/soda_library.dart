@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'connection.dart';
+import 'cloud_cover_url.dart';
 import 'models.dart';
 import 'qr_http.dart';
 
@@ -548,7 +549,9 @@ AccountItem? _track(Object? row) {
     if (artists is List)
       for (final artist in artists) ?_label(_map(artist)?['name']),
   ];
+  final covers=_map(_map(track['album'])?['url_cover'])?['urls'];
   return AccountItem(id, name, names.join('、'),
+    coverUrl:cloudCoverUrl(AccountPlatform.soda,track['cover_url']??(covers is List?covers.firstOrNull:null)),
     album: _label(_map(track['album'])?['name']) ?? _label(track['album_name']) ?? '',
     durationMs: accountTrackDuration(track['duration_ms'] ?? track['duration']),
   );

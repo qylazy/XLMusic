@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
@@ -118,6 +119,110 @@ void main() {
     await tester.pump(const Duration(milliseconds: 60));
     await tester.pump();
   }
+
+  testWidgets(
+    'warms only the next song and replays cached lyrics without debounce',
+    (tester) async {
+      prepare();
+      await lyrics.install([source]);
+      await deck.open([_track('春'), _track('夏'), _track('秋')], 0);
+      await deck.toggle();
+      await resolve(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(provider.queries.map((q) => q.title), ['春', '夏']);
+      expect(lyrics.lines.first.text, '春');
+      expect(lyrics.busy, isFalse);
+      await deck.toggle();
+      await deck.jump(1);
+      await tester.pump();
+      expect(lyrics.lines.first.text, '夏');
+      expect(lyrics.timingLabel(lyrics.candidates.single), isNotNull);
+      await deck.jump(0);
+      await tester.pump();
+      expect(lyrics.cached, isTrue);
+      expect(lyrics.lines.first.text, '春');
+      expect(provider.fetches, hasLength(2));
+    },
+  );
+
+  testWidgets('promotes in-flight lyrics and drops obsolete queue previews', (
+    tester,
+  ) async {
+    prepare();
+    await lyrics.install([source]);
+    provider.slow = Completer<void>();
+    await deck.open([_track('春'), _track('慢')], 0);
+    await deck.toggle();
+    await resolve(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(provider.fetches, hasLength(2));
+    await deck.playNext(_track('插播'));
+    await tester.pump(const Duration(seconds: 1));
+    await deck.jump(1);
+    await tester.pump();
+    expect(lyrics.lines.first.text, '插播');
+    await tester.pump(const Duration(seconds: 1));
+    await deck.jump(2);
+    await resolve(tester);
+    expect(lyrics.busy, isTrue);
+    provider.slow!.complete();
+    await tester.pump();
+    expect(lyrics.lines.first.text, '慢');
+    expect(provider.queries.map((q) => q.title), ['春', '慢', '插播', '慢']);
+  });
+
+  test(
+    'cloud lyrics survive restart with new handles and corrected duration',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('xl-lyrics-restart');
+      addTearDown(() => dir.delete(recursive: true));
+      Future<void> run(String account, bool hit, int duration) async {
+        final player = _Player();
+        final api = _Source();
+        final controller = LyricsController(
+          player,
+          root: dir,
+          providers: [api],
+          debounce: Duration.zero,
+        );
+        try {
+          await controller.initialized;
+          if (!controller.installed(source)) await controller.install([source]);
+          final finished = Completer<void>();
+          controller.addListener(() {
+            if (!controller.busy && !finished.isCompleted) finished.complete();
+          });
+          await player.open([
+            TransientTrack(
+              owner: Object(),
+              title: '初夏',
+              artist: '声部',
+              album: '录音',
+              historyAccount: account,
+              durationMs: duration,
+              musicRow: const CloudMusicRow((
+                platform: AccountPlatform.qq,
+                web: false,
+              ), AccountItem('001SampleMid01', '初夏', '声部')),
+              resolve: (_) => throw StateError('no audio needed'),
+            ),
+          ], 0);
+          await finished.future.timeout(const Duration(seconds: 5));
+          expect(controller.lines, isNotEmpty);
+          expect(controller.cached, hit);
+          expect(api.queries.isEmpty, hit);
+          expect(api.fetches.isEmpty, hit);
+        } finally {
+          controller.dispose();
+          player.dispose();
+        }
+      }
+
+      await run('a', false, 200000);
+      await run('a', true, 200040);
+      await run('b', false, 200040);
+    },
+  );
 
   testWidgets('passes the public QQ MID from a verified cloud row', (
     tester,

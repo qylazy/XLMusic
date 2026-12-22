@@ -948,9 +948,9 @@ void main() {
 
         await tester.tap(find.byKey(const ValueKey('nav-settings')));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('插件中心').last);
+        await tester.ensureVisible(find.byKey(const ValueKey('nav-plugins')));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('插件中心').last);
+        await tester.tap(find.byKey(const ValueKey('nav-plugins')));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 

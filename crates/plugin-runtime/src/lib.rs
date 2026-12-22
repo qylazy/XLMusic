@@ -10,6 +10,8 @@ use serde_json::value::RawValue;
 
 mod catalog;
 mod classifier;
+mod recommend;
+pub use recommend::{Candidate, rank};
 mod extensions;
 mod policy;
 mod signature;
@@ -166,7 +168,10 @@ fn parse(input: &str) -> Result<(PluginInfo, String), String> {
     }
     if manifest.api_version == 2
         && manifest.platform.is_none()
-        && !manifest.permissions.iter().any(|p| p == "ai.classify")
+        && !manifest
+            .permissions
+            .iter()
+            .any(|p| matches!(p.as_str(), "ai.classify" | "recommend.rank"))
     {
         if !package.code.is_empty() {
             return Err("纯界面扩展不可包含脚本".into());

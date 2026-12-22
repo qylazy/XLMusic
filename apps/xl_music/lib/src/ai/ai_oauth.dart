@@ -138,12 +138,15 @@ final class PlanSession {
     required this.email,
     required this._tokens,
     required this.model,
+    this.effort = "",
   });
   final String clientId;
   final String subject;
   final String? email;
   _Tokens? _tokens;
   String model;
+  String effort;
+  final levels = <String, List<String>>{};
 
   factory PlanSession.restore(Map<String, dynamic> value) {
     final client = _value(value['client']);
@@ -155,6 +158,7 @@ final class PlanSession {
       email: value['email'] as String?,
       tokens: raw == null ? null : _Tokens.restore(raw as Map<String, dynamic>),
       model: value['model'] as String,
+      effort: value['effort'] as String? ?? '',
     );
   }
 
@@ -164,6 +168,7 @@ final class PlanSession {
     'email': email,
     if (_tokens != null) 'tokens': _tokens!.toJson(),
     'model': model,
+    if (effort.isNotEmpty) 'effort': effort,
   };
 
   bool get signedIn => _tokens != null;
@@ -341,6 +346,7 @@ final class PlanAuth {
       email: identity.email ?? previous?.email,
       tokens: tokens,
       model: previous?.model ?? '',
+      effort: previous?.effort ?? '',
     );
   }
 
@@ -429,6 +435,24 @@ final class PlanAuth {
               name.trim().isNotEmpty &&
               name.length <= 128) {
         result[slug] = name.trim();
+        if (item['supported_reasoning_levels'] case final List raw) {
+          final levels = <String>{};
+          for (final option in raw) {
+            final level = option is Map ? option['effort'] : option;
+            if (level is String &&
+                const {
+                  'none',
+                  'minimal',
+                  'low',
+                  'medium',
+                  'high',
+                  'xhigh',
+                }.contains(level)) {
+              levels.add(level);
+            }
+          }
+          session.levels[slug] = List.unmodifiable(levels);
+        }
       }
     }
     if (result.isEmpty) throw AiException.noModels;

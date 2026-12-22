@@ -18,11 +18,20 @@ class UpdateCard extends StatelessWidget {
     final p = context.palette;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: p.panelMuted,
+        color: p.panel,
         borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.line),
+        boxShadow: [
+          BoxShadow(
+            color: p.shadow.withValues(alpha: p.isDark ? .34 : .07),
+            blurRadius: 16,
+            spreadRadius: -4,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(20),
         child: c == null
             ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -258,18 +267,7 @@ class UpdateCard extends StatelessWidget {
   }
 
   void _credentials(BuildContext context, UpdateController c) {
-    final english =
-        context.getInheritedWidgetOfExactType<AppLanguageScope>()?.language ==
-        AppLanguage.english;
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (_) => AppLanguageScope(
-          language: english ? AppLanguage.english : AppLanguage.chinese,
-          child: _Access(c),
-        ),
-      ),
-    );
+    unawaited(showDialog<void>(context: context, builder: (_) => _Access(c)));
   }
 }
 

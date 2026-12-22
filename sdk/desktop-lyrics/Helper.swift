@@ -23,6 +23,9 @@ enum DesktopLyricsHelper {
 private final class DesktopLyricsHost: NSObject, NSApplicationDelegate {
     private var clock = DesktopLyricsClock()
     private var last: DesktopSnapshot?
+    private let overlays = LyricsOverlays { command in
+        try? DesktopLyricsReceiver.write(command.frame, to: .standardOutput)
+    }
     private var panel: DesktopLyricsPanel?
     private var timer: Timer?
     private var termination: DispatchSourceSignal?
@@ -63,7 +66,8 @@ private final class DesktopLyricsHost: NSObject, NSApplicationDelegate {
         let snapshot = clock.snapshot(at: now)
         guard snapshot != last else { return }
         last = snapshot
-        if let snapshot {
+        overlays.update(snapshot, duration: clock.durationMs)
+        if let snapshot, snapshot.appearance == nil {
             if panel == nil { panel = DesktopLyricsPanel() }
             panel?.update(snapshot)
         } else {

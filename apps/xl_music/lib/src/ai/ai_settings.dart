@@ -9,6 +9,7 @@ import '../motion.dart';
 import '../playback_popover.dart';
 import '../settings_group.dart';
 import 'ai_connections.dart';
+import 'ai_usage_view.dart';
 
 part 'ai_settings_controls.dart';
 
@@ -106,6 +107,20 @@ class AiSettingsCard extends StatelessWidget {
             );
           },
         ),
+        ListTile(
+          key: const ValueKey('ai-usage'),
+          leading: Icon(Icons.receipt_long_outlined, color: p.muted, size: 20),
+          title: Text(
+            tr(context, 'AI 请求明细', 'AI request history'),
+            style: TextStyle(fontSize: 14, color: p.ink),
+          ),
+          trailing: Icon(
+            Icons.chevron_right_rounded,
+            color: p.subtle,
+            size: 20,
+          ),
+          onTap: () => showAiUsage(context, connections),
+        ),
       ],
     );
   }
@@ -115,9 +130,6 @@ Future<void> showAiConnections(
   BuildContext context,
   AiConnections connections,
 ) {
-  final language =
-      context.getInheritedWidgetOfExactType<AppLanguageScope>()?.language ??
-      AppLanguage.chinese;
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: true,
@@ -125,21 +137,23 @@ Future<void> showAiConnections(
     barrierColor: Colors.black.withValues(
       alpha: context.palette.isDark ? .58 : .29,
     ),
-    transitionDuration: Motion.duration(context, Motion.normal),
+    transitionDuration: Motion.duration(context, Motion.page),
     transitionBuilder: (_, animation, _, child) {
-      final progress = animation.drive(CurveTween(curve: Motion.easeOut));
+      final progress = animation.drive(CurveTween(curve: Motion.emphasized));
       return FadeTransition(
         opacity: progress,
-        child: ScaleTransition(
-          scale: progress.drive(Tween(begin: .97, end: 1)),
-          child: child,
+        child: SlideTransition(
+          position: progress.drive(
+            Tween(begin: const Offset(0, .02), end: Offset.zero),
+          ),
+          child: ScaleTransition(
+            scale: progress.drive(Tween(begin: .95, end: 1)),
+            child: child,
+          ),
         ),
       );
     },
-    pageBuilder: (_, _, _) => AppLanguageScope(
-      language: language,
-      child: _ConnectionsDialog(connections),
-    ),
+    pageBuilder: (_, _, _) => _ConnectionsDialog(connections),
   );
 }
 
@@ -395,6 +409,14 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
                               fontSize: 17,
                               fontWeight: FontWeight.w700,
                             ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: tr(context, 'AI 请求明细', 'AI request history'),
+                          onPressed: () => showAiUsage(context, _ai),
+                          icon: const Icon(
+                            Icons.receipt_long_outlined,
+                            size: 19,
                           ),
                         ),
                         IconButton(
@@ -822,6 +844,7 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
     final accounts = _ai.accounts;
     final limit = _error == AiException.planLimit;
     final usageLabel = tr(context, '管理用量', 'Manage usage');
+    final efforts = current.effortsFor(current.model);
     return [
       if (slot != null && accounts.length > 1) ...[
         _Picker<int>(
@@ -935,6 +958,42 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
             ),
           ],
         ),
+        if (current.models.isNotEmpty && efforts.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text(tr(context, '思考强度', 'Reasoning effort')),
+              const SizedBox(width: 16),
+              Expanded(
+                child: _Picker<String>(
+                  key: const ValueKey('ai-plan-effort'),
+                  value: current.effort,
+                  values: ['', ...efforts],
+                  label: (v) => switch (v) {
+                    'none' => tr(context, '关闭', 'None'),
+                    'minimal' => tr(context, '最低', 'Minimal'),
+                    'low' => tr(context, '低', 'Low'),
+                    'medium' => tr(context, '中', 'Medium'),
+                    'high' => tr(context, '高', 'High'),
+                    'xhigh' => tr(context, '极高', 'Extra high'),
+                    _ => tr(context, '模型默认', 'Model default'),
+                  },
+                  onPick: busy
+                      ? null
+                      : (v) => _run(() => _ai.save(_plan, effort: v)),
+                ),
+              ),
+            ],
+          ),
+          if (!current.levels.containsKey(current.model))
+            _hint(
+              tr(
+                context,
+                '服务未提供可选档位，部分强度可能不受支持。',
+                'The service did not list supported levels. Some may be unavailable.',
+              ),
+            ),
+        ],
       ],
       if (slot != null)
         Align(

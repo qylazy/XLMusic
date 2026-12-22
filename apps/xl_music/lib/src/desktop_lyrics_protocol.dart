@@ -90,7 +90,7 @@ DesktopLyricsFrame desktopLyricsSnapshot({
   // degrade to line timing first, retaining the playback state in either case.
   var fields = snapshot(withWords: showWords && includeWords);
   bool fits() =>
-      utf8.encode(jsonEncode(fields)).length <= desktopLyricsFrameLimit - 96;
+      utf8.encode(jsonEncode(fields)).length <= desktopLyricsFrameLimit - 512;
   if (fits()) return (fields: fields, limited: !includeWords);
   if (includeWords && words > 0) {
     fields = snapshot(withWords: false);
@@ -121,14 +121,17 @@ Stream<Uint8List> desktopLyricsReplies(Stream<List<int>> input) async* {
 /// One request may be outstanding. The helper must acknowledge each complete
 /// frame before it can receive another, so neither pipe can queue old lyrics.
 final class DesktopLyricsPipe {
-  DesktopLyricsPipe(this.process)
-    : _replies = StreamIterator(desktopLyricsReplies(process.stdout)) {
+  DesktopLyricsPipe(this.process) {
+    unawaited(_readOutput());
     process.stdin.done.ignore();
     process.stderr.drain<void>().ignore();
   }
 
   final Process process;
-  final StreamIterator<Uint8List> _replies;
+  Completer<void>? _pending;
+  bool _closed = false;
+  Future<void>? _flushing;
+  void Function(String action, int? position)? onControl;
   int _sequence = 0;
 
   Future<void> send(Map<String, Object?> fields) async {
@@ -137,33 +140,77 @@ final class DesktopLyricsPipe {
     if (bytes.length > desktopLyricsFrameLimit) {
       throw const FormatException('Frame too large');
     }
+    if (_closed || _pending != null) {
+      throw const FormatException('Pipe unavailable');
+    }
+    final ack = _pending = Completer<void>();
     process.stdin
       ..add(bytes)
       ..add(const [10]);
     await Future.wait<void>([
-      process.stdin.flush(),
-      _acknowledge(seq),
+      _flushing = process.stdin.flush(),
+      ack.future,
     ], eagerError: true).timeout(desktopLyricsDeadline);
     _sequence++;
   }
 
-  Future<void> _acknowledge(int seq) async {
-    if (!await _replies.moveNext()) throw const FormatException('Pipe closed');
-    final reply = jsonDecode(utf8.decode(_replies.current));
-    if (reply is! Map<String, dynamic> ||
-        reply.length != 3 ||
-        reply['v'] is! int ||
-        reply['v'] != 1 ||
-        reply['seq'] is! int ||
-        reply['seq'] != seq ||
-        reply['type'] != (seq == 0 ? 'ready' : 'ack')) {
-      throw const FormatException('Invalid reply');
+  // Controls arrive even when paused, between two clock acknowledgements.
+  Future<void> _readOutput() async {
+    try {
+      await for (final bytes in desktopLyricsReplies(process.stdout)) {
+        if (_closed) return;
+        final reply = jsonDecode(utf8.decode(bytes));
+        if (reply is! Map<String, dynamic> ||
+            reply['v'] is! int ||
+            reply['v'] != 1) {
+          break;
+        }
+        if (reply['type'] == 'control') {
+          final action = reply['action'];
+          final position = reply['positionMs'];
+          if (action == 'seek' &&
+              position is int &&
+              position >= 0 &&
+              position <= desktopLyricsMaxTime &&
+              reply.length == 4) {
+            onControl?.call('seek', position);
+          } else if (action is String &&
+              const {'previous', 'toggle', 'next'}.contains(action) &&
+              reply.length == 3) {
+            onControl?.call(action, null);
+          } else {
+            break;
+          }
+          continue;
+        }
+        final pending = _pending;
+        if (pending == null ||
+            reply.length != 3 ||
+            reply['seq'] is! int ||
+            reply['seq'] != _sequence ||
+            reply['type'] != (_sequence == 0 ? 'ready' : 'ack')) {
+          break;
+        }
+        _pending = null;
+        pending.complete();
+      }
+    } on Exception {
+      // Treat unreadable output as a closed pipe; the owner reconnects.
+    } finally {
+      _closed = true;
+      _pending?.completeError(const FormatException('Pipe closed'));
+      _pending = null;
     }
   }
 
   Future<void> close() async {
-    _replies.cancel().ignore();
-    process.stdin.close().ignore();
+    _closed = true;
+    onControl = null;
+    // IOSink rejects close while flush owns the stream. Stop the process
+    // immediately, then release stdin once any in-flight write settles.
+    (_flushing ?? Future<void>.value())
+        .whenComplete(process.stdin.close)
+        .ignore();
     process.kill();
     try {
       await process.exitCode.timeout(const Duration(milliseconds: 450));

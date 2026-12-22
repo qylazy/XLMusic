@@ -1,153 +1,5 @@
 part of 'settings_page.dart';
 
-class _SettingRow extends StatelessWidget {
-  const _SettingRow({
-    required this.icon,
-    required this.title,
-    this.description,
-    this.trailing,
-    this.stacked,
-    this.expansion,
-    this.onTap,
-    this.singleLine = false,
-  });
-
-  final IconData icon;
-  final String title;
-  final String? description;
-  final Widget? trailing, stacked, expansion;
-  final VoidCallback? onTap;
-  final bool singleLine;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    final row = Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: onTap == null ? 16 : 8,
-        vertical: 8,
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact =
-              constraints.maxWidth < SettingsGroup.compactWidth - 32;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 36),
-                child: Row(
-                  spacing: compact ? 8 : 12,
-                  children: [
-                    if (!compact)
-                      SizedBox(
-                        width: 28,
-                        child: Icon(icon, size: 18, color: p.muted),
-                      ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 4,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: singleLine ? 1 : null,
-                            overflow: singleLine ? TextOverflow.ellipsis : null,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: p.ink,
-                            ),
-                          ),
-                          if (description case final detail?)
-                            Text(
-                              detail,
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 1.4,
-                                color: p.muted,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (trailing case final control?)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: constraints.maxWidth * .48,
-                        ),
-                        child: control,
-                      )
-                    else if (onTap != null)
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: p.muted,
-                        size: 20,
-                      ),
-                  ],
-                ),
-              ),
-              if (stacked != null || expansion != null)
-                Padding(
-                  padding: EdgeInsets.only(
-                    top: expansion == null ? 4 : 0,
-                    left: compact ? 0 : 40,
-                  ),
-                  child: expansion ?? stacked,
-                ),
-            ],
-          );
-        },
-      ),
-    );
-    if (onTap == null) return row;
-    return _SettingsLink(onTap: onTap!, child: row);
-  }
-}
-
-class _SettingsLink extends StatefulWidget {
-  const _SettingsLink({required this.onTap, required this.child});
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  State<_SettingsLink> createState() => _SettingsLinkState();
-}
-
-class _SettingsLinkState extends State<_SettingsLink> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final tint = context.palette.accentSoft;
-    return Semantics(
-      button: true,
-      child: TactilePress(
-        onTap: widget.onTap,
-        pressedScale: .99,
-        hoverScale: 1,
-        onHoverChanged: (hovered) => setState(() => _hovered = hovered),
-        child: AnimatedContainer(
-          margin: const EdgeInsets.symmetric(horizontal: 8),
-          transform: Matrix4.translationValues(
-            _hovered && !Motion.reduced(context) ? 2 : 0,
-            0,
-            0,
-          ),
-          duration: Motion.duration(context, Motion.fast),
-          curve: Motion.easeOut,
-          decoration: BoxDecoration(
-            color: tint.withValues(alpha: _hovered ? .75 : 0),
-            borderRadius: actionButtonRadius,
-          ),
-          child: widget.child,
-        ),
-      ),
-    );
-  }
-}
-
 /// A shared sliding selection for duration and shortcut scope. Native buttons
 /// keep keyboard activation, focus states and accessible labels.
 class _SettingsSegments<T> extends StatelessWidget {
@@ -180,8 +32,8 @@ class _SettingsSegments<T> extends StatelessWidget {
         children: [
           Positioned.fill(
             child: AnimatedAlign(
-              duration: Motion.duration(context, Motion.normal),
-              curve: Motion.easeOut,
+              duration: Motion.duration(context, Motion.page),
+              curve: Motion.emphasized,
               alignment: Alignment(x, 0),
               child: FractionallySizedBox(
                 widthFactor: 1 / values.length,
@@ -190,7 +42,16 @@ class _SettingsSegments<T> extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: p.panel,
                     borderRadius: BorderRadius.circular(9),
-                    border: Border.all(color: p.line),
+                    border: Border.all(
+                      color: p.accent.withValues(alpha: p.isDark ? .28 : .20),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: p.shadow.withValues(alpha: p.isDark ? .35 : .10),
+                        blurRadius: 6,
+                        offset: const Offset(0, 1.5),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -314,79 +175,6 @@ class _AccentPalette extends StatelessWidget {
   );
 }
 
-class _Choice<T> extends StatelessWidget {
-  const _Choice({
-    required this.selection,
-    required this.values,
-    required this.label,
-    this.onSelect,
-    super.key,
-  });
-  final T selection;
-  final List<T> values;
-  final String Function(T) label;
-  final ValueChanged<T>? onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return PlaybackPopover(
-      label: label(selection),
-      icon: Icons.keyboard_arrow_down_rounded,
-      width: 174,
-      above: false,
-      openOnHover: false,
-      enabled: onSelect != null,
-      preferredHeight: values.length * 36.0 + 10,
-      builder: (context, dismiss) => MusicMenuList(
-        items: [
-          for (final value in values)
-            (
-              label: label(value),
-              icon: null,
-              selected: selection == value,
-              action: () {
-                dismiss();
-                onSelect?.call(value);
-              },
-            ),
-        ],
-      ),
-      trigger: TactilePress(
-        enabled: onSelect != null,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 36),
-          decoration: BoxDecoration(
-            color: p.panelMuted,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: p.line),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 4,
-            children: [
-              Flexible(
-                child: Text(
-                  label(selection),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: onSelect == null ? p.subtle : p.ink,
-                  ),
-                ),
-              ),
-              Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: p.muted),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _AccentSwatch extends StatelessWidget {
   const _AccentSwatch({
     required this.accent,
@@ -410,15 +198,15 @@ class _AccentSwatch extends StatelessWidget {
         child: TactilePress(
           onTap: onTap,
           borderRadius: BorderRadius.circular(18),
-          pressedScale: .92,
-          hoverScale: 1.09,
+          pressedScale: .90,
+          hoverScale: 1.12,
           child: AnimatedContainer(
             key: ValueKey('accent-${accent.name}'),
             duration: Motion.duration(context, Motion.normal),
-            curve: Motion.easeOut,
+            curve: Motion.emphasized,
             width: 36,
             height: 36,
-            padding: const EdgeInsets.all(2),
+            padding: const EdgeInsets.all(2.5),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               border: Border.all(
@@ -427,20 +215,38 @@ class _AccentSwatch extends StatelessWidget {
                     : p.accentInk.withValues(alpha: 0),
                 width: 2,
               ),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: accent.color.withValues(
+                          alpha: p.isDark ? .42 : .34,
+                        ),
+                        blurRadius: 12,
+                        spreadRadius: -2,
+                      ),
+                    ]
+                  : null,
             ),
             child: DecoratedBox(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: accent.color,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    Color.lerp(accent.color, Colors.white, .20)!,
+                    accent.color,
+                  ],
+                ),
               ),
               child: AnimatedScale(
                 scale: selected ? 1 : 0,
                 duration: Motion.duration(context, Motion.normal),
-                curve: Motion.easeOut,
+                curve: selected ? Motion.spring : Motion.easeOut,
                 child: const Icon(
                   Icons.check_rounded,
                   size: 16,
-                  color: Color(0xff192531),
+                  color: Color(0xff142029),
                 ),
               ),
             ),

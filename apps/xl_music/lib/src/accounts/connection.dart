@@ -22,6 +22,8 @@ enum QrStage {
   restore,
   renew,
   libraryDirectory,
+  libraryGateway,
+  libraryDaily,
   libraryTracks,
   passportEnvelope,
   passportBinding,

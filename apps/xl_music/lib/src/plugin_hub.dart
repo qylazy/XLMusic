@@ -8,8 +8,8 @@ import 'package:xl_lyrics/xl_lyrics.dart';
 import 'account_page.dart';
 import 'app_language.dart';
 import 'accounts.dart' hide AccountPage;
+import 'cloud_playback.dart';
 import 'design.dart';
-import 'desktop_lyrics.dart';
 import 'lyrics_controller.dart';
 import 'motion.dart';
 import 'playback.dart';
@@ -17,9 +17,7 @@ import 'source_ui.dart';
 import 'sources.dart';
 import 'updates.dart';
 
-enum _HubSection { sources, lyrics, desktopLyrics, accounts }
-
-enum _PluginOrigin { localPlugin, officialService }
+enum _HubSection { sources, lyrics, accounts }
 
 /// Local extensions and built-in services share the same plugin hub.
 /// It does not own or dispose any injected controller.
@@ -28,13 +26,13 @@ class PluginHub extends StatefulWidget {
     required this.store,
     required this.deck,
     required this.lyrics,
-    required this.desktop,
     required this.accounts,
     this.onBack,
     this.pickPluginFile,
     this.onOpenPlatform,
     this.onOpenFavorites,
     this.onOpenPlaylists,
+    this.cloudPlayback,
     this.onOpenPlaylistDetail,
     super.key,
   });
@@ -42,13 +40,13 @@ class PluginHub extends StatefulWidget {
   final SourceStore store;
   final Deck deck;
   final LyricsController lyrics;
-  final DesktopLyricsController desktop;
   final AccountController accounts;
   final Future<File?> Function()? pickPluginFile;
   final OpenPluginPlatform? onOpenPlatform;
   final VoidCallback? onBack;
   final VoidCallback? onOpenFavorites;
   final VoidCallback? onOpenPlaylists;
+  final CloudPlayback? cloudPlayback;
   final ValueChanged<AccountItem>? onOpenPlaylistDetail;
 
   @override
@@ -75,7 +73,6 @@ class _PluginHubState extends State<PluginHub> {
           selected: _section,
           compact: compact,
           lyrics: widget.lyrics,
-          desktop: widget.desktop,
           accounts: widget.accounts,
           onSelect: (next) {
             if (_section != next) setState(() => _section = next);
@@ -84,7 +81,7 @@ class _PluginHubState extends State<PluginHub> {
         SizedBox(height: compact ? 12 : 20),
         Expanded(
           child: PageFadeSlide(
-            duration: Motion.menu,
+            duration: Motion.page,
             child: KeyedSubtree(
               key: ValueKey(_section),
               child: switch (_section) {
@@ -98,14 +95,12 @@ class _PluginHubState extends State<PluginHub> {
                 _HubSection.lyrics => _LyricsPluginsSection(
                   controller: widget.lyrics,
                 ),
-                _HubSection.desktopLyrics => _DesktopLyricsPluginSection(
-                  controller: widget.desktop,
-                ),
                 _HubSection.accounts => _AccountsPluginSection(
                   controller: widget.accounts,
                   compact: compact,
                   onOpenFavorites: widget.onOpenFavorites,
                   onOpenPlaylists: widget.onOpenPlaylists,
+                  cloudPlayback: widget.cloudPlayback,
                   onOpenPlaylistDetail: widget.onOpenPlaylistDetail,
                 ),
               },
@@ -122,7 +117,6 @@ class _HubTabBar extends StatelessWidget {
     required this.selected,
     required this.compact,
     required this.lyrics,
-    required this.desktop,
     required this.accounts,
     required this.onSelect,
   });
@@ -130,7 +124,6 @@ class _HubTabBar extends StatelessWidget {
   final _HubSection selected;
   final bool compact;
   final LyricsController lyrics;
-  final DesktopLyricsController desktop;
   final AccountController accounts;
   final ValueChanged<_HubSection> onSelect;
 
@@ -138,7 +131,7 @@ class _HubTabBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return ListenableBuilder(
-      listenable: Listenable.merge([lyrics, desktop, accounts]),
+      listenable: Listenable.merge([lyrics, accounts]),
       builder: (context, _) {
         final lyricsEnabled = LyricSource.values.where(lyrics.enabled).length;
         final accountsInstalled = accounts.loaded
@@ -149,13 +142,6 @@ class _HubTabBar extends StatelessWidget {
                   .where((s) => s.installed && s.enabled && s.authorized)
                   .length
             : 0;
-        final desktopDotColor = !desktop.installed
-            ? null
-            : desktop.connected
-            ? p.accent
-            : desktop.enabled
-            ? p.accentWarm
-            : p.subtle;
 
         final tabs = [
           (
@@ -171,12 +157,6 @@ class _HubTabBar extends StatelessWidget {
                 ? '$lyricsEnabled/${LyricSource.values.length}'
                 : null,
             dot: null,
-          ),
-          (
-            label: tr(context, '歌词桌面', 'Desktop'),
-            icon: Icons.subtitles_outlined,
-            badge: null,
-            dot: desktopDotColor,
           ),
           (
             label: tr(context, '平台账号', 'Accounts'),
@@ -225,6 +205,7 @@ class _HubTabBar extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: p.panelMuted,
                   borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: p.line),
                 ),
                 padding: const EdgeInsets.all(4),
                 child: Stack(
@@ -326,32 +307,20 @@ class _HubTabBar extends StatelessWidget {
 }
 
 class _OriginBadge extends StatelessWidget {
-  const _OriginBadge({
-    required this.origin,
-    required this.detail,
-    this.compact = false,
-  });
+  const _OriginBadge({required this.detail, this.compact = false});
 
-  final _PluginOrigin origin;
   final String detail;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final isOfficial = origin == _PluginOrigin.officialService;
-    final fg = isOfficial
-        ? (p.isDark
-              ? p.accentSecondary
-              : Color.lerp(p.accentSecondary, p.ink, .16)!)
-        : p.accentInk;
-    final bg = isOfficial
-        ? p.accentSecondary.withValues(alpha: p.isDark ? .16 : .10)
-        : p.accentSoft;
-    final border = isOfficial
-        ? p.accentSecondary.withValues(alpha: p.isDark ? .34 : .26)
-        : p.accent.withValues(alpha: p.isDark ? .34 : .24);
-    final label = isOfficial ? '官方服务' : '本地插件';
+    final fg = p.isDark
+        ? p.accentSecondary
+        : Color.lerp(p.accentSecondary, p.ink, .16)!;
+    final bg = p.accentSecondary.withValues(alpha: p.isDark ? .16 : .10);
+    final border = p.accentSecondary.withValues(alpha: p.isDark ? .34 : .26);
+    const label = '官方服务';
 
     return Container(
       padding: EdgeInsets.symmetric(
@@ -366,11 +335,7 @@ class _OriginBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            isOfficial ? Icons.public_rounded : Icons.memory_rounded,
-            size: compact ? 12.5 : 13,
-            color: fg,
-          ),
+          Icon(Icons.public_rounded, size: compact ? 12.5 : 13, color: fg),
           const SizedBox(width: 4.5),
           Text(
             detail.isEmpty ? label : '$label · $detail',
@@ -469,7 +434,7 @@ class _LyricsPluginsSectionState extends State<_LyricsPluginsSection> {
             Align(
               alignment: Alignment.centerLeft,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 740),
+                constraints: const BoxConstraints(maxWidth: 860),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -482,11 +447,7 @@ class _LyricsPluginsSectionState extends State<_LyricsPluginsSection> {
                             runSpacing: 6,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              _OriginBadge(
-                                origin: _PluginOrigin.officialService,
-                                detail: '公开歌词接口',
-                                compact: compact,
-                              ),
+                              _OriginBadge(detail: '公开歌词接口', compact: compact),
                               Text(
                                 '已安装 $installedCount / ${allSources.length} · 已启用 $enabledCount',
                                 style: TextStyle(
@@ -1005,11 +966,7 @@ Future<void> _showLyricPermissionDetails(
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    const _OriginBadge(
-                      origin: _PluginOrigin.officialService,
-                      detail: '内置歌词源',
-                      compact: true,
-                    ),
+                    const _OriginBadge(detail: '内置歌词源', compact: true),
                     _VersionChip(
                       label: '随应用版本 ${Updates.version}',
                       compact: true,
@@ -1060,571 +1017,7 @@ Future<void> _showLyricPermissionDetails(
 }
 
 // =============================================================================
-// Tab 3: Desktop Lyrics Local Companion Plugin
-// =============================================================================
-
-class _DesktopLyricsPluginSection extends StatefulWidget {
-  const _DesktopLyricsPluginSection({required this.controller});
-
-  final DesktopLyricsController controller;
-
-  @override
-  State<_DesktopLyricsPluginSection> createState() =>
-      _DesktopLyricsPluginSectionState();
-}
-
-class _DesktopLyricsPluginSectionState
-    extends State<_DesktopLyricsPluginSection> {
-  bool _busy = false;
-  bool _dialogOpen = false;
-
-  Future<void> _run(Future<void> Function() action) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await action();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _installWithConsent() async {
-    if (_busy || _dialogOpen) return;
-    _dialogOpen = true;
-    bool? approved;
-    try {
-      approved = await _showDesktopLyricsConsentDialog(context);
-    } finally {
-      _dialogOpen = false;
-    }
-    if (approved == true && mounted) {
-      await _run(() => widget.controller.install());
-    }
-  }
-
-  Future<void> _confirmUninstall() async {
-    if (_busy || _dialogOpen) return;
-    final screen = MediaQuery.sizeOf(context);
-    final tight = screen.width < 520 || screen.height < 500;
-    _dialogOpen = true;
-    bool? confirmed;
-    try {
-      confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) {
-          final p = dialogContext.palette;
-          return AlertDialog(
-            insetPadding: EdgeInsets.symmetric(
-              horizontal: tight ? 14 : 28,
-              vertical: tight ? 12 : 24,
-            ),
-            title: const Text('卸载「歌词桌面」？'),
-            content: const Text('卸载后将立即停止向本地配套进程发送歌曲与歌词数据，并移除本机授权配置。随时可以重新安装。'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: p.danger,
-                  foregroundColor: p.onDanger,
-                ),
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('卸载'),
-              ),
-            ],
-          );
-        },
-      );
-    } finally {
-      _dialogOpen = false;
-    }
-    if (confirmed == true && mounted) {
-      await _run(() => widget.controller.uninstall());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = widget.controller;
-    final size = MediaQuery.sizeOf(context);
-    final compact = size.width < 700 || size.height < 500;
-
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final p = context.palette;
-        final installed = controller.installed;
-        final enabled = controller.enabled;
-        final connected = controller.connected;
-        final error = controller.error;
-
-        final (
-          String statusLabel,
-          Color dotColor,
-          Color chipFg,
-          Color chipBg,
-        ) = !installed
-            ? ('未安装', Colors.transparent, p.subtle, p.panelMuted)
-            : !enabled
-            ? ('已安装 · 已停用', p.subtle, p.muted, p.panelMuted)
-            : connected
-            ? ('已连接', p.accent, p.accentInk, p.accentSoft)
-            : (
-                '已启用 · 等待连接',
-                p.accentWarm,
-                p.isDark ? p.accentWarm : Color.lerp(p.accentWarm, p.ink, .18)!,
-                p.accentWarm.withValues(alpha: p.isDark ? .16 : .10),
-              );
-
-        return ListView(
-          padding: EdgeInsets.only(bottom: compact ? 16 : 24),
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 740),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _OriginBadge(
-                          origin: _PluginOrigin.localPlugin,
-                          detail: '应用内置签名配套进程',
-                          compact: compact,
-                        ),
-                        _VersionChip(
-                          label: '内置 ${Updates.version}',
-                          compact: compact,
-                        ),
-                      ],
-                    ),
-                    SizedBox(height: compact ? 10 : 14),
-                    SizedBox(
-                      height: 8,
-                      child: _busy
-                          ? Align(
-                              alignment: Alignment.topCenter,
-                              child: InlineBusyIndicator(
-                                label: tr(
-                                  context,
-                                  '正在更新歌词桌面',
-                                  'Updating desktop lyrics',
-                                ),
-                              ),
-                            )
-                          : null,
-                    ),
-                    // Primary Status & Action Card
-                    Container(
-                      padding: EdgeInsets.all(compact ? 14 : 18),
-                      decoration: BoxDecoration(
-                        color: p.panel,
-                        borderRadius: BorderRadius.circular(17),
-                        border: Border.all(
-                          color: connected
-                              ? p.accent.withValues(alpha: p.isDark ? .38 : .28)
-                              : p.line,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 9,
-                                height: 9,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: dotColor,
-                                  border: installed
-                                      ? null
-                                      : Border.all(color: p.subtle, width: 1.5),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Wrap(
-                                  spacing: 8,
-                                  runSpacing: 5,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Text(
-                                      '歌词桌面',
-                                      style: TextStyle(
-                                        fontSize: compact ? 15 : 16,
-                                        fontWeight: FontWeight.w700,
-                                        color: p.ink,
-                                      ),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 2.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: chipBg,
-                                        borderRadius: BorderRadius.circular(8),
-                                        border: Border.all(
-                                          color: connected
-                                              ? p.accent.withValues(alpha: .28)
-                                              : p.line,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        statusLabel,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: chipFg,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (installed)
-                                Switch(
-                                  value: enabled,
-                                  onChanged: _busy
-                                      ? null
-                                      : (v) => unawaited(
-                                          _run(() => controller.setEnabled(v)),
-                                        ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '通过应用包内签名的本地配套进程（xl-lyrics-desktop）实时同步歌曲信息、播放时钟、行词时间轴与译文。',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: p.muted,
-                              height: 1.5,
-                            ),
-                          ),
-                          if (installed && !enabled) ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              '已记录本机安装授权，打开右上角开关即可启动歌词桌面进程。',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: p.accentInk,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
-                          if (error != null && error.trim().isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            _HubNoticeBanner(text: error, isDanger: !connected),
-                          ],
-                          const SizedBox(height: 14),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              if (!installed)
-                                TactilePress(
-                                  enabled: !_busy,
-                                  pressedScale: 0.96,
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      minimumSize: Size(0, compact ? 36 : 40),
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: compact ? 14 : 16,
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(11),
-                                      ),
-                                    ),
-                                    onPressed: _busy
-                                        ? null
-                                        : () =>
-                                              unawaited(_installWithConsent()),
-                                    icon: const Icon(
-                                      Icons.download_rounded,
-                                      size: 17,
-                                    ),
-                                    label: const Text('安装歌词桌面'),
-                                  ),
-                                )
-                              else
-                                OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: p.danger,
-                                    side: BorderSide(
-                                      color: p.danger.withValues(alpha: .38),
-                                    ),
-                                    minimumSize: Size(0, compact ? 34 : 36),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                    ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                  ),
-                                  onPressed: _busy
-                                      ? null
-                                      : () => unawaited(_confirmUninstall()),
-                                  icon: const Icon(
-                                    Icons.delete_outline_rounded,
-                                    size: 16,
-                                  ),
-                                  label: const Text('卸载'),
-                                ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  minimumSize: Size(0, compact ? 34 : 36),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                  ),
-                                  foregroundColor: p.muted,
-                                ),
-                                onPressed: () => unawaited(
-                                  _showDesktopLyricsConsentDialog(
-                                    context,
-                                    readOnly: true,
-                                  ),
-                                ),
-                                icon: const Icon(
-                                  Icons.verified_user_outlined,
-                                  size: 15,
-                                ),
-                                label: const Text('查看权限说明'),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    // Always-visible Privacy & IPC Boundary Card
-                    Container(
-                      padding: EdgeInsets.all(compact ? 13 : 16),
-                      decoration: BoxDecoration(
-                        color: p.panelMuted.withValues(
-                          alpha: p.isDark ? .60 : .78,
-                        ),
-                        borderRadius: BorderRadius.circular(15),
-                        border: Border.all(color: p.line),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '权限与数据边界',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: p.ink,
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          const _DesktopBoundaryItem(
-                            icon: Icons.terminal_rounded,
-                            title: '仅发往本地配套进程',
-                            detail: '通过本机标准输入输出管道（stdio）将数据发送给应用包内签名的 xl-lyrics-desktop 配套进程，仅含歌名、歌手、播放时钟、播放状态与歌词时间轴/译文。',
-                          ),
-                          const SizedBox(height: 8),
-                          const _DesktopBoundaryItem(
-                            icon: Icons.lock_outline_rounded,
-                            title: '不发送本地路径与凭据',
-                            detail: '不传递任何本地文件路径、音频文件或音乐平台账号与钥匙串凭据。',
-                          ),
-                          const SizedBox(height: 8),
-                          const _DesktopBoundaryItem(
-                            icon: Icons.wifi_off_rounded,
-                            title: '无网络访问',
-                            detail: '仅限本机进程通信，不发起任何联网请求；停用或卸载后会立即终止发送。',
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _DesktopBoundaryItem extends StatelessWidget {
-  const _DesktopBoundaryItem({
-    required this.icon,
-    required this.title,
-    required this.detail,
-  });
-
-  final IconData icon;
-  final String title;
-  final String detail;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 2),
-          child: Icon(icon, size: 15, color: p.accentInk),
-        ),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  color: p.ink,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                detail,
-                style: TextStyle(fontSize: 11.5, color: p.muted, height: 1.45),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-Future<bool?> _showDesktopLyricsConsentDialog(
-  BuildContext context, {
-  bool readOnly = false,
-}) {
-  final screen = MediaQuery.sizeOf(context);
-  final tight = screen.width < 520 || screen.height < 500;
-
-  return showDialog<bool>(
-    context: context,
-    builder: (dialogContext) {
-      final p = dialogContext.palette;
-      return AlertDialog(
-        insetPadding: EdgeInsets.symmetric(
-          horizontal: tight ? 14 : 28,
-          vertical: tight ? 12 : 24,
-        ),
-        title: Text(
-          readOnly ? '歌词桌面 · 权限说明' : '安装「歌词桌面」？',
-          style: TextStyle(fontSize: tight ? 16 : 18),
-        ),
-        content: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: 460,
-            maxHeight: (screen.height * (tight ? 0.42 : 0.54)).clamp(
-              120.0,
-              420.0,
-            ),
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    const _OriginBadge(
-                      origin: _PluginOrigin.localPlugin,
-                      detail: '本地配套进程',
-                      compact: true,
-                    ),
-                    _VersionChip(
-                      label: '随应用版本 ${Updates.version}',
-                      compact: true,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: EdgeInsets.all(tight ? 10 : 12),
-                  decoration: BoxDecoration(
-                    color: p.accentSoft.withValues(alpha: p.isDark ? .42 : .65),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: p.accent.withValues(alpha: .28)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const _DesktopBoundaryItem(
-                        icon: Icons.terminal_rounded,
-                        title: '仅发往本地配套进程',
-                        detail: '授权后，播放歌曲时仅向本机签名的 xl-lyrics-desktop 配套进程发送歌曲标题、歌手、播放时钟、播放状态、歌词行词时间与译文。',
-                      ),
-                      const SizedBox(height: 8),
-                      const _DesktopBoundaryItem(
-                        icon: Icons.lock_outline_rounded,
-                        title: '无路径、无凭据',
-                        detail: '不发送本地文件路径、音频文件、平台账号令牌或任何钥匙串凭据。',
-                      ),
-                      const SizedBox(height: 8),
-                      const _DesktopBoundaryItem(
-                        icon: Icons.wifi_off_rounded,
-                        title: '无网络访问',
-                        detail: '不发起任何网络连接；停用或卸载后立即中断数据发送。',
-                      ),
-                    ],
-                  ),
-                ),
-                if (!readOnly) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    '安装仅记录本地授权配置，不会立即启动进程；安装完成后可在页面中手动开启或停用。',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: p.muted,
-                      height: 1.45,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-        actions: readOnly
-            ? [
-                FilledButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('关闭'),
-                ),
-              ]
-            : [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(true),
-                  child: const Text('同意并安装'),
-                ),
-              ],
-      );
-    },
-  );
-}
-
-// =============================================================================
-// Tab 4: Official Platform Accounts (embeds AccountPage)
+// Tab 3: Official Platform Accounts (embeds AccountPage)
 // =============================================================================
 
 class _AccountsPluginSection extends StatelessWidget {
@@ -1633,6 +1026,7 @@ class _AccountsPluginSection extends StatelessWidget {
     required this.compact,
     this.onOpenFavorites,
     this.onOpenPlaylists,
+    this.cloudPlayback,
     this.onOpenPlaylistDetail,
   });
 
@@ -1640,6 +1034,7 @@ class _AccountsPluginSection extends StatelessWidget {
   final bool compact;
   final VoidCallback? onOpenFavorites;
   final VoidCallback? onOpenPlaylists;
+  final CloudPlayback? cloudPlayback;
   final ValueChanged<AccountItem>? onOpenPlaylistDetail;
 
   @override
@@ -1653,11 +1048,7 @@ class _AccountsPluginSection extends StatelessWidget {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _OriginBadge(
-              origin: _PluginOrigin.officialService,
-              detail: '平台授权与原生隔离窗口',
-              compact: compact,
-            ),
+            _OriginBadge(detail: '平台授权与原生隔离窗口', compact: compact),
             Text(
               '支持应用内扫码登录，点播权限由各平台提供。',
               style: TextStyle(fontSize: 11.5, color: p.muted),
@@ -1670,6 +1061,7 @@ class _AccountsPluginSection extends StatelessWidget {
             controller: controller,
             onOpenFavorites: onOpenFavorites,
             onOpenPlaylists: onOpenPlaylists,
+            cloudPlayback: cloudPlayback,
             onOpenPlaylistDetail: onOpenPlaylistDetail,
           ),
         ),

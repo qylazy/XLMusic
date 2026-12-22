@@ -39,3 +39,4 @@ export function packageSource(info: SourceInfo, resolve: Resolve): string {
 
 export * from './platform.ts'
 export * from './classifier.ts'
+export * from './recommend.ts'

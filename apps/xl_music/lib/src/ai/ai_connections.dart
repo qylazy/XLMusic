@@ -12,9 +12,11 @@ import 'ai_provider.dart';
 import 'ai_transport.dart';
 
 export 'ai_provider.dart';
+export 'ai_inference.dart' show AiUsageMeter;
 export 'ai_transport.dart' show AiReply, AiRequest, AiTransport;
 
 part 'ai_storage.dart';
+part 'ai_usage.dart';
 
 const _plan = AiProvider.chatgpt;
 
@@ -31,6 +33,7 @@ final class AiConnections extends ChangeNotifier {
        _clock = clock ?? DateTime.now;
 
   final _AiStorage _store;
+  late final usage = AiUsageHistory._(_store, _clock);
   final AiTransport? _transport;
   final DateTime Function() _clock;
   final _states = <AiProvider, AiConnectionState>{};
@@ -66,6 +69,7 @@ final class AiConnections extends ChangeNotifier {
 
   Future<void> _load() async {
     final raw = await _store.readIndex();
+    await usage.refresh();
     if (_disposed) return;
     _selected = AiProvider.values.asNameMap()[raw['selected']] ?? _plan;
     _welcomed = raw['welcome'] == true;
@@ -142,6 +146,7 @@ final class AiConnections extends ChangeNotifier {
     AiProvider provider, {
     String? apiKey,
     String? model,
+    String? effort,
     String? baseUrl,
   }) => _run(provider, (operation) async {
     if (provider == _plan) {
@@ -155,6 +160,13 @@ final class AiConnections extends ChangeNotifier {
           !previous.models.contains(slug)) {
         throw AiException.invalidModel;
       }
+      final selected = effort ?? (slug == session.model ? session.effort : '');
+      if (selected.isNotEmpty &&
+          !previous.effortsFor(slug).contains(selected)) {
+        throw AiException.invalidModel;
+      }
+      session.effort = selected;
+      session.levels.addAll(previous.levels);
       session.model = slug;
       await _writePlan(book, models: previous.displayNames);
       return;
@@ -228,7 +240,13 @@ final class AiConnections extends ChangeNotifier {
   Future<void> _fetchModels(_PlanBook book, PlanAuth auth) async {
     final session = book.active!;
     final models = await auth.models(session);
-    if (!models.containsKey(session.model)) session.model = models.keys.first;
+    if (!models.containsKey(session.model)) {
+      session.model = models.keys.first;
+      session.effort = '';
+    }
+    if (session.levels[session.model]?.contains(session.effort) == false) {
+      session.effort = '';
+    }
     await _writePlan(book, models: models);
   }
 
@@ -262,6 +280,12 @@ final class AiConnections extends ChangeNotifier {
       configured: session?.connected == true,
       models: List.unmodifiable(names.keys),
       displayNames: Map.unmodifiable(names),
+      effort: session?.effort ?? '',
+      levels: models != null
+          ? Map.unmodifiable(session!.levels)
+          : preserve
+          ? old.levels
+          : const {},
       tested: preserve && old.tested,
     );
   }
@@ -304,15 +328,22 @@ final class AiConnections extends ChangeNotifier {
 
   Future<void> test(AiProvider provider) => _run(provider, (operation) async {
     _states[provider] = state(provider).withTest(false);
-    await _generate(provider, 'Reply with OK only.', operation);
+    await _generate(
+      provider,
+      'Reply with OK only.',
+      operation,
+      purpose: AiPurpose.test,
+    );
     _states[provider] = state(provider).withTest(true);
   });
 
   Future<String> generate(
     String prompt, {
     AiProvider? provider,
+    AiPurpose purpose = AiPurpose.general,
     AccountOperation? cancellation,
     ({String baseUrl, String model})? expected,
+    AiUsageMeter? meter,
   }) async {
     await load();
     cancellation?.check();
@@ -321,7 +352,14 @@ final class AiConnections extends ChangeNotifier {
       final detach = cancellation?.onCancel(op.cancel);
       try {
         op.check();
-        return await _generate(target, prompt, op, expected: expected);
+        return await _generate(
+          target,
+          prompt,
+          op,
+          expected: expected,
+          purpose: purpose,
+          meter: meter,
+        );
       } finally {
         detach?.call();
       }
@@ -332,12 +370,16 @@ final class AiConnections extends ChangeNotifier {
     AiProvider provider,
     String prompt,
     AiOperation operation, {
+    required AiPurpose purpose,
     ({String baseUrl, String model})? expected,
+    AiUsageMeter? meter,
   }) async {
-    if (prompt.trim().isEmpty || prompt.length > 32000) {
+    if (prompt.trim().isEmpty ||
+        (prompt.length > 32000 && meter?.allowLargeInput != true)) {
       throw AiException.promptTooLong;
     }
     final String key, model, base;
+    var effort = '';
     if (provider == _plan) {
       final book = await _store.plan();
       final session = await _ensurePlan(book);
@@ -346,6 +388,7 @@ final class AiConnections extends ChangeNotifier {
       }
       key = session.access;
       model = session.model;
+      effort = session.effort;
       base = provider.baseUrl;
       _publishPlan(book, keepModels: true);
     } else {
@@ -363,14 +406,54 @@ final class AiConnections extends ChangeNotifier {
             _selected != provider)) {
       throw AiException.needsSetup;
     }
-    return requestAiText(
-      provider: provider,
-      baseUrl: base,
-      model: model,
-      key: key,
-      prompt: prompt,
-      operation: operation,
-    );
+    final started = _clock();
+    final count =
+        meter ??
+        AiUsageMeter(
+          maxOutputTokens: provider == AiProvider.anthropic ? 1024 : null,
+        );
+    String? result;
+    var status = AiOutcome.failed;
+    try {
+      result = await requestAiText(
+        effort: effort,
+        provider: provider,
+        baseUrl: base,
+        model: model,
+        key: key,
+        prompt: prompt,
+        operation: operation,
+        meter: count,
+      );
+      status = AiOutcome.success;
+      return result;
+    } on AiException catch (e) {
+      if (e == AiException.cancelled) status = AiOutcome.cancelled;
+      rethrow;
+    } finally {
+      if (count.sent) {
+        final amount =
+            count.total ??
+            (result == null
+                ? null
+                : 32 +
+                      ((utf8.encode(prompt).length +
+                              utf8.encode(result).length +
+                              1) ~/
+                          2));
+        await usage._append(
+          AiUsageRow(
+            started,
+            provider,
+            provider == AiProvider.custom ? '' : model,
+            purpose,
+            status,
+            amount,
+            count.total == null && amount != null,
+          ),
+        );
+      }
+    }
   }
 
   Future<void> disconnect(AiProvider provider) =>
@@ -439,6 +522,7 @@ final class AiConnections extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     cancel();
+    usage.dispose();
     super.dispose();
   }
 }

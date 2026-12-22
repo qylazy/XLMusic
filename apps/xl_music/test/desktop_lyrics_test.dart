@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:xl_music/src/design.dart';
+import 'package:xl_music/src/desktop_lyrics_settings.dart';
 import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_lyrics/xl_lyrics.dart';
@@ -103,6 +106,86 @@ Future<void> _until(bool Function() test) async {
 }
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'desktop controls and website fit a small window without launching a browser ($brightness)',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(640, 460);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final deck = _Deck();
+        final lyrics = LyricsController(deck, providers: [_Lyrics()]);
+        final controller = DesktopLyricsController(
+          null,
+          deck,
+          lyrics,
+          helperPath: '/missing-xl-test-helper',
+        );
+        addTearDown(() {
+          controller.dispose();
+          lyrics.dispose();
+          deck.dispose();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: musicTheme(brightness),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () =>
+                      showDesktopLyricsSettings(context, controller),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('open'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('由「歌词桌面」提供'), findsOneWidget);
+        await tester.tap(find.byType(Switch).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('贴合刘海'));
+        await tester.pumpAndSettle();
+        expect(controller.appearance.attachToNotch, isTrue);
+        await tester.tap(find.text('悬浮胶囊'));
+        await tester.pumpAndSettle();
+        expect(controller.appearance.attachToNotch, isFalse);
+        await tester.tap(find.byType(Switch).first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(Switch).last);
+        await tester.pumpAndSettle();
+        expect(find.text('锁定面板'), findsOneWidget);
+        expect(find.byType(Slider), findsNWidgets(2));
+        final opacity = find.byType(Slider).last;
+        await tester.ensureVisible(opacity);
+        await tester.pumpAndSettle();
+        for (final value in [0, 100]) {
+          final rect = tester.getRect(opacity);
+          await tester.dragFrom(
+            rect.center,
+            Offset(value == 0 ? -rect.width : rect.width, 0),
+          );
+          await tester.pumpAndSettle();
+          expect(controller.appearance.opacity, value);
+          expect(find.text('$value%'), findsOneWidget);
+          expect(
+            tester.getBottomLeft(find.text('背景不透明度')).dy,
+            lessThan(tester.getTopLeft(opacity).dy),
+          );
+          expect(tester.getRect(find.byType(Slider).first).left, rect.left);
+          expect(tester.getRect(find.byType(Slider).first).right, rect.right);
+        }
+        await tester.tap(find.text('更多设置'));
+        await tester.pumpAndSettle();
+        expect(find.text('歌词桌面官网'), findsOneWidget);
+        expect(find.text('https://gc.xinglanzhenke.com/'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
   test('receiver replies require bounded and complete lines', () async {
     expect(
       await desktopLyricsReplies(
@@ -165,12 +248,14 @@ void main() {
     }
 
     Future<String> fixture({
+      bool controls = false,
       bool wrongSequence = false,
       bool stall = false,
     }) async {
       final program = File(p.join(temporary.path, 'xl-lyrics-desktop'));
       await program.writeAsString('''#!/usr/bin/python3
-import json, os, sys
+import json, os, sys, time
+controls = ${controls ? 'True' : 'False'}
 assert sys.argv[1:] == ["--stdio-v1"]
 for line in sys.stdin:
     msg = json.loads(line)
@@ -181,11 +266,98 @@ for line in sys.stdin:
         continue
     reply = "ready" if msg["type"] == "hello" else "ack"
     print(json.dumps(dict(v=1, type=reply, seq=msg["seq"] + ${wrongSequence ? 1 : 0})), flush=True)
+    if controls and msg["type"] == "snapshot":
+        controls = False
+        for action in ["toggle", "seek", "next", "previous"]:
+            time.sleep(0.15)
+            event = dict(v=1, type="control", action=action)
+            if action == "seek":
+                event["positionMs"] = 3400
+            print(json.dumps(event), flush=True)
 ''');
       final chmod = await Process.run('/bin/chmod', ['+x', program.path]);
       expect(chmod.exitCode, 0, reason: chmod.stderr.toString());
       return program.path;
     }
+
+    test(
+      'island controls arrive between ACKs while playback is paused',
+      () async {
+        final c = bridge = DesktopLyricsController(
+          settings,
+          deck,
+          lyrics,
+          helperPath: await fixture(controls: true),
+        );
+        await deck.open(_tracks, 0);
+        await c.updateAppearance(island: true);
+        await _until(() => deck.playing);
+        await _until(() => deck.position.value.inMilliseconds == 3400);
+        await _until(() => deck.index == 1);
+        await _until(() => deck.index == 0);
+        expect(c.connected, isTrue);
+        expect(wire().where((row) => row['type'] == 'hello'), hasLength(1));
+      },
+    );
+
+    test(
+      'built-in displays sync independently, persist and stop together',
+      () async {
+        final helper = await fixture();
+        final c = bridge = DesktopLyricsController(
+          settings,
+          deck,
+          lyrics,
+          helperPath: helper,
+        );
+        await c.load();
+        expect(c.appearance.desktop, isFalse);
+        await deck.open(_tracks, 0);
+        await c.updateAppearance(island: true);
+        await _until(() => c.connected);
+        expect(
+          wire().lastWhere((r) => r['type'] == 'snapshot')['appearance'],
+          containsPair('desktop', false),
+        );
+        expect(c.appearance.attachToNotch, isFalse);
+        await c.updateAppearance(attachToNotch: true);
+        await _until(
+          () => wire().any((r) => r['appearance']?['attachToNotch'] == true),
+        );
+        await Future.wait([
+          c.updateAppearance(desktop: true),
+          c.updateAppearance(
+            locked: true,
+            alignment: 'right',
+            size: 34,
+            opacity: 0,
+            info: false,
+          ),
+        ]);
+        await _until(
+          () => wire().any((r) => r['appearance']?['locked'] == true),
+        );
+        expect(c.appearance.island, isTrue);
+        await c.updateAppearance(island: false);
+        await _until(
+          () => wire().any((r) => r['appearance']?['island'] == false),
+        );
+        expect(c.enabled, isTrue);
+        final saved = c.appearance.toJson();
+        c.dispose();
+        final restored = bridge = DesktopLyricsController(
+          settings,
+          deck,
+          lyrics,
+          helperPath: helper,
+        );
+        await restored.load();
+        expect(restored.appearance.toJson(), saved);
+        await restored.updateAppearance(desktop: false);
+        expect(restored.enabled, isFalse);
+        expect(restored.connected, isFalse);
+      },
+    );
 
     test(
       'install, explicit consent, clock, translations, switching and reconnect',

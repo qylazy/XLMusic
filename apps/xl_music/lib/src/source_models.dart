@@ -108,6 +108,7 @@ final class PluginContribution {
     };
     final action = switch (command) {
       'open.albums' => '打开本地专辑',
+      'open.sense' => '打开音乐推荐',
       'open.classifier' => '打开本地歌曲分类预览',
       'open.artists' => '打开本地歌手',
       'open.queue' => '展开播放队列',

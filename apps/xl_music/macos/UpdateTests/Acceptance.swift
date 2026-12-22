@@ -133,7 +133,7 @@ private final class Stub: URLProtocol {
     let url = request.url!
     check(request.value(forHTTPHeaderField: "Cookie") == nil)
     if url.host == "api.github.com" {
-      check(url.absoluteString == "https://api.github.com/repos/QingyChen/XLMusic/releases/assets/\(url.lastPathComponent)")
+      check(url.absoluteString == "https://api.github.com/repos/qylazy/XLMusic/releases/assets/\(url.lastPathComponent)")
       check(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(secret)")
       check(request.value(forHTTPHeaderField: "Accept") == "application/octet-stream")
       check(request.value(forHTTPHeaderField: "X-GitHub-Api-Version") == "2026-03-10")

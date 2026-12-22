@@ -230,6 +230,9 @@ final class SourceStore {
     );
   }
 
+  Future<SourceInfo> inspectBytes(Uint8List bytes) =>
+      _load(Uint8List.fromList(bytes), false);
+
   Future<SourceInfo> inspect(File file) async {
     if (p.extension(file.path).toLowerCase() != '.xlplugin') {
       throw const FormatException('请选择 .xlplugin 文件');

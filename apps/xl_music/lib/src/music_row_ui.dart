@@ -5,6 +5,21 @@ import 'account_ui.dart';
 import 'accounts/models.dart';
 import 'design.dart';
 
+// Keep the label on this row, clear of the adjacent play control.
+Offset favoriteTooltipPosition(TooltipPositionContext p) => Offset(
+  (p.target.dx - p.targetSize.width / 2 - 56 - p.tooltipSize.width).clamp(
+    4.0,
+    double.infinity,
+  ),
+  (p.target.dy - p.tooltipSize.height / 2).clamp(
+    4.0,
+    (p.overlaySize.height - p.tooltipSize.height - 4).clamp(
+      4.0,
+      double.infinity,
+    ),
+  ),
+);
+
 /// Hover has no exit animation. Keyboard focus uses an independent outline.
 class MusicRowSurface extends StatefulWidget {
   const MusicRowSurface({
@@ -95,19 +110,57 @@ class MusicTrackTitle extends StatelessWidget {
         const SizedBox(width: 6),
         Tooltip(
           message: sourceLabel,
-          child: AccountPlatformIcon(platform: platform, size: 18),
+          child: Opacity(
+            opacity: platform == null ? .62 : 1.0,
+            child: AccountPlatformIcon(
+              platform: platform,
+              size: platform == null ? 15 : 18,
+            ),
+          ),
         ),
       ],
     );
   }
 }
 
-BoxDecoration musicRowDecoration(MusicPalette p, bool hovered, bool focused) =>
-    BoxDecoration(
-      color: hovered ? p.rowHover : Colors.transparent,
-      borderRadius: actionButtonRadius,
-      border: Border.all(color: focused ? p.accent : Colors.transparent),
-    );
+BoxDecoration musicRowDecoration(
+  MusicPalette p,
+  bool hovered,
+  bool focused, {
+  bool active = false,
+  bool emphasizeCurrent = false,
+}) => active
+    ? BoxDecoration(
+        color: Color.alphaBlend(
+          p.accent.withValues(
+            alpha: emphasizeCurrent
+                ? (hovered ? (p.isDark ? .26 : .22) : (p.isDark ? .19 : .14))
+                : (hovered ? (p.isDark ? .20 : .15) : (p.isDark ? .13 : .085)),
+          ),
+          p.canvas,
+        ),
+        borderRadius: actionButtonRadius,
+        border: Border.all(
+          color: focused
+              ? p.accent
+              : p.accent.withValues(
+                  alpha: emphasizeCurrent
+                      ? (p.isDark ? .36 : .30)
+                      : (p.isDark ? .26 : .20),
+                ),
+        ),
+      )
+    : _idleMusicRowDecoration(p, hovered, focused);
+
+BoxDecoration _idleMusicRowDecoration(
+  MusicPalette p,
+  bool hovered,
+  bool focused,
+) => BoxDecoration(
+  color: hovered ? p.rowHover : Colors.transparent,
+  borderRadius: actionButtonRadius,
+  border: Border.all(color: focused ? p.accent : Colors.transparent),
+);
 
 String musicPlatformName(MusicPlatform? platform) =>
     platform?.displayName ?? '本地音乐';

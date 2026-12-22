@@ -16,6 +16,7 @@ enum DiagnosticEvent {
   frameworkError,
   unhandledError,
   actionFailed,
+  senseSelectionFailed,
   accountOperationFailed,
   accountQrFailed,
   lyricsSourceFailed,

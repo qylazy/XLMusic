@@ -216,6 +216,7 @@ void main() {
 
       await deck.playNext(songs[2]);
       await deck.playNext(songs[3]);
+      expect(deck.upcomingTrack, songs[2]);
       output.finish();
       await deck.savePlaybackState();
       expect(deck.current, songs[2]);
@@ -233,7 +234,10 @@ void main() {
       await deck.setMode(PlayMode.shuffle);
       final first = [deck.current];
       for (var i = 1; i < queue.length; i++) {
+        final expected = deck.upcomingTrack;
+        expect(deck.upcomingTrack, expected);
         await deck.step(1);
+        expect(deck.current, expected);
         first.add(deck.current);
       }
       expect(first.toSet(), queue.toSet());
@@ -397,6 +401,37 @@ void main() {
     expect(restored.position.value, const Duration(seconds: 4));
   });
 
+  test('autoplay never substitutes a neighbor or a fresh library after a missing selection', () async {
+    await deck.open(songs, 3);
+    await deck.seek(const Duration(seconds: 2));
+    await deck.savePlaybackState();
+    await File(songs[3].path).delete();
+    final after = await restartFromCheckpoint();
+    expect(after.deck.missingStartupTrack, isTrue);
+    expect(after.deck.canStartLibrary, isFalse);
+    await after.deck.resumeOnStartup();
+    expect(after.output.loads, isEmpty);
+    expect(after.deck.position.value, Duration.zero);
+    await after.deck.toggle();
+    expect(after.output.loads, [songs[4].path]);
+  });
+
+  test('a failed startup decode stays on the saved song, and explicit clearing stays empty', () async {
+    await deck.open(songs, 3);
+    await deck.savePlaybackState();
+    final after = await restartFromCheckpoint();
+    after.output.bad.add(songs[3].path);
+    await after.deck.resumeOnStartup();
+    expect(after.output.loads, [songs[3].path]);
+    expect(after.deck.current, songs[3]);
+    expect(after.deck.playing, isFalse);
+    await deck.clearQueue();
+    final cleared = await restartFromCheckpoint();
+    expect(cleared.deck.canStartLibrary, isFalse);
+    expect(cleared.deck.missingStartupTrack, isFalse);
+    expect(cleared.deck.tracks, isEmpty);
+  });
+
   test('legacy snapshots get a generation on the next save', () async {
     await snapshotFile.writeAsString(
       jsonEncode({
@@ -533,9 +568,40 @@ void main() {
     },
   );
 
+  test('skip failures is opt-in and covers cloud and local tracks', () async {
+    output.bad.add(songs.first.path);
+    await deck.open(songs, 0);
+    expect(deck.index, 0);
+    expect(deck.playing, isFalse);
+    deck.skipOnFailure = true;
+    final cloud = TransientTrack(
+      owner: Object(),
+      title: 'Cloud',
+      artist: '',
+      resolve: (_) async => throw const TransientPlaybackFailure('Unavailable'),
+    );
+    await deck.open([cloud, ...songs], 0);
+    expect(deck.current, songs[1]);
+    expect(deck.playing, isTrue);
+  });
+
+  test('immediate decoder interruptions cannot loop a failed queue', () async {
+    deck.skipOnFailure = true;
+    await deck.setMode(PlayMode.repeatAll);
+    await deck.open(songs.take(2).toList(), 0);
+    output.finish(failed: true);
+    await deck.savePlaybackState();
+    expect(deck.index, 1);
+    output.finish(failed: true);
+    await deck.savePlaybackState();
+    expect(deck.playing, isFalse);
+    expect(output.loads, hasLength(2));
+  });
+
   test(
     'invalid files report a friendly error and are skipped within a bound',
     () async {
+      deck.skipOnFailure = true;
       await deck.setMode(PlayMode.repeatAll);
       output.bad.addAll(songs.map((song) => song.path));
       final error = deck.errors.stream.first;

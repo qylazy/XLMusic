@@ -104,6 +104,11 @@ abstract interface class QrAlternateMp3StreamProvider {
   );
 }
 
+const qrStreamVersionUnavailable = AccountException(
+  AccountErrorCode.forbidden,
+  '网易云音乐当前版本不可播放，请尝试其他版本或平台',
+);
+
 const qrStreamNotAuthorized = AccountException(
   AccountErrorCode.forbidden,
   '当前账号没有这首歌曲的完整播放权限',

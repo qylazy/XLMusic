@@ -104,6 +104,42 @@ void main() {
   }
 
   testWidgets(
+    'usage dialog displays totals and per-request time, model and purpose',
+    (tester) async {
+      await open(tester, const Size(390, 600));
+      await tester.runAsync(() async {
+        await ai.save(
+          AiProvider.openai,
+          apiKey: 'test-key',
+          model: 'usage-test',
+        );
+        await ai.test(AiProvider.openai);
+      });
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('AI 请求明细'));
+      await tester.pumpAndSettle();
+      expect(find.text('连接测试'), findsOneWidget);
+      expect(find.textContaining('usage-test'), findsOneWidget);
+      expect(find.textContaining('tokens · 1 次'), findsNWidgets(2));
+      expect(
+        find.textContaining(RegExp(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('今天'));
+      await tester.pumpAndSettle();
+      expect(find.text('成功'), findsOneWidget);
+      await tester.binding.setSurfaceSize(const Size(320, 275));
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('今天'), const Offset(0, -180));
+      await tester.pumpAndSettle();
+      expect(find.text("成功").hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('关闭').last);
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
     'desktop plan and API forms have independent settings and no automatic requests',
     (tester) async {
       await open(tester, const Size(1030, 720));

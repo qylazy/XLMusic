@@ -50,6 +50,11 @@ String sourceKeyPreview(String key) => key.length <= 20
   bool legacy = true,
   bool english = false,
 }) => switch (permission) {
+  'recommend.rank' when english => (
+    'Local ranking',
+    'Sorts anonymous scores and artist groups. No access to listening records, song names, accounts or playback controls.',
+  ),
+  'recommend.rank' => ('本地推荐排序', '按临时编号、歌手分组、熟悉度和评分排序。无法读取歌名、播放历史、账号或直接控制播放。'),
   'library.metadata' when english => (
     'Selected song information',
     'Reads titles, artists and albums for songs in the selected scope. Audio and file paths stay private.',
@@ -91,6 +96,9 @@ typedef OpenPluginPlatform = void Function(
 extension _PluginPresentation on SourceInfo {
   String kind(BuildContext context) {
     if (isLegacy) return tr(context, '音源', 'Audio source');
+    if (permissions.contains('recommend.rank')) {
+      return tr(context, '智能推荐', 'Music recommender');
+    }
     if (classifier) return tr(context, '歌曲分类', 'Song classifier');
     if (platform == null) return tr(context, '功能扩展', 'Interface');
     if (contributes.isNotEmpty) {
@@ -109,6 +117,12 @@ extension _PluginPresentation on SourceInfo {
   int get hiddenCount => contributes.where((c) => c.op == 'remove').length;
 
   String features(BuildContext context) => [
+    if (permissions.contains('recommend.rank'))
+      tr(
+        context,
+        '本地推荐 · 跨平台选歌 · 智能续播',
+        'Local ranking · Cross-platform mixes · Auto-fill',
+      ),
     if (classifier)
       tr(
         context,
@@ -131,7 +145,9 @@ extension _PluginPresentation on SourceInfo {
       hasAudio
           ? tr(context, '可播放', 'Playback')
           : tr(context, '仅浏览', 'Browse only'),
-    if (contributes.isNotEmpty && !classifier)
+    if (contributes.isNotEmpty &&
+        !classifier &&
+        !permissions.contains('recommend.rank'))
       tr(
         context,
         '${contributes.length} 项界面改动',
@@ -293,24 +309,29 @@ class _SourcesSectionState extends State<SourcesSection> {
     return path == null ? null : File(path);
   }
 
-  Future<void> _install() async {
+  Future<void> _install({bool sense = false}) async {
     if (_busy || _dialogOpen) return;
     _dialogOpen = true;
     File? file;
     try {
-      file = await _pickFile();
+      if (!sense) file = await _pickFile();
     } catch (error) {
       if (mounted) message(context, error);
       return;
     } finally {
       _dialogOpen = false;
     }
-    if (file == null || !mounted) return;
+    if ((!sense && file == null) || !mounted) return;
 
     SourceInfo? info;
     setState(() => _busy = true);
     try {
-      info = await widget.store.inspect(file);
+      info = sense
+          ? await widget.store.inspectBytes(
+              (await rootBundle.load('assets/plugins/sense.xlplugin')).buffer
+                  .asUint8List(),
+            )
+          : await widget.store.inspect(file!);
     } catch (error) {
       if (mounted) message(context, error);
     } finally {
@@ -591,11 +612,142 @@ class _SourcesSectionState extends State<SourcesSection> {
                 else if (_loading && data == null)
                   const SizedBox.shrink()
                 else ...[
+                  if (!sources.any((s) => s.id == 'org.xlmusic.sense'))
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 860),
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Color.lerp(
+                                      p.panel,
+                                      p.accentSoft,
+                                      p.isDark ? .65 : .82,
+                                    )!,
+                                    Color.lerp(
+                                      p.panel,
+                                      p.accentSoft,
+                                      p.isDark ? .28 : .42,
+                                    )!,
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: p.accent.withValues(
+                                    alpha: p.isDark ? .34 : .26,
+                                  ),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: p.accent.withValues(
+                                      alpha: p.isDark ? .14 : .12,
+                                    ),
+                                    blurRadius: 18,
+                                    spreadRadius: -4,
+                                    offset: const Offset(0, 6),
+                                  ),
+                                ],
+                              ),
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: StudioWaveBackdrop(
+                                      color: p.accent,
+                                      opacity: p.isDark ? .13 : .10,
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 18,
+                                      vertical: 16,
+                                    ),
+                                    child: Row(
+                                      spacing: 14,
+                                      children: [
+                                        Container(
+                                          width: 42,
+                                          height: 42,
+                                          decoration: BoxDecoration(
+                                            color: p.accent.withValues(
+                                              alpha: p.isDark ? .20 : .18,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                            border: Border.all(
+                                              color: p.accent.withValues(
+                                                alpha: .32,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            Icons.graphic_eq_rounded,
+                                            color: p.accentInk,
+                                            size: 22,
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'XL Sense',
+                                                style: TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w700,
+                                                  letterSpacing: -0.25,
+                                                  color: p.ink,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                tr(
+                                                  context,
+                                                  '从本地和已连接的平台选歌。听歌学习与 AI 解析可单独开启。',
+                                                  'Mix local and connected music. Learning and AI are optional.',
+                                                ),
+                                                style: TextStyle(
+                                                  color: p.muted,
+                                                  fontSize: 13,
+                                                  height: 1.4,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        FilledButton(
+                                          key: const ValueKey('install-sense'),
+                                          onPressed: _busy
+                                              ? null
+                                              : () => _install(sense: true),
+                                          child: Text(
+                                            tr(context, '安装', 'Install Sense'),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   if (_lastFeedback != null) ...[
                     Align(
                       alignment: Alignment.centerLeft,
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 740),
+                        constraints: const BoxConstraints(maxWidth: 860),
                         child: _LastFetchBanner(
                           feedback: _lastFeedback!,
                           compact: compact,
@@ -626,7 +778,7 @@ class _SourcesSectionState extends State<SourcesSection> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 740),
+                        constraints: const BoxConstraints(maxWidth: 860),
                         child: _SourceCacheSummaryBar(
                           files: totalCacheFiles,
                           bytes: totalCacheBytes,
@@ -645,7 +797,7 @@ class _SourcesSectionState extends State<SourcesSection> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 740),
+                        constraints: const BoxConstraints(maxWidth: 860),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -695,7 +847,7 @@ class _SourcesSectionState extends State<SourcesSection> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 740),
+                        constraints: const BoxConstraints(maxWidth: 860),
                         child: Column(
                           children: [
                             for (final s in sources)
@@ -855,7 +1007,7 @@ class _EmbeddedSourceToolbar extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 740),
+      constraints: const BoxConstraints(maxWidth: 860),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -987,7 +1139,7 @@ class _SourceErrorBanner extends StatelessWidget {
     return Align(
       alignment: Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 740),
+        constraints: const BoxConstraints(maxWidth: 860),
         child: Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -1373,18 +1525,40 @@ class _EmptySourcesCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     return Container(
-      constraints: const BoxConstraints(maxWidth: 740),
+      constraints: const BoxConstraints(maxWidth: 860),
       padding: EdgeInsets.all(compact ? 16 : 20),
       decoration: BoxDecoration(
-        color: p.panelMuted,
-        borderRadius: BorderRadius.circular(16),
+        color: p.panel,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: p.line),
+        boxShadow: [
+          BoxShadow(
+            color: p.shadow.withValues(alpha: p.isDark ? .30 : .06),
+            blurRadius: 16,
+            spreadRadius: -4,
+            offset: const Offset(0, 5),
+          ),
+        ],
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (!compact) ...[
-            Icon(Icons.extension_outlined, color: p.accentInk, size: 24),
-            const SizedBox(width: 16),
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: p.panelMuted,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: p.line),
+              ),
+              child: Icon(
+                Icons.extension_outlined,
+                color: p.accentInk,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 14),
           ],
           Expanded(
             child: Column(
@@ -1607,6 +1781,17 @@ class _SourceModuleCardState extends State<_SourceModuleCard> {
               summary,
               style: TextStyle(fontSize: 12.5, color: p.muted, height: 1.45),
             ),
+            if (s.permissions.contains('recommend.rank') &&
+                s.enabled &&
+                s.contributes.isNotEmpty)
+              Text(
+                tr(
+                  context,
+                  '从侧栏「${s.contributes.first.label}」或歌单页开始选歌。',
+                  'Open “${s.contributes.first.label}” from the sidebar or Playlists.',
+                ),
+                style: TextStyle(fontSize: 12, color: p.muted),
+              ),
             if (s.classifier && s.enabled && s.contributes.isNotEmpty)
               Text(
                 tr(

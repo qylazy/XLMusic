@@ -7,12 +7,63 @@ import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_lyrics/xl_lyrics.dart';
 
+import 'cloud_collection_art.dart';
 import 'desktop_lyrics_protocol.dart';
 import 'lyrics_controller.dart';
 import 'playback.dart';
+import 'track_art.dart';
 
-/// The executable lives beside the macOS runner. Installing records local
-/// consent only; the signed software continues to belong to the app bundle.
+final class DesktopAppearance {
+  const DesktopAppearance({
+    this.desktop = false,
+    this.island = false,
+    this.attachToNotch = false,
+    this.locked = false,
+    this.info = true,
+    this.size = 28,
+    this.color = 0xF4E8D4,
+    this.opacity = 72,
+    this.alignment = 'left',
+  });
+  final bool desktop, island, attachToNotch, locked, info;
+  final int size, color, opacity;
+  final String alignment;
+
+  Map<String, Object> toJson() => {
+    'desktop': desktop,
+    'island': island,
+    'attachToNotch': attachToNotch,
+    'locked': locked,
+    'info': info,
+    'size': size,
+    'color': color,
+    'opacity': opacity,
+    'alignment': alignment,
+  };
+  factory DesktopAppearance.read(Map data) {
+    int number(String key, int fallback, int min, int max) =>
+        switch (data[key]) {
+          int n => n.clamp(min, max),
+          _ => fallback,
+        };
+    return DesktopAppearance(
+      desktop: data['desktop'] == true,
+      island: data['island'] == true,
+      attachToNotch: data['attachToNotch'] == true,
+      locked: data['locked'] == true,
+      info: data['info'] != false,
+      size: number('size', 28, 14, 64),
+      color: number('color', 0xf4e8d4, 0, 0xffffff),
+      opacity: number('opacity', 72, 0, 100),
+      alignment: switch (data['alignment']) {
+        'right' => 'right',
+        'center' => 'center',
+        _ => 'left',
+      },
+    );
+  }
+}
+
 final class DesktopLyricsController extends ChangeNotifier {
   DesktopLyricsController(
     Directory? root,
@@ -36,6 +87,43 @@ final class DesktopLyricsController extends ChangeNotifier {
   final LyricsController _lyrics;
   final String _helperPath;
   final _clock = Stopwatch()..start();
+
+  DesktopAppearance? _appearance;
+  DesktopAppearance get appearance =>
+      _appearance ?? DesktopAppearance(desktop: _enabled);
+  Future<void> updateAppearance({
+    bool? desktop,
+    bool? island,
+    bool? attachToNotch,
+    bool? locked,
+    bool? info,
+    int? size,
+    int? color,
+    int? opacity,
+    String? alignment,
+  }) => _configure(() async {
+    final old = appearance;
+    final next = DesktopAppearance(
+      desktop: desktop ?? old.desktop,
+      island: island ?? old.island,
+      attachToNotch: attachToNotch ?? old.attachToNotch,
+      locked: locked ?? old.locked,
+      info: info ?? old.info,
+      size: (size ?? old.size).clamp(14, 64),
+      color: color ?? old.color,
+      opacity: (opacity ?? old.opacity).clamp(0, 100),
+      alignment: alignment ?? old.alignment,
+    );
+    final on = next.desktop || next.island;
+    await _save(enabled: on, style: next);
+    _appearance = next;
+    _installed = true;
+    _enabled = on;
+    if (!on) {
+      _stop();
+      await _closing;
+    }
+  });
 
   bool _installed = false;
   bool _enabled = false;
@@ -82,6 +170,7 @@ final class DesktopLyricsController extends ChangeNotifier {
     () async {
       final settings = _settings;
       if (settings != null && await settings.exists()) await settings.delete();
+      _appearance = null;
       _installed = false;
       _loaded = true;
     },
@@ -135,8 +224,8 @@ final class DesktopLyricsController extends ChangeNotifier {
     if (settings != null && await settings.exists()) {
       final file = await settings.open();
       try {
-        final data = await file.read(129);
-        if (data.length > 128) {
+        final data = await file.read(2049);
+        if (data.length > 2048) {
           throw const FormatException('Settings too large');
         }
         final value = jsonDecode(utf8.decode(data));
@@ -147,6 +236,10 @@ final class DesktopLyricsController extends ChangeNotifier {
         }
         _installed = true;
         _enabled = value['enabled'] as bool;
+        if (value['appearance'] case final Map data) {
+          _appearance = DesktopAppearance.read(data);
+          _enabled = _enabled && (appearance.desktop || appearance.island);
+        }
       } finally {
         await file.close();
       }
@@ -154,7 +247,7 @@ final class DesktopLyricsController extends ChangeNotifier {
     _loaded = true;
   }
 
-  Future<void> _save({required bool enabled}) async {
+  Future<void> _save({required bool enabled, DesktopAppearance? style}) async {
     final file = _settings;
     if (file == null) return;
     await file.parent.create(recursive: true);
@@ -162,7 +255,11 @@ final class DesktopLyricsController extends ChangeNotifier {
     try {
       final staged = File(p.join(temporary.path, 'settings'));
       await staged.writeAsString(
-        jsonEncode({'v': 1, 'enabled': enabled}),
+        jsonEncode({
+          'v': 1,
+          'enabled': enabled,
+          if (style != null) 'appearance': style.toJson(),
+        }),
         flush: true,
       );
       await staged.rename(file.path);
@@ -208,6 +305,8 @@ final class DesktopLyricsController extends ChangeNotifier {
       await pipe.send(const {'type': 'hello'});
       if (!_live(generation) || _session != session) return;
       session.ready = true;
+      pipe.onControl = (action, position) =>
+          unawaited(_control(session, action, position));
       _heartbeat = Timer.periodic(
         const Duration(milliseconds: 125),
         (_) => _schedulePublish(),
@@ -225,6 +324,37 @@ final class DesktopLyricsController extends ChangeNotifier {
     } finally {
       _starting = false;
       _connect();
+    }
+  }
+
+  Future<void> _control(_Session session, String action, int? position) async {
+    if (!_shouldRun ||
+        _session != session ||
+        !appearance.island ||
+        _deck.current == null) {
+      return;
+    }
+    try {
+      switch (action) {
+        case 'previous':
+          await _deck.step(-1);
+        case 'next':
+          await _deck.step(1);
+        case 'toggle':
+          await _deck.toggle();
+        case 'seek':
+          if (position != null &&
+              session.track == _deck.current &&
+              position <= session.duration) {
+            await _deck.seek(Duration(milliseconds: position));
+          }
+      }
+      _schedulePublish();
+    } on Exception {
+      if (_session == session) {
+        _error = '灵动岛播放控制失败';
+        _notify();
+      }
     }
   }
 
@@ -265,7 +395,18 @@ final class DesktopLyricsController extends ChangeNotifier {
     final playing = _deck.playing;
     final now = _clock.elapsedMilliseconds;
     final elapsed = now - session.sentAt;
+    final style = _appearance;
+    // Read only already decoded-by-XL artwork sources. Never send a URL or path.
+    final artwork = style?.island == true && track != null
+        ? switch (track) {
+            TransientTrack(:final coverPlatform?, :final coverUrl?) =>
+              CloudPlaylistArt.cachedArtwork(coverPlatform, coverUrl),
+            _ => TrackArt.peekCached(track.path),
+          }
+        : null;
     final changed =
+        !identical(artwork, session.artwork) ||
+        style != session.style ||
         !session.published ||
         track != session.track ||
         (track != null &&
@@ -292,7 +433,19 @@ final class DesktopLyricsController extends ChangeNotifier {
           _lyrics.romanizationFor(line),
         ].where((text) => text.isNotEmpty).join('\n'),
       );
-      fields = snapshot.fields;
+      fields = {
+        ...snapshot.fields,
+        'showWords': display.words && _lyrics.synced,
+        'appearance': (style ?? const DesktopAppearance(desktop: true))
+            .toJson(),
+      };
+      if (artwork != null && artwork.length <= 512 * 1024) {
+        final encoded = base64Encode(artwork);
+        if (utf8.encode(jsonEncode(fields)).length + encoded.length + 128 <
+            desktopLyricsFrameLimit) {
+          fields['cover'] = encoded;
+        }
+      }
       limited = snapshot.limited;
     } else if (track != null &&
         (playing != session.playing ||
@@ -311,6 +464,8 @@ final class DesktopLyricsController extends ChangeNotifier {
       await session.pipe.send(fields);
       if (_session != session) return;
       session
+        ..artwork = artwork
+        ..style = style
         ..published = true
         ..track = track
         ..lines = lines
@@ -381,12 +536,14 @@ final class DesktopLyricsController extends ChangeNotifier {
 }
 
 final class _Session {
+  DesktopAppearance? style;
   _Session(this.pipe, this.firstFrameAt);
   final DesktopLyricsPipe pipe;
   final int firstFrameAt;
   bool ready = false;
   bool sending = false;
   bool published = false;
+  Uint8List? artwork;
   LibraryTrack? track;
   List<LyricLine>? lines;
   LyricsDisplay? display;

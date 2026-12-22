@@ -199,6 +199,7 @@ enum AccountKeychain {
 
     private func withUpdateItem<T>(_ operation: (Attributes) throws -> T) throws -> T {
       var query = AccountKeychain.query(service: "com.xinglanzhenke.xlmusic.updates",
+                                         // Stable Keychain identifier from before the GitHub rename.
                                          name: "QingyChen/XLMusic", usesDataProtection: usesDataProtection)
       if usesDataProtection {
         let context = LAContext()

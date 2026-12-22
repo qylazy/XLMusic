@@ -215,6 +215,10 @@ class CloudPlaylistArt extends StatefulWidget {
     _cachedBytes = 0;
   }
 
+  static Uint8List? cachedArtwork(MusicPlatform platform, Uri url) =>
+      _peekCache((platform: platform, url: url, highResolution: false)) ??
+      _peekCache((platform: platform, url: url, highResolution: true));
+
   static Uint8List? _peekCache(_CoverCacheKey key) {
     final hit = _cache.remove(key);
     if (hit == null) return null;
@@ -489,7 +493,7 @@ class _CloudPlaylistArtState extends State<CloudPlaylistArt> {
     late final meta = AccountPlatformMeta.of(widget.platform);
     late final tint = meta.tint(p);
     final badgeSize = (size * 0.34).clamp(16.0, 26.0);
-    final radius = BorderRadius.circular(size * 0.2);
+    final radius = albumCoverRadius(size);
     late final trackPalette = TrackPalette.of(
       widget.seed,
       brightness: p.brightness,

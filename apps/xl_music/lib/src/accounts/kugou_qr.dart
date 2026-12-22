@@ -5,6 +5,8 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:pointycastle/export.dart';
 
+import 'catalog_media.dart';
+import 'cloud_cover_url.dart';
 import 'connection.dart';
 import 'models.dart';
 import 'qr.dart';
@@ -14,9 +16,96 @@ part 'kugou_library.dart';
 
 /// KuGou's public Web client flow. The phone app handles scanning and consent.
 /// The Web account's cloud collections are read through its official website.
-final class KugouQrProvider implements QrAccountProvider {
+final class KugouQrProvider
+    with CatalogMedia
+    implements QrAccountProvider, QrDailyProvider {
   KugouQrProvider({QrTransport? transport})
     : _transport = transport ?? qrTransportFor(_hosts);
+
+  @override
+  AccountPlatform get mediaPlatform => AccountPlatform.kugou;
+  @override
+  Future<QrResponse> catalogRequest(
+    QrRequest request,
+    AccountOperation op,
+  ) async {
+    try {
+      return await _send(request, op);
+    } on AccountException catch (e) {
+      // A search or a per-track denial is not a session revocation.
+      if (e.code == AccountErrorCode.unauthorized) {
+        throw const AccountException(AccountErrorCode.forbidden, '此请求未获授权');
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<Uri> streamUri(
+    String credential,
+    String trackId,
+    AccountOperation op, {
+    int? albumId,
+    AccountItem? track,
+  }) async {
+    if (!_trackHash.hasMatch(trackId)) throw qrStreamInvalidResponse;
+    final (web, _) = await _verifiedSession(credential, op);
+    Future<Uri> resolve(int? album) async {
+      final response = await catalogRequest(
+        QrRequest(
+          Uri.https(kugouMediaHost, '/app/i/getSongInfo.php', {
+            'hash': trackId.toUpperCase(),
+            'cmd': 'playInfo',
+            if (album != null && album > 0) 'album_id': album.toString(),
+          }),
+          headers: {..._headers, 'cookie': web.cookieHeader},
+        ),
+        op,
+      );
+      return kugouGrant(response, trackId);
+    }
+
+    // Older bookmarks and queues may lack the release ID. A recording hash
+    // can refer to several releases, including an obsolete default release.
+    try {
+      return await resolve(albumId);
+    } on AccountException catch (failure) {
+      if (failure != qrStreamNotAuthorized &&
+          failure != qrStreamAddressMissing) {
+        rethrow;
+      }
+      op.check();
+      if (albumId != null && albumId > 0) {
+        try {
+          return await resolve(null);
+        } on AccountException catch (error) {
+          if (error != qrStreamNotAuthorized &&
+              error != qrStreamAddressMissing) {
+            rethrow;
+          }
+        }
+      }
+      if (track == null || track.id.toLowerCase() != trackId.toLowerCase()) {
+        rethrow;
+      }
+      final query = '${track.name.trim()} ${track.subtitle.trim()}'.trim();
+      if (track.name.trim().isEmpty ||
+          query.length > 128 ||
+          RegExp(r'[\\/\x00-\x1f]').hasMatch(query)) {
+        rethrow;
+      }
+      // Consult only KuGou's own public catalog. Never substitute a cover,
+      // alternate recording or another account for the requested track.
+      final page = await searchTracks(null, query, 0, 10, op);
+      op.check();
+      final current = page.items
+          .where((row) => row.id == trackId.toLowerCase())
+          .firstOrNull
+          ?.kugouAlbumId;
+      if (current == null || current == albumId) rethrow;
+      return resolve(current);
+    }
+  }
 
   final QrTransport _transport;
 
@@ -141,7 +230,21 @@ final class KugouQrProvider implements QrAccountProvider {
     }
     op.qrStage = QrStage.session;
     final (web, mid) = await _verifiedSession(credential, op);
-    final (lists, latest) = await _library(web, mid, op);
+    if (playlistId != null && playlistId.startsWith('cloud:')) {
+      return _cloudPage(web, mid, op, playlistId, offset, limit);
+    }
+    final List<AccountItem> lists;
+    final _KugouWebSession latest;
+    try {
+      (lists, latest) = await _library(web, mid, op);
+    } on AccountException catch (e) {
+      if (playlistId != null ||
+          e != _libraryPageInsteadOfData ||
+          op.providerError != 302) {
+        rethrow;
+      }
+      return _cloudPage(web, mid, op, null, offset, limit);
+    }
     if (playlistId == null) return _page(lists, offset, limit);
     if (!lists.any((item) => item.id == playlistId)) {
       throw const AccountException(
@@ -151,6 +254,161 @@ final class KugouQrProvider implements QrAccountProvider {
     }
     final (songs, _) = await _library(latest, mid, op, playlistId: playlistId);
     return _page(songs, offset, limit);
+  }
+
+  // Never follow a website redirect. Use a fixed HTTPS service after the
+  // account exchange, without forwarding the browser cookie or location.
+  Future<List<Object?>> _gateway(
+    _KugouWebSession web,
+    String mid,
+    AccountOperation op,
+    String path,
+    Map<String, String> params, {
+    String? router,
+    Map<String, Object?>? body,
+  }) async {
+    final QrResponse response;
+    try {
+      response = await _signed(
+        _gatewayHost,
+        path,
+        {
+          ..._webParameters(mid, DateTime.now().millisecondsSinceEpoch ~/ 1000),
+          'userid': web.uid,
+          'token': web.token,
+          ...params,
+        },
+        op,
+        headers: router == null
+            ? null
+            : {'x-router': router, 'content-type': 'application/json'},
+        payload: body == null ? null : jsonEncode(body),
+      );
+    } on AccountException catch (e) {
+      if (e.code != AccountErrorCode.unauthorized) rethrow;
+      throw const AccountException(AccountErrorCode.forbidden, '酷狗未授权读取此内容');
+    }
+    final envelope = _map(_json(response));
+    _acceptEnvelope(envelope, op);
+    final data = envelope['data'];
+    for (final fields in [envelope, if (data is Map<String, Object?>) data]) {
+      for (final key in ['userid', 'user_id', 'userId']) {
+        if (fields.containsKey(key) && _id(fields[key]) != web.uid) {
+          throw invalidAccountResponse;
+        }
+      }
+    }
+    if (data is List<Object?>) return data;
+    final fields = _map(data);
+    return _items(
+      fields['info'] ??
+          fields['list'] ??
+          fields['songs'] ??
+          fields['song_list'] ??
+          fields['songlist'],
+    );
+  }
+
+  Future<AccountPage> _cloudPage(
+    _KugouWebSession web,
+    String mid,
+    AccountOperation op,
+    String? id,
+    int offset,
+    int limit,
+  ) async {
+    op.qrStage = QrStage.libraryGateway;
+    const size = 30;
+    final page = id == null
+        ? offset ~/ size + 1
+        : int.tryParse(id.split(':').elementAt(1));
+    if (page == null || page < 1 || page > 10000) throw invalidAccountResponse;
+    final rows = await _gateway(
+      web,
+      mid,
+      op,
+      '/v7/get_all_list',
+      {'plat': '1'},
+      router: 'cloudlist.service.kugou.com',
+      body: {
+        'userid': int.parse(web.uid),
+        'token': web.token,
+        'total_ver': 979,
+        'type': 2,
+        'page': page,
+        'pagesize': size,
+      },
+    );
+    final lists = <AccountItem>[];
+    for (final value in rows) {
+      final row = _map(value);
+      final key = _opaqueId(
+        row['global_collection_id'] ?? row['globalCollectionId'],
+      );
+      if (key == null) continue;
+      lists.add(
+        AccountItem(
+          'cloud:$page:$key',
+          _name(row['name'] ?? row['list_name'] ?? row['listName']),
+          '',
+        ),
+      );
+    }
+    if (rows.isNotEmpty && lists.isEmpty) throw invalidAccountResponse;
+    if (id == null) {
+      final start = offset % size;
+      final items = lists.skip(start).take(limit).toList();
+      return AccountPage(
+        items,
+        start + items.length < lists.length
+            ? offset + items.length
+            : rows.length >= size
+            ? page * size
+            : null,
+      );
+    }
+    if (!lists.any((item) => item.id == id)) {
+      throw const AccountException(AccountErrorCode.notFound, '请刷新酷狗歌单后再试');
+    }
+    op.qrStage = QrStage.libraryTracks;
+    final songs = await _gateway(
+      web,
+      mid,
+      op,
+      '/pubsongs/v2/get_other_list_file_nofilt',
+      {
+        'area_code': '1',
+        'begin_idx': '$offset',
+        'plat': '1',
+        'type': '1',
+        'mode': '1',
+        'personal_switch': '1',
+        'pagesize': '$limit',
+        'global_collection_id': id.substring('cloud:$page:'.length),
+      },
+    );
+    return AccountPage(
+      songs.take(limit).map(_song),
+      songs.length >= limit ? offset + limit : null,
+    );
+  }
+
+  @override
+  Future<AccountPage> daily(
+    String credential,
+    int offset,
+    int limit,
+    AccountOperation op,
+  ) async {
+    if (offset < 0 || limit < 1) throw invalidAccountResponse;
+    op.qrStage = QrStage.session;
+    final (web, mid) = await _verifiedSession(credential, op);
+    op.qrStage = QrStage.libraryDaily;
+    final songs = await _gateway(web, mid, op, '/everyday_song_recommend', {
+      'platform': 'ios',
+    }, router: 'everydayrec.service.kugou.com');
+    final page = _page(songs.map(_song).toList(), offset, limit);
+    return AccountPage(page.items, page.nextOffset, personalized: true);
   }
 
   Future<(_KugouWebSession, String)> _verifiedSession(
@@ -293,6 +551,7 @@ final class KugouQrProvider implements QrAccountProvider {
     Map<String, String> parameters,
     AccountOperation op, {
     Map<String, String>? headers,
+    String? payload,
   }) {
     // This constant is the signing prefix published by KuGou's Web JS.
     const salt = 'NVPh5oo715z5DIWAeQlhMDsWXXQV4hwt';
@@ -301,6 +560,7 @@ final class KugouQrProvider implements QrAccountProvider {
     for (final key in sorted) {
       plain.write('$key=${parameters[key]}');
     }
+    if (payload != null) plain.write(payload);
     plain.write(salt);
     return _send(
       QrRequest(
@@ -313,7 +573,7 @@ final class KugouQrProvider implements QrAccountProvider {
         }),
         method: headers == null ? 'GET' : 'POST',
         headers: {..._headers, ...?headers},
-        body: headers == null ? null : const [],
+        body: headers == null ? null : utf8.encode(payload ?? ''),
       ),
       op,
     );
@@ -524,7 +784,15 @@ String _decodeWebName(String raw) {
 const _loginHost = 'login-user.kugou.com';
 const _sessionHost = 'loginservice.kugou.com';
 const _libraryHost = 'www.kugou.com';
-const _hosts = [_loginHost, _sessionHost, _libraryHost];
+const _gatewayHost = 'gateway.kugou.com';
+const _hosts = [
+  _loginHost,
+  _sessionHost,
+  _libraryHost,
+  _gatewayHost,
+  kugouSearchHost,
+  kugouMediaHost,
+];
 const _qrHost = 'h5.kugou.com';
 const _qrPath = '/apps/loginQRCode/html/index.html';
 const _appId = '1014'; // KuGou's public Web client protocol selector.

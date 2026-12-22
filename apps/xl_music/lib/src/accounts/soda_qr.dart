@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'catalog_media.dart';
 import 'connection.dart';
 import 'models.dart';
 import 'qr.dart';
@@ -8,15 +10,98 @@ import 'qr_http.dart';
 import 'soda_library.dart';
 
 final class SodaQrProvider
+    with CatalogMedia
     implements
         QrAccountProvider,
         QrLikesProvider,
         QrRecommendationsProvider,
         QrLibraryCache {
-  SodaQrProvider({QrTransport? transport})
+  SodaQrProvider({QrTransport? transport, this._root})
     : _transport = transport ?? qrTransportFor(_hosts);
 
+  @override
+  AccountPlatform get mediaPlatform => AccountPlatform.soda;
+  @override
+  Future<QrResponse> catalogRequest(
+    QrRequest request,
+    AccountOperation op,
+  ) async {
+    try {
+      return await _send(request, op);
+    } on AccountException catch (e) {
+      // A search or a per-track denial is not a session revocation.
+      if (e.code == AccountErrorCode.unauthorized) {
+        throw const AccountException(AccountErrorCode.forbidden, '此请求未获授权');
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<Uri> streamUri(
+    String credential,
+    String trackId,
+    AccountOperation op,
+  ) async {
+    if (!_idPattern.hasMatch(trackId)) throw qrStreamInvalidResponse;
+    final (_, cookies) = await _verifyCredential(credential, op);
+    final response = await catalogRequest(
+      QrRequest(
+        Uri.https(_host, '/luna/pc/track_v2', {
+          'track_id': trackId,
+          'media_type': 'track',
+          'aid': _aid,
+          'device_platform': 'web',
+          'channel': 'pc_web',
+        }),
+        headers: {'cookie': _cookieHeader(cookies)},
+      ),
+      op,
+    );
+    return sodaGrant(response, trackId);
+  }
+
   final QrTransport _transport;
+  final Directory? _root;
+  Future<Map<String, String>>? _identity;
+  bool _retryWithWebParams = false;
+
+  // Per-install identifiers scoped to the two Passport routes only.
+  // Never use hardware identifiers or store the challenge or cookies here.
+  Future<Map<String, String>> _installation() async {
+    final random = Random.secure();
+    String digits(int length) => List.generate(
+      length,
+      (i) => i == 0 ? 1 + random.nextInt(9) : random.nextInt(10),
+    ).join();
+    var device = digits(16), install = digits(15);
+    if (_root case final dir?) {
+      final file = File('${dir.path}/soda-installation.txt');
+      await dir.create(recursive: true);
+      final type = await FileSystemEntity.type(file.path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        await file.create(exclusive: true);
+        await file.writeAsString('$device:$install', flush: true);
+      } else {
+        if (type != FileSystemEntityType.file || await file.length() != 32) {
+          throw invalidAccountResponse;
+        }
+        final value = await file.readAsString();
+        if (!RegExp(r'^[0-9]{16}:[0-9]{15}$').hasMatch(value)) {
+          throw invalidAccountResponse;
+        }
+        device = value.substring(0, 16);
+        install = value.substring(17);
+      }
+    }
+    return {
+      'device_id': device,
+      'did': device,
+      'install_id': install,
+      'iid': install,
+    };
+  }
+
   final _library = SodaLibraryPagination();
 
   @override
@@ -34,8 +119,18 @@ final class SodaQrProvider
     if (!methods.containsKey(method)) {
       throw const AccountException(AccountErrorCode.invalidInput, '汽水扫码方式无效');
     }
+    final identity = await (_identity ??= _installation());
+    // Only a fresh user-initiated challenge can change the request format.
+    // Never replay a rejected token or exchange credentials across flows.
+    final web = _retryWithWebParams;
+    op.check();
     final response = await _send(
-      QrRequest(Uri.https(_host, _startPath, {..._passport, ..._flow})),
+      QrRequest(
+        Uri.https(_host, _startPath, {
+          if (web) ..._webPassport else ...{..._passport, ...identity},
+          ..._flow,
+        }),
+      ),
       op,
     );
     final (data, code) = _passportData(response, op);
@@ -62,6 +157,9 @@ final class SodaQrProvider
       token,
       _lifetime(data['expire_time']),
       _passportFlag(data['is_frontier']) == true,
+      web
+          ? {..._webPassport, 'iid': identity['iid']!}
+          : {..._passport, ...identity},
     );
     _updatePassportCookies(session, response, _startPath);
     return QrChallenge(
@@ -91,10 +189,11 @@ final class SodaQrProvider
     try {
       final response = await _send(
         QrRequest(
-          Uri.https(_host, _pollPath, _passport),
+          Uri.https(_host, _pollPath, session.pollParams),
           method: 'POST',
           headers: {
             'content-type': 'application/x-www-form-urlencoded',
+            'x-tt-passport-csrf-token': ?session.cookies['passport_csrf_token'],
             if (session.cookies.isNotEmpty)
               HttpHeaders.cookieHeader: _cookieHeader(session.cookies),
           },
@@ -184,6 +283,7 @@ final class SodaQrProvider
           // Passport can identify a Douyin user; only Luna /me supplies
           // the library owner ID. Restore must match this exact ID.
           final profile = await _confirmedProfile(cookies, op);
+          _retryWithWebParams = false;
           return QrPoll(
             QrPhase.confirmed,
             credential: _encode(profile.id, cookies),
@@ -196,6 +296,9 @@ final class SodaQrProvider
           );
       }
     } on AccountException catch (error) {
+      if (session.terminal == null && op.providerError == 2156) {
+        _retryWithWebParams = session.pollParams.containsKey('device_id');
+      }
       if (session.terminal == null &&
           error.code != AccountErrorCode.network &&
           error.code != AccountErrorCode.timeout &&
@@ -549,6 +652,7 @@ final class _SodaChallenge {
     this.token,
     this.ttl,
     this.frontier,
+    this.pollParams,
   );
 
   final SodaQrProvider owner;
@@ -556,6 +660,7 @@ final class _SodaChallenge {
   final String token;
   final Duration ttl;
   final bool frontier;
+  final Map<String, String> pollParams;
   final cookies = <String, String>{};
   final clock = Stopwatch()..start();
   bool polling = false;
@@ -585,7 +690,7 @@ final class _SodaChallenge {
 }
 
 const _host = 'api.qishui.com';
-const _hosts = [_host];
+const _hosts = [_host, sodaSearchHost];
 const _origin = 'https://$_host';
 const _aid = '386088';
 const _startPath = '/passport/web/get_qrcode/';
@@ -593,14 +698,22 @@ const _pollPath = '/passport/web/check_qrconnect/';
 const _mePath = '/luna/pc/me';
 const _sessionNames = ['sessionid', 'sessionid_ss'];
 const _passportCookies = ['passport_csrf_token', 'passport_csrf_token_default'];
+const _pollCookies = [..._passportCookies, 'reg-store-region'];
 const _scanHost = 'bff-pc.qishui.com';
 const _scanPath = '/ucenter_web/app/sdk-next';
 const _scanPage = 'https://$_scanHost$_scanPath';
-const _passport = {
+const _webPassport = {
   'aid': _aid,
   'passport_jssdk_version': '2.4.13',
   'passport_jssdk_type': 'normal',
   'is_from_ttaccountsdk': '1',
+};
+const _passport = {
+  ..._webPassport,
+  'is_from_iesaccountsaas': '1',
+  'account_sdk_source_info': '00',
+  'p_zt': '3.3.5',
+  'p_bd': '1.0.0.41',
   'device_platform': 'PC',
   'account_sdk_source': 'web',
   'language': 'zh',
@@ -760,6 +873,14 @@ bool _hasSessionHeader(QrResponse response) =>
   final data = json['data'];
   final outerCode = _integer(json['error_code'] ?? 0);
   op.providerError = outerCode;
+  if (outerCode == 2156 ||
+      (data is Map<String, Object?> && _integer(data['error_code']) == 2156)) {
+    op.providerError = 2156;
+    throw const AccountException(
+      AccountErrorCode.forbidden,
+      '汽水未接受本次授权（2156）。请重新取码，用已登录的抖音 App 扫描新码并确认。',
+    );
+  }
   if (data is! Map<String, Object?>) {
     if (outerCode == 7) throw _rateLimited;
     if (outerCode == 2046) throw _verification;
@@ -854,7 +975,7 @@ void _updatePassportCookies(
   QrResponse response,
   String sourcePath,
 ) {
-  for (final name in _passportCookies) {
+  for (final name in _pollCookies) {
     final result = _responseCookie(response, name, sourcePath, _pollPath);
     if (result.value case final value?) {
       session.cookies[name] = value;

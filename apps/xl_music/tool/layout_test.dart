@@ -19,6 +19,7 @@ import 'package:xl_music/src/playback.dart';
 import 'package:xl_music/src/plugin_hub.dart';
 import 'package:xl_music/src/queue_page.dart';
 import 'package:xl_music/src/sources.dart';
+import 'package:xl_music/src/theme_switcher.dart';
 
 class _Catalog implements Library {
   final tracks = <LibraryTrack>[];
@@ -216,7 +217,10 @@ void main() {
       Future<void> choose(String label) async {
         await tester.tap(find.byKey(const ValueKey('nav-settings')));
         await tester.pumpAndSettle();
-        final choice = find.text(label);
+        final choice = find.descendant(
+          of: find.byType(AppearanceSegmentedControl),
+          matching: find.text(label),
+        );
         expect(choice, findsOneWidget);
         await tester.ensureVisible(choice);
         await tester.pumpAndSettle();
@@ -270,11 +274,12 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       Future<void> openNav(String label) async {
-        if (label == '插件中心' || label == '关于与更新') {
+        if (label == '关于与更新') {
           await tester.tap(find.byKey(const ValueKey('nav-settings')));
           await tester.pumpAndSettle();
         }
         final target = switch (label) {
+          '插件中心' => find.byKey(const ValueKey('nav-plugins')),
           '歌词' => find.byTooltip('查看歌词'),
           '播放队列' => find.byTooltip('打开播放队列'),
           _ => find.text(label),

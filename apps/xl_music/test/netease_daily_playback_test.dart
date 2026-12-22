@@ -141,6 +141,9 @@ void main() {
           ]);
           return _json({
             'code': 200,
+            'privileges': [
+              {'id': 103, 'st': -200, 'pl': 0},
+            ],
             'songs': [
               _song(103),
               _song(102, cover: 'https://p1.music.126.net/fixture=/201234.jpg'),
@@ -218,6 +221,20 @@ void main() {
       expect(writes, ['add', 'del']);
     },
   );
+
+  test('unavailable recording stops before requesting an audio URL', () async {
+    final paths = <String>[];
+    final provider = _playbackProvider(
+      _stream,
+      privilegeChanges: {'st': -200, 'pl': 0, 'plLevel': 'none'},
+      paths: paths,
+    );
+    await expectLater(
+      provider.streamUri(_credential, '84', AccountOperation()),
+      throwsA(same(qrStreamVersionUnavailable)),
+    );
+    expect(paths, _playbackPaths.take(2));
+  });
 
   test('uses the authorized official standard stream with HTTPS', () async {
     for (final scheme in ['https', 'http']) {

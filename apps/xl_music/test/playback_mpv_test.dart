@@ -115,6 +115,7 @@ void main() {
     await _silentWav(songs.first.path);
     await File(songs[1].path).writeAsString('invalid audio');
     await _silentWav(songs.last.path);
+    deck.skipOnFailure = true;
     final error = deck.errors.stream.first;
     await deck.open(songs, 0);
     await _waitFor(

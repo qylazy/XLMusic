@@ -20,6 +20,34 @@ Widget _screen(Widget body, {bool reduced = false}) => MaterialApp(
 );
 
 void main() {
+  testWidgets('macOS keeps dark pages black and light pages tinted', (
+    tester,
+  ) async {
+    for (final brightness in [Brightness.dark, Brightness.light]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(brightness),
+          theme: musicTheme(brightness),
+          home: Builder(
+            builder: (context) {
+              expect(
+                AmbientAura.showPageBackground(context),
+                brightness == Brightness.light,
+              );
+              if (brightness == Brightness.dark) {
+                expect(
+                  Theme.of(context).scaffoldBackgroundColor,
+                  const Color(0xff000000),
+                );
+              }
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   for (final reduced in [false, true]) {
     testWidgets(
       'rapid navigation keeps only the new pane interactive, reduced=$reduced',

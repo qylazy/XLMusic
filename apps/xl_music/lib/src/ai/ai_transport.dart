@@ -2,12 +2,23 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../source_system_proxy.dart';
 import 'ai_provider.dart';
 
 typedef AiTransport = Future<AiReply> Function(AiRequest request);
 
 class AiRequest {
-  const AiRequest(this.uri, {this.body, this.headers = const {}});
+  const AiRequest(
+    this.uri, {
+    this.body,
+    this.headers = const {},
+    this.onEvent,
+    this.onConnectionAttempt,
+  });
+
+  /// Positive values are connection attempts. Zero means the socket opened.
+  final void Function(int)? onConnectionAttempt;
+  final void Function(String data)? onEvent;
   final Uri uri;
   final String? body;
   final Map<String, String> headers;
@@ -73,6 +84,7 @@ final class AiOperation {
   Future<AiReply> send(
     AiRequest request, {
     Duration timeout = const Duration(seconds: 30),
+    Duration? idleTimeout,
   }) async {
     check();
     final uri = request.uri;
@@ -84,8 +96,13 @@ final class AiOperation {
       throw AiException.invalidEndpoint;
     }
     try {
-      final reply = await waitFor((_transport ?? _send)(request))
-          .timeout(timeout);
+      final response = _transport?.call(request) ?? _send(request, idleTimeout);
+      final reply = await waitFor(response).timeout(
+        timeout,
+        onTimeout: () => throw idleTimeout == null
+            ? AiException.timeout
+            : AiException.generationTimeout,
+      );
       check();
       if (reply.status >= 300 && reply.status < 400) throw AiException.redirect;
       if (utf8.encode(reply.body).length > _maxBytes) {
@@ -94,6 +111,9 @@ final class AiOperation {
       return reply;
     } on AiException {
       rethrow;
+    } on HandshakeException {
+      check();
+      throw AiException.handshake;
     } on TimeoutException {
       throw AiException.timeout;
     } on FormatException {
@@ -107,11 +127,46 @@ final class AiOperation {
     }
   }
 
-  Future<AiReply> _send(AiRequest request) async {
-    final client = _client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
-    if (isLoopback(request.uri)) client.findProxy = (_) => 'DIRECT';
-    final out = await client.openUrl(request.method, request.uri);
+  Future<AiReply> _send(AiRequest request, Duration? idleTimeout) async {
+    // Only retry opening the connection. Never replay a submitted POST.
+    final uri = request.uri;
+    final local = isLoopback(uri);
+    final port = !local && HttpClient.findProxyFromEnvironment(uri) == 'DIRECT'
+        ? macSystemConnectPort(uri)
+        : null;
+    late HttpClientRequest out;
+    for (var attempt = 0; ; attempt++) {
+      request.onConnectionAttempt?.call(attempt + 1);
+      check();
+      final client = _client = HttpClient()
+        ..connectionTimeout = Duration(seconds: idleTimeout == null ? 10 : 25);
+      if (local) {
+        client.findProxy = (_) => 'DIRECT';
+      } else if (port != null) {
+        client.findProxy = (_) => 'PROXY 127.0.0.1:$port';
+      }
+      try {
+        out = await client.openUrl(request.method, uri);
+        if (_client != client) throw AiException.cancelled;
+        break;
+      } on IOException catch (e) {
+        check();
+        if (local ||
+            attempt >= 2 ||
+            _client != client ||
+            (e is! SocketException && e is! HandshakeException)) {
+          rethrow;
+        }
+        client.close(force: true);
+        await waitFor(
+          Future<void>.delayed(Duration(milliseconds: 500 << attempt)),
+        );
+        check();
+        if (_client != client) throw AiException.cancelled;
+      }
+    }
+    check();
+    request.onConnectionAttempt?.call(0);
     check();
     out.followRedirects = false;
     out.persistentConnection = false;
@@ -121,13 +176,30 @@ final class AiOperation {
       out.contentLength = bytes.length;
       out.add(bytes);
     }
-    final input = await out.close();
+    final headers = out.close();
+    final input = idleTimeout == null
+        ? await headers
+        : await headers.timeout(
+            idleTimeout,
+            onTimeout: () => throw AiException.firstResponseTimeout,
+          );
     if (input.statusCode >= 300 && input.statusCode < 400) {
       throw AiException.redirect;
     }
     if (input.contentLength > _maxBytes) throw AiException.invalidResponse;
     var received = 0;
-    final bounded = input
+    // A slow but active stream must not hit the old one-minute request timer.
+    final body = idleTimeout == null
+        ? input
+        : input.timeout(
+            idleTimeout,
+            onTimeout: (sink) => sink.addError(
+              received == 0
+                  ? AiException.firstResponseTimeout
+                  : AiException.streamIdle,
+            ),
+          );
+    final bounded = body
         .map((chunk) {
           check();
           received += chunk.length;
@@ -138,12 +210,20 @@ final class AiOperation {
     if (input.headers.contentType?.mimeType == 'text/event-stream') {
       final buffer = StringBuffer();
       var terminal = false;
+      final fields = <String>[];
       await for (final line in bounded.transform(const LineSplitter())) {
         buffer.writeln(line);
         if (line.startsWith('data:')) {
+          if (request.onEvent != null && input.statusCode == 200) {
+            fields.add(line.substring(5).trimLeft());
+          }
           terminal = RegExp(
             r'"type"\s*:\s*"(response\.(?:completed|failed|incomplete)|error)"',
           ).hasMatch(line);
+        }
+        if (line.isEmpty && fields.isNotEmpty) {
+          request.onEvent!(fields.join('\n'));
+          fields.clear();
         }
         if (terminal && line.isEmpty) break;
       }

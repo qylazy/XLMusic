@@ -117,15 +117,22 @@ verify_app() {
   [[ "$bundle_id" == com.xinglanzhenke.xlMusic && "$executable" == XLMusic && "$package_type" == APPL ]] \
     || fail "Unexpected bundle identifier, executable or package type in $info"
 
-  data_path=$(find "$app" \( -iname '*.sqlite*' -o -iname '*.db' -o -iname '*.db-wal' \
+  # Only the shipped XL Sense asset belongs in a release. Keep rejecting
+  # user-installed plugins, including copies of Sense at any other path.
+  local sense="$app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/plugins/sense.xlplugin"
+  [[ -f "$sense" && ! -L "$sense" ]] && cmp -s "$root/apps/xl_music/assets/plugins/sense.xlplugin" "$sense" \
+    || fail 'Missing or unexpected XL Sense plugin'
+  find "$app" \( -iname '*.sqlite*' -o -iname '*.db' -o -iname '*.db-wal' \
     -o -iname '*.db-shm' -o -iname '*.db-journal' -o -iname '*.xlplugin*' \
     -o -iname 'appearance.txt' -o -iname 'collections.json' -o -iname 'playback.json' \
     -o -iname 'desktop-lyrics-v1.json' \
     -o -iname 'com.xinglanzhenke.xlmusic.plist' \
     -o \( -type d \( -iname 'Application Support' -o -iname 'Containers' -o -iname 'sources' \
       -o -iname 'source-cache' -o -iname 'source-state' -o -iname 'lyrics' -o -iname 'imports' \
-      -o -iname 'accounts-v1' -o -iname 'ai-connections-v1' \) \) \) -print -quit)
-  [[ -z "$data_path" ]] || fail "Found user data in the app bundle at $data_path"
+      -o -iname 'accounts-v1' -o -iname 'ai-connections-v1' \) \) \) -print0 > "$work/data-files"
+  while IFS= read -r -d '' data_path; do
+    [[ "$data_path" == "$sense" ]] || fail "Found user data in the app bundle at $data_path"
+  done < "$work/data-files"
 
   for helper in XLMusic xl-source-worker xl-lyrics-desktop; do
     binary="$executables/$helper"

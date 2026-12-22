@@ -66,8 +66,8 @@ class AppearanceSegmentedControl extends StatelessWidget {
               return Stack(
                 children: [
                   AnimatedAlign(
-                    duration: Motion.duration(context, Motion.normal),
-                    curve: Motion.easeOut,
+                    duration: Motion.duration(context, Motion.page),
+                    curve: Motion.emphasized,
                     alignment: Alignment(alignX, 0),
                     child: Container(
                       width: segmentWidth,
@@ -76,14 +76,16 @@ class AppearanceSegmentedControl extends StatelessWidget {
                         color: p.panel,
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: p.isDark
-                              ? p.lineStrong.withValues(alpha: .8)
-                              : p.line.withValues(alpha: .85),
+                          color: p.accent.withValues(
+                            alpha: p.isDark ? .30 : .22,
+                          ),
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: p.shadow,
-                            blurRadius: 8,
+                            color: p.isDark
+                                ? p.accent.withValues(alpha: .10)
+                                : p.shadow.withValues(alpha: .12),
+                            blurRadius: 10,
                             offset: const Offset(0, 2),
                           ),
                         ],
@@ -150,6 +152,13 @@ class _SegmentTileState extends State<_SegmentTile> {
         ? p.ink
         : p.muted;
 
+    final reduced = Motion.reduced(context);
+    final glyph = AnimatedScale(
+      scale: selected && !reduced ? 1.12 : 1.0,
+      duration: Motion.duration(context, Motion.normal),
+      curve: selected ? Motion.spring : Motion.easeOut,
+      child: Icon(widget.icon, size: 15.5, color: fg),
+    );
     return Tooltip(
       message: widget.label,
       child: Semantics(
@@ -165,7 +174,7 @@ class _SegmentTileState extends State<_SegmentTile> {
                 ? Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(widget.icon, size: 15, color: fg),
+                      glyph,
                       const SizedBox(height: 2),
                       Text(
                         widget.label,
@@ -188,7 +197,7 @@ class _SegmentTileState extends State<_SegmentTile> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(widget.icon, size: 15, color: fg),
+                        glyph,
                         const SizedBox(width: 5),
                         Flexible(
                           child: Text(

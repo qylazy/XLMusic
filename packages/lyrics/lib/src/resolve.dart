@@ -9,9 +9,9 @@ typedef ResolvedLyrics = ({
   LyricTimeline timeline,
 });
 
-// 6: QQ QRC and Kugou KRC now produce word timings, so cached line-only
-// picks from earlier revisions must be checked again.
-const lyricMatchRevision = 6;
+// Recheck automatic picks made with unconditional source priority.
+const lyricMatchRevision = 8;
+const _sourcePreferenceMargin = 5;
 
 /// Compare verified recordings across sources before falling back to metadata
 /// score. Within each source, bound how much work a single track can start.
@@ -38,6 +38,7 @@ Future<ResolvedLyrics?> resolveLyrics(
     preferredSource: preferredSource,
   );
 
+  final translatedVersions = <ResolvedLyrics>[];
   Future<ResolvedLyrics?> bestOf(
     Iterable<MapEntry<LyricSource, List<LyricMatch>>> groups, {
     required bool verified,
@@ -79,6 +80,12 @@ Future<ResolvedLyrics?> resolveLyrics(
           final timeline = LyricTimeline.parse(payload, durationMs: durationMs);
           if (!timeline.usable) continue;
           final result = (match: match, payload: payload, timeline: timeline);
+          if (verified &&
+              timeline.synced &&
+              timeline.safeForAuto(durationMs) &&
+              timeline.lines.any((line) => line.translation.isNotEmpty)) {
+            translatedVersions.add(result);
+          }
           loaded++;
           onFetched?.call(result);
           if (best == null || prefers(result, best)) best = result;
@@ -95,7 +102,7 @@ Future<ResolvedLyrics?> resolveLyrics(
 
   final verified = await bestOf(bySource.entries, verified: true);
   if (verified != null && verified.timeline.safeForAuto(durationMs)) {
-    return verified;
+    return _supplement(verified, translatedVersions, durationMs);
   }
   final fallback = await bestOf(bySource.entries, verified: false);
   if (fallback != null && (verified == null || prefers(fallback, verified))) {
@@ -103,6 +110,88 @@ Future<ResolvedLyrics?> resolveLyrics(
   }
   return verified;
 }
+
+final _nonLetters = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
+
+// Retain the winning word clock. Only borrow Chinese lines from verified
+// recordings when both the original text and the timestamp agree.
+ResolvedLyrics _supplement(
+  ResolvedLyrics best,
+  List<ResolvedLyrics> versions,
+  int durationMs,
+) {
+  if (!best.timeline.synced || versions.isEmpty) return best;
+  final source = best.match.candidate.source;
+  versions.sort((a, b) {
+    final sameA = a.match.candidate.source == source;
+    final sameB = b.match.candidate.source == source;
+    if (sameA != sameB) return sameA ? -1 : 1;
+    final score = b.match.score.compareTo(a.match.score);
+    if (score != 0) return score;
+    return a.match.candidate.id.compareTo(b.match.candidate.id);
+  });
+  String key(String text) => text.toLowerCase().replaceAll(_nonLetters, '');
+  final chinese = RegExp(r'[\u3400-\u9fff]');
+  final lines = best.timeline.lines;
+  final translated = [for (final line in lines) line.translation];
+  final originals = [for (final line in lines) key(line.text)];
+  var changed = false;
+  for (final version in versions) {
+    if (version.payload == best.payload) continue;
+    for (final donor in version.timeline.lines) {
+      if (!chinese.hasMatch(donor.translation) ||
+          donor.translations.isNotEmpty) {
+        continue;
+      }
+      final i = best.timeline.activeIndex(Duration(milliseconds: donor.timeMs));
+      final original = key(donor.text);
+      if (original.isEmpty || original == key(donor.translation)) continue;
+      int? nearest;
+      var distance = 501;
+      for (var j = i < 0 ? 0 : i; j <= i + 1 && j < lines.length; j++) {
+        final delta = (lines[j].timeMs - donor.timeMs).abs();
+        if (delta < distance && originals[j] == original) {
+          nearest = j;
+          distance = delta;
+        }
+      }
+      if (nearest == null ||
+          translated[nearest].isNotEmpty ||
+          lines[nearest].translations.isNotEmpty) {
+        continue;
+      }
+      translated[nearest] = donor.translation;
+      changed = true;
+    }
+  }
+  if (!changed) return best;
+  // Parsed times already include the main LRC offset.
+  final sidecar = StringBuffer('[offset:0]');
+  for (final (i, line) in lines.indexed) {
+    if (translated[i].isEmpty) continue;
+    final ms = line.timeMs;
+    sidecar.write(
+      '\n[${ms ~/ 60000}:${(ms ~/ 1000 % 60).toString().padLeft(2, '0')}.${(ms % 1000).toString().padLeft(3, '0')}]${translated[i]}',
+    );
+  }
+  final p = best.payload;
+  final payload = LyricPayload(
+    text: p.text,
+    translation: sidecar.toString(),
+    translations: p.translations,
+    romanization: p.romanization,
+    wordTimings: p.wordTimings,
+  );
+  final timeline = LyricTimeline.parse(payload, durationMs: durationMs);
+  if (_translatedCount(timeline) <= _translatedCount(best.timeline)) {
+    return best;
+  }
+  return (match: best.match, payload: payload, timeline: timeline);
+}
+
+int _translatedCount(LyricTimeline t) => t.lines
+    .where((l) => l.translation.isNotEmpty || l.translations.isNotEmpty)
+    .length;
 
 bool preferLyrics(
   ResolvedLyrics a,
@@ -119,14 +208,35 @@ bool preferLyrics(
     (line) => line.translation.isNotEmpty || line.translations.isNotEmpty,
   );
   if (trustedA) {
-    final coverage = a.timeline.wordCoverage.compareTo(b.timeline.wordCoverage);
-    if (coverage != 0) return coverage > 0;
-    if (a.timeline.synced != b.timeline.synced) return a.timeline.synced;
-    final translatedA = translated(a.timeline);
-    if (translatedA != translated(b.timeline)) return translatedA;
+    if (a.timeline.wordSynced != b.timeline.wordSynced) {
+      return a.timeline.wordSynced;
+    }
     final preferredA = a.match.candidate.source == preferredSource;
     final preferredB = b.match.candidate.source == preferredSource;
-    if (preferredA != preferredB) return preferredA;
+    // Only use the source preference to break close matches. Keep the
+    // original evidence score for display and eligibility.
+    bool betterMatch() {
+      final gap = a.match.score - b.match.score;
+      if (preferredA != preferredB && gap.abs() <= _sourcePreferenceMargin) {
+        return preferredA;
+      }
+      return gap > 0;
+    }
+
+    if (a.timeline.wordSynced) {
+      if (preferredA != preferredB || a.match.score != b.match.score) {
+        return betterMatch();
+      }
+      final coverage = a.timeline.wordCoverage.compareTo(
+        b.timeline.wordCoverage,
+      );
+      if (coverage != 0) return coverage > 0;
+    }
+    if (a.timeline.synced != b.timeline.synced) return a.timeline.synced;
+    final translatedA = _translatedCount(a.timeline);
+    final translatedB = _translatedCount(b.timeline);
+    if (translatedA != translatedB) return translatedA > translatedB;
+    if (preferredA != preferredB) return betterMatch();
   }
   if (a.match.score != b.match.score) return a.match.score > b.match.score;
   if (a.match.eligible != b.match.eligible) return a.match.eligible;

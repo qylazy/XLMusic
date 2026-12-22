@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'account_ui.dart';
 import 'accounts.dart';
 import 'cloud_library.dart';
+import 'cloud_collection_art.dart';
+import 'representative_art.dart';
 import 'cloud_playback.dart';
 import 'collection_page.dart';
 import 'collection_store.dart';
@@ -51,7 +53,12 @@ class GlobalMusicSearch extends StatefulWidget {
   State<GlobalMusicSearch> createState() => _GlobalMusicSearchState();
 }
 
-enum _Kind { songs, artists }
+enum _Kind { songs, artists, albums }
+
+String _albumName(MusicRow row) => switch (row) {
+  LocalMusicRow(:final track) => track.album.trim(),
+  CloudMusicRow(:final item) => item.album.trim(),
+};
 
 typedef _Artist = ({CloudSource? source, AccountItem item});
 typedef _Session = ({int revision, AccountWebSnapshot? web});
@@ -65,6 +72,11 @@ final class _Search {
   final String text;
   final _Kind kind;
   final _Artist? artist;
+  int songLimit = PlatformCatalog.songBatchSize;
+  int albumRows = 4;
+  int rounds = 0;
+  bool showAlbums = false;
+  String? album;
   String get term => text.trim();
 
   final songs = <String, MusicRow>{};
@@ -79,14 +91,13 @@ final class _Search {
 class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
   _Kind? _hoverMode;
 
-  static const _pageSize = 10;
+  static const _pageSize = PlatformCatalog.searchPageSize;
   static const _queueLimit = 200;
   final _field = TextEditingController();
   var _scope = <CloudSource, _Session>{};
   var _search = _Search('', _Kind.songs);
   _Search? _previous;
   Timer? _debounce;
-  Timer? _remember;
   AccountOperation _query = AccountOperation();
   AccountController get _accounts => widget.cloud.accounts;
 
@@ -118,7 +129,6 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
     _accounts.removeListener(_accountChanged);
     widget.cloud.plugins?.removeListener(_accountChanged);
     _debounce?.cancel();
-    _remember?.cancel();
     _query.cancel();
     _field.dispose();
     super.dispose();
@@ -155,16 +165,16 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
         selection: TextSelection.collapsed(offset: search.text.length),
       );
     }
-    setState(() => _search = search);
+    setState(() {
+      _hoverMode = null;
+      _search = search;
+    });
   }
 
   void _change(String raw, {_Kind? kind}) {
-    _remember?.cancel();
     _previous = null;
     _switchTo(_Search(raw, kind ?? _search.kind));
     if (_search.term.isEmpty) return;
-    final term = _search.term;
-    _remember = Timer(const Duration(milliseconds: 750), () => _record(term));
     if (kind == null) {
       _debounce = Timer(const Duration(milliseconds: 320), _start);
     } else {
@@ -173,7 +183,6 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
   }
 
   void _record(String term) {
-    _remember?.cancel();
     unawaited(guard(context, () => widget.store.rememberSearch(term)));
   }
 
@@ -380,8 +389,37 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
     final artist = _search.artist;
     const controlHeight = 48.0;
     const segmentWidth = 88.0;
-    final field = SizedBox(
-      height: controlHeight,
+    final field = ListenableBuilder(
+      listenable: widget.focus,
+      builder: (context, child) {
+        final focused = widget.focus.hasFocus;
+        return AnimatedContainer(
+          duration: Motion.duration(context, Motion.fast),
+          curve: Motion.easeOut,
+          height: controlHeight,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: focused
+                ? [
+                    BoxShadow(
+                      color: p.accent.withValues(alpha: p.isDark ? .18 : .14),
+                      blurRadius: 18,
+                      spreadRadius: -2,
+                    ),
+                  ]
+                : p.isDark
+                ? const []
+                : [
+                    BoxShadow(
+                      color: p.shadow.withValues(alpha: .07),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+          ),
+          child: child,
+        );
+      },
       child: TextField(
         key: const ValueKey('global-music-search-field'),
         controller: _field,
@@ -403,8 +441,12 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
           prefixIcon: artist == null
               ? Icon(Icons.search_rounded, color: p.accentInk)
               : IconButton(
-                  tooltip: '返回歌手搜索',
-                  onPressed: _back,
+                  tooltip: _search.album == null
+                      ? '返回歌手搜索'
+                      : tr(context, '返回专辑', 'Back to albums'),
+                  onPressed: _search.album == null
+                      ? _back
+                      : () => setState(() => _search.album = null),
                   icon: const Icon(Icons.arrow_back_rounded),
                 ),
           counterText: '',
@@ -422,7 +464,12 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
       ),
     );
     const inset = 3.0;
-    final active = _hoverMode ?? _search.kind;
+    final choices = [
+      _Kind.songs,
+      artist == null ? _Kind.artists : _Kind.albums,
+    ];
+    final selected = _search.showAlbums ? _Kind.albums : _search.kind;
+    final active = _hoverMode ?? selected;
     final modes = Container(
       key: const ValueKey('global-search-modes'),
       height: controlHeight,
@@ -439,15 +486,15 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
               markerKey: const ValueKey('search-sliding-highlight'),
               width: segmentWidth,
               height: controlHeight - 8,
-              count: _Kind.values.length,
-              index: active.index,
+              count: choices.length,
+              index: choices.indexOf(active),
               color: p.panel,
             ),
           ),
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              for (final kind in _Kind.values)
+              for (final kind in choices)
                 MouseRegion(
                   onEnter: (event) {
                     if (event.kind == PointerDeviceKind.mouse) {
@@ -458,7 +505,7 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
                     if (_hoverMode == kind) setState(() => _hoverMode = null);
                   },
                   child: Semantics(
-                    selected: kind == _search.kind,
+                    selected: kind == selected,
                     child: SizedBox(
                       width: segmentWidth,
                       height: controlHeight - 8,
@@ -487,15 +534,27 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
                         icon: Icon(
                           kind == _Kind.songs
                               ? Icons.music_note_rounded
+                              : kind == _Kind.albums
+                              ? Icons.album_rounded
                               : Icons.person_rounded,
                           size: 17,
                         ),
                         label: Text(
                           kind == _Kind.songs
                               ? tr(context, '歌曲', 'Songs')
+                              : kind == _Kind.albums
+                              ? tr(context, '专辑', 'Albums')
                               : tr(context, '歌手', 'Artists'),
                         ),
                         onPressed: () {
+                          if (artist != null) {
+                            setState(() {
+                              _search.rounds = 0;
+                              _search.showAlbums = kind == _Kind.albums;
+                              _search.album = null;
+                            });
+                            return;
+                          }
                           if (kind != _search.kind) {
                             _change(_field.text, kind: kind);
                           }
@@ -514,9 +573,19 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
       builder: (_, constraints) {
         final trailing = artist == null
             ? modes
-            : Text(
-                '${_label(artist.source)} · 歌曲',
-                style: TextStyle(color: p.muted, fontSize: 13),
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Tooltip(
+                    message: _label(artist.source),
+                    child: AccountPlatformIcon(
+                      platform: artist.source?.platform,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  modes,
+                ],
               );
         if (constraints.maxWidth < 420) {
           return Column(
@@ -535,55 +604,232 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
     );
   }
 
-  Widget _results(BuildContext context, bool busy) {
+  Widget _albums(
+    BuildContext context,
+    List<MusicRow> songs,
+    bool busy,
+    int columns,
+  ) {
+    final groups = <String, List<MusicRow>>{};
+    for (final song in songs) {
+      final name = _albumName(song);
+      if (name.isNotEmpty) (groups[name] ??= []).add(song);
+    }
+    final p = context.palette;
+    if (groups.isEmpty) {
+      return Center(
+        child: Text(
+          busy
+              ? tr(context, '正在搜索', 'Searching')
+              : tr(
+                  context,
+                  '已加载的歌曲暂无专辑信息',
+                  'No album information in loaded songs',
+                ),
+          style: TextStyle(color: p.muted),
+        ),
+      );
+    }
+    final albums = groups.entries.take(columns * _search.albumRows).toList();
+    return PageStorage(
+      bucket: _search.scroll,
+      child: GridView.builder(
+        key: const PageStorageKey('artist-albums'),
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          mainAxisSpacing: 16,
+          crossAxisSpacing: 14,
+          mainAxisExtent: 220,
+        ),
+        itemCount: albums.length,
+        itemBuilder: (context, index) {
+          final MapEntry(key: name, value: tracks) = albums[index];
+          final cover = tracks.firstWhere(
+            (r) => r is CloudMusicRow && r.item.coverUrl != null,
+            orElse: () => tracks.first,
+          );
+          final count = tracks.length;
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 150),
+              child: TactilePress(
+                hoverScale: 1.035,
+                onTap: () => setState(() => _search.album = name),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LayoutBuilder(
+                      builder: (_, box) {
+                        final size = box.maxWidth.clamp(0.0, 150.0);
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(size * .2),
+                          child: switch (cover) {
+                            CloudMusicRow(:final source, :final item) =>
+                              CloudPlaylistArt(
+                                platform: source.platform,
+                                isWeb: source.web,
+                                coverUrl: item.coverUrl,
+                                seed: name.hashCode,
+                                size: size,
+                              ),
+                            LocalMusicRow() => RepresentativeArt(
+                              tracks: [
+                                for (final r
+                                    in tracks.whereType<LocalMusicRow>())
+                                  r.track,
+                              ],
+                              size: size,
+                              elevated: false,
+                            ),
+                          },
+                        );
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      tr(context, '已载入 $count 首', '$count loaded'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _results(
+    BuildContext context,
+    bool busy,
+    List<MusicRow> songs,
+    int columns,
+  ) {
     final waiting = _debounce?.isActive == true;
     final artists = _search.kind == _Kind.artists;
     if (_search.term.isEmpty) {
+      final p = context.palette;
       final sources = <CloudSource?>[null, ..._activeSources().keys];
       return Center(
         child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                artists ? '输入歌手名，查看歌手和作品' : '输入歌名、歌手或专辑名查找歌曲',
-                style: TextStyle(
-                  color: context.palette.ink,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 14,
-                runSpacing: 8,
-                children: [
-                  for (final source in sources)
-                    Tooltip(
-                      message: source == null
-                          ? _label(null)
-                          : widget.cloud.label(source),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          AccountPlatformIcon(
-                            platform: source?.platform,
-                            size: 16,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            _label(source),
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: context.palette.muted,
-                            ),
-                          ),
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                StaggeredEntrance(
+                  index: 0,
+                  child: Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          p.accentSoft,
+                          p.accent.withValues(alpha: p.isDark ? .20 : .16),
                         ],
                       ),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: p.accent.withValues(alpha: p.isDark ? .34 : .26),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: p.accent.withValues(
+                            alpha: p.isDark ? .18 : .14,
+                          ),
+                          blurRadius: 18,
+                          spreadRadius: -4,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
                     ),
-                ],
-              ),
-            ],
+                    child: Icon(
+                      artists
+                          ? Icons.person_search_rounded
+                          : Icons.search_rounded,
+                      size: 28,
+                      color: p.accentInk,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                StaggeredEntrance(
+                  index: 1,
+                  child: Text(
+                    artists ? '输入歌手名，查看歌手和作品' : '输入歌名、歌手或专辑名查找歌曲',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: p.ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.25,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                StaggeredEntrance(
+                  index: 2,
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final source in sources)
+                        Tooltip(
+                          message: source == null
+                              ? _label(null)
+                              : widget.cloud.label(source),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.panelMuted,
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(color: p.line),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AccountPlatformIcon(
+                                  platform: source?.platform,
+                                  size: 15,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _label(source),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.muted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -615,7 +861,13 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
           );
         }
       } else {
-        final rows = _songs();
+        final album = _search.album;
+        if (_search.showAlbums && album == null) {
+          return _albums(context, songs, busy, columns);
+        }
+        final rows = album == null
+            ? songs.take(_search.songLimit).toList()
+            : songs.where((row) => _albumName(row) == album).toList();
         if (rows.isNotEmpty) {
           final queue = rows
               .where(widget.playback.canQueue)
@@ -624,28 +876,40 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton.icon(
-                  onPressed: queue.isEmpty
-                      ? null
-                      : () {
-                          if (_search.artist == null) _record(_search.term);
-                          unawaited(
-                            guard(
-                              context,
-                              () => widget.playback.playRows(queue, 0),
-                            ),
-                          );
-                        },
-                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                  label: const Text('播放全部'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      album ?? '',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: context.palette.ink,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  FilledButton.icon(
+                    onPressed: queue.isEmpty
+                        ? null
+                        : () {
+                            if (_search.artist == null) _record(_search.term);
+                            unawaited(
+                              guard(
+                                context,
+                                () => widget.playback.playRows(queue, 0),
+                              ),
+                            );
+                          },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: const Text('播放全部'),
+                  ),
+                ],
               ),
               const SizedBox(height: 4),
               Expanded(
                 child: UnifiedTrackList(
-                  key: ObjectKey(_search),
+                  key: ValueKey((_search, album)),
                   rows: rows,
                   deck: widget.playback.deck,
                   store: widget.store,
@@ -699,16 +963,16 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  onPressed: () => _change(term),
+                  onPressed: () {
+                    _change(term);
+                    _record(term);
+                  },
                   deleteButtonTooltipMessage: tr(
                     context,
                     '删除搜索记录「$term」',
                     'Remove search “$term”',
                   ),
                   onDeleted: () {
-                    if (term.toLowerCase() == _search.term.toLowerCase()) {
-                      _remember?.cancel();
-                    }
                     unawaited(
                       guard(context, () => widget.store.removeSearch(term)),
                     );
@@ -720,7 +984,6 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
       ),
       TextButton(
         onPressed: () {
-          _remember?.cancel();
           unawaited(guard(context, widget.store.clearSearchHistory));
         },
         child: Text(tr(context, '清空', 'Clear all')),
@@ -736,56 +999,109 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
       final search = _search;
       final busy = _debounce?.isActive == true || search.loading.isNotEmpty;
       final more = search.next.keys.where((s) => !search.errors.contains(s));
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context),
-          if (search.artist == null && widget.store.searchHistory.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: _history(widget.store.searchHistory),
-            ),
-          const SizedBox(height: 8),
-          if (busy)
-            InlineBusyIndicator(label: tr(context, '正在搜索', 'Searching'))
-          else
-            const SizedBox(height: 2),
-          const SizedBox(height: 8),
-          if (search.errors.isNotEmpty)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${search.errors.map(_label).join('、')}暂未返回结果',
-                    style: TextStyle(color: p.muted),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+      return LayoutBuilder(
+        builder: (context, box) {
+          final columns = ((box.maxWidth + 14) / 196).ceil().clamp(1, 100);
+          final songs = search.kind == _Kind.songs ? _songs() : <MusicRow>[];
+          final albums = search.showAlbums && search.album == null;
+          final available = albums
+              ? songs
+                    .map(_albumName)
+                    .where((name) => name.isNotEmpty)
+                    .toSet()
+                    .length
+              : songs.length;
+          final target = albums ? columns * search.albumRows : search.songLimit;
+          final paging = search.kind == _Kind.songs && search.album == null;
+          // Providers accept up to ten results. Fill a visible batch in rounds,
+          // retaining offsets and bounding requests for sparse artist matches.
+          if (paging &&
+              !busy &&
+              more.isNotEmpty &&
+              available < target &&
+              search.rounds < (albums ? 40 : PlatformCatalog.maxSongContinuations)) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted ||
+                  search != _search ||
+                  search.loading.isNotEmpty ||
+                  search.album != null) {
+                return;
+              }
+              search.rounds++;
+              _loadPages(more);
+            });
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _header(context),
+              if (search.artist == null &&
+                  widget.store.searchHistory.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _history(widget.store.searchHistory),
+                ),
+              const SizedBox(height: 8),
+              if (busy)
+                InlineBusyIndicator(label: tr(context, '正在搜索', 'Searching'))
+              else
+                const SizedBox(height: 2),
+              const SizedBox(height: 8),
+              if (search.errors.isNotEmpty)
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${search.errors.map(_label).join('、')}暂未返回结果',
+                        style: TextStyle(color: p.muted),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '重试搜索',
+                      onPressed: busy ? null : () => _loadPages(search.errors),
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
+                ),
+              Expanded(child: _results(context, busy, songs, columns)),
+              if (search.album == null &&
+                  (more.isNotEmpty || (paging && available > target)))
+                Align(
+                  alignment: Alignment.center,
+                  child: TextButton(
+                    onPressed: busy
+                        ? null
+                        : () {
+                            if (!paging) {
+                              _loadPages(more);
+                              return;
+                            }
+                            setState(() {
+                              search.rounds = 0;
+                              if (available >= target) {
+                                if (albums) {
+                                  search.albumRows += 4;
+                                } else {
+                                  search.songLimit += PlatformCatalog.songBatchSize;
+                                }
+                              }
+                            });
+                          },
+                    child: const Text('加载更多'),
                   ),
                 ),
-                IconButton(
-                  tooltip: '重试搜索',
-                  onPressed: busy ? null : () => _loadPages(search.errors),
-                  icon: const Icon(Icons.refresh_rounded),
+              if (search.cachedOnly.isNotEmpty)
+                Text(
+                  '${search.cachedOnly.map(_label).join('、')}仅匹配已加载曲库',
+                  style: TextStyle(color: p.muted, fontSize: 11),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ],
-            ),
-          Expanded(child: _results(context, busy)),
-          if (more.isNotEmpty)
-            Align(
-              alignment: Alignment.center,
-              child: TextButton(
-                onPressed: busy ? null : () => _loadPages(more),
-                child: const Text('加载更多'),
-              ),
-            ),
-          if (search.cachedOnly.isNotEmpty)
-            Text(
-              '${search.cachedOnly.map(_label).join('、')}仅匹配已加载曲库',
-              style: TextStyle(color: p.muted, fontSize: 11),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-        ],
+            ],
+          );
+        },
       );
     },
   );

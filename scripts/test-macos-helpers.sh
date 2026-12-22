@@ -51,6 +51,8 @@ EOF
 for example in bach classifier strings studio; do
   cp "$root/sdk/examples/$example.xlplugin" "$resources/$example.xlplugin"
 done
+cp "$app/Contents/Frameworks/App.framework/Versions/A/Resources/flutter_assets/assets/plugins/sense.xlplugin" \
+  "$resources/sense.xlplugin"
 /usr/bin/xcrun swiftc -parse-as-library -module-cache-path "$work/module-cache" \
   "$root/scripts/MacOSHelperAcceptance.swift" -o "$executables/XLMusicHelperTest"
 
