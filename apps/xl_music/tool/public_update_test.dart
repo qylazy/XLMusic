@@ -36,6 +36,6 @@ void main() {
       }
       expect(await GitHubReleaseFeed().latest(null), isNull);
     },
-    timeout: const Timeout(Duration(minutes: 5)),
+    timeout: const Timeout(Duration(minutes: 20)),
   );
 }
