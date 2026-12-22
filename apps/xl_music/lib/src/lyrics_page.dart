@@ -388,12 +388,12 @@ class _FavoriteButton extends StatelessWidget {
     final p = context.palette;
     final platform = source?.trim() ?? '';
     final action = busy
-        ? '正在同步收藏'
+        ? tr(context, '正在同步收藏', 'Syncing favorites')
         : onPressed == null
-        ? '暂不支持收藏'
+        ? tr(context, '暂不支持收藏', 'Favorites unavailable')
         : isFavorite
-        ? '取消收藏'
-        : '收藏';
+        ? tr(context, '取消收藏', 'Remove from favorites')
+        : tr(context, '收藏', 'Add to favorites');
     final tip = platform.isEmpty ? action : '$action · $platform';
     final heartColor = onPressed == null
         ? p.subtle
@@ -532,7 +532,11 @@ class _LyricTools extends StatelessWidget {
           const Icon(Icons.find_in_page_outlined, size: 21),
           onOpenCandidates,
         ),
-      tool('管理歌词源插件', const Icon(Icons.tune_rounded, size: 19), onOpenSources),
+      tool(
+        tr(context, '管理歌词源插件', 'Manage lyrics plugins'),
+        const Icon(Icons.tune_rounded, size: 19),
+        onOpenSources,
+      ),
     ];
     if (immersive) {
       return Align(
@@ -553,7 +557,7 @@ class _LyricTools extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.only(left: 10),
             child: Text(
-              '歌词',
+              tr(context, '歌词', 'Lyrics'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -605,7 +609,7 @@ class _IdleNoTrackStage extends StatelessWidget {
                 SizedBox(height: ultraCompact ? 12 : 20),
               ],
               Text(
-                '等待歌曲开始播放',
+                tr(context, '等待歌曲开始播放', 'Waiting for playback'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: ultraCompact ? 17 : 21,
@@ -616,11 +620,11 @@ class _IdleNoTrackStage extends StatelessWidget {
               ),
               SizedBox(height: ultraCompact ? 12 : 20),
               Tooltip(
-                message: '管理歌词源插件',
+                message: tr(context, '管理歌词源插件', 'Manage lyrics plugins'),
                 child: OutlinedButton.icon(
                   onPressed: onOpenSources,
                   icon: const Icon(Icons.tune_rounded, size: 17),
-                  label: const Text('管理歌词源'),
+                  label: Text(tr(context, '管理歌词源', 'Manage lyrics sources')),
                 ),
               ),
               if (controller.message.trim().isNotEmpty) ...[

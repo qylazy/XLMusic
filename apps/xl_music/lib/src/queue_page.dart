@@ -6,6 +6,9 @@ import 'package:flutter/rendering.dart'
     show RenderRepaintBoundary, ScrollDirection;
 
 import 'package:material_ui/material_ui.dart';
+
+import 'app_language.dart';
+
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'collection_page.dart';
@@ -201,7 +204,9 @@ class _QueueNowPlaying extends StatelessWidget {
                                 ),
                               ),
                               Tooltip(
-                                message: deck.playing ? '正在播放' : '已暂停',
+                                message: deck.playing
+                                    ? tr(context, '正在播放', 'Now playing')
+                                    : tr(context, '已暂停', 'Paused'),
                                 child: LiveEqGlyph(
                                   playing: deck.playing,
                                   position: deck.position,
@@ -553,7 +558,7 @@ class _QueuePageState extends State<QueuePage>
                 children: [
                   Flexible(
                     child: Text(
-                      '播放队列',
+                      tr(context, '播放队列', 'Queue'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -579,7 +584,11 @@ class _QueuePageState extends State<QueuePage>
                         border: Border.all(color: p.line),
                       ),
                       child: Text(
-                        '${tracks.length} 首',
+                        tr(
+                          context,
+                          '${tracks.length} 首',
+                          '${tracks.length} tracks',
+                        ),
                         style: TextStyle(
                           fontSize: veryNarrow ? 11 : 12,
                           fontWeight: FontWeight.w600,
@@ -592,7 +601,7 @@ class _QueuePageState extends State<QueuePage>
                     const SizedBox(width: 12),
                     Flexible(
                       child: Text(
-                        '总时长 $totalDur',
+                        tr(context, '总时长 $totalDur', 'Total time · $totalDur'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12.5, color: p.subtle),
@@ -615,22 +624,27 @@ class _QueuePageState extends State<QueuePage>
                 ),
                 if (tracks.isNotEmpty)
                   _QueueTool(
-                    label: '清空队列',
+                    label: tr(context, '清空队列', 'Clear queue'),
                     icon: Icons.delete_sweep_outlined,
                     onPressed: () => guard(context, () async {
                       await deck.clearQueue();
-                      if (context.mounted) message(context, '已清空播放队列');
+                      if (context.mounted) {
+                        message(
+                          context,
+                          tr(context, '已清空播放队列', 'Queue cleared'),
+                        );
+                      }
                     }),
                   ),
                 if (tracks.isNotEmpty && widget.onClose != null)
                   _QueueTool(
-                    label: '定位当前歌曲',
+                    label: tr(context, '定位当前歌曲', 'Jump to current track'),
                     icon: Icons.my_location_rounded,
                     onPressed: _locateCurrent,
                   ),
                 if (widget.onClose case final close?)
                   _QueueTool(
-                    label: '关闭播放队列',
+                    label: tr(context, '关闭播放队列', 'Close queue'),
                     icon: Icons.close_rounded,
                     onPressed: close,
                   ),
@@ -893,8 +907,8 @@ class _QueueTrackRowSlotState extends State<_QueueTrackRowSlot> {
         onMoveDown: i < widget.trackCount - 1
             ? () => guard(context, () => deck.move(i, i + 1))
             : null,
-        removeLabel: '移出队列',
-        removeTooltip: '移出队列',
+        removeLabel: tr(context, '移出队列', 'Remove from queue'),
+        removeTooltip: tr(context, '移出队列', 'Remove from queue'),
         onRemove: () => guard(context, () => deck.removeAt(i)),
       ),
     );
@@ -998,7 +1012,7 @@ class _QueueEmptyCard extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               Text(
-                '播放歌曲后，队列会显示在这里',
+                tr(context, '播放歌曲后，队列会显示在这里', 'Your queue is empty'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: p.ink,
@@ -1008,7 +1022,7 @@ class _QueueEmptyCard extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                '点击任意本地歌曲即可建立播放队列',
+                tr(context, '点击任意本地歌曲即可建立播放队列', 'Play a song to start a queue'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: p.muted, fontSize: 12.5, height: 1.5),
               ),

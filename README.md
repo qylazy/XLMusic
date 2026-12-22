@@ -4,9 +4,11 @@
 
 # XLMusic · 让音乐回归聆听
 
+**简体中文** · [English](README.en.md)
+
 一款免费开源、无广告、本地优先的跨平台音乐播放器。用一个曲库整理本地音乐和多个平台的歌单，跟着同步歌词听歌，也可以让 XL Sense 根据你的听歌习惯选歌。
 
-[开始使用](#开始使用) · [更新记录](docs/releases/0.5.1.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
+[下载安装](#下载安装) · [插件开发规范](#插件开发规范) · [源码构建](#源码构建) · [更新记录](docs/releases/0.5.1.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
 
 **官方版永久免费，无广告，无会员。** 导入自己的音乐即可离线播放，无需注册。XLMusic 不提供未经授权的音乐资源。音乐平台和 AI 服务由你自行连接，相关权限、订阅和费用由对应服务决定。
 
@@ -18,7 +20,15 @@
 
 截图使用演示曲目，由应用界面测试离屏生成。
 
-**项目状态**　技术验证版。macOS、Windows、Linux、iOS 和 Android 共用 Flutter 界面与 Rust 曲库核心。平台账号、桌面集成与插件的支持范围因系统而异。[下载 macOS 通用版](https://github.com/qylazy/XLMusic/releases/latest)。解压 ZIP 并将 XLMusic 拖入「应用程序」。旧私有测试版请手动升级一次，之后可在应用内更新。
+## 下载安装
+
+macOS、Windows、Linux、iOS 和 Android 共用 Flutter 界面与 Rust 曲库核心。平台账号、桌面集成与插件的支持范围因系统而异。当前提供 macOS 通用安装包，支持 Apple 芯片与 Intel。其他平台请从源码构建。
+
+1. 打开[最新正式版](https://github.com/qylazy/XLMusic/releases/latest)，下载 `XLMusic-…-macos-universal.zip`。更新清单由应用读取，无需手动下载。
+2. 解压后将 XLMusic 拖入「应用程序」，打开「本地音乐」，选择音乐文件或添加文件夹。
+3. 在「设置 → 外观 → 界面语言」选择跟随系统、简体中文或 English。可在设置页的「关于与更新」查看版本、检查更新或关闭自动检查。
+
+早期私有测试版需要手动安装一次公开版。之后应用默认每天检查更新，确认后下载、验签并安装。
 
 ## 可以做什么
 
@@ -34,7 +44,33 @@
 
 本地播放无需连接 AI。启用在线歌词、平台搜索或模型分析时，相应服务可能收到搜索词、曲目信息或你选择分享的听歌记录。使用前请核对服务和发送范围。仅安装来源可信的插件，并检查其声明的权限。
 
-## 开始使用
+## 插件开发规范
+
+桌面插件是 UTF-8 编码的 `.xlplugin` 文件。可从 [TypeScript SDK](sdk/typescript/README.md) 和 [JSON Schema](sdk/typescript/xlplugin.schema.json) 开始。在编辑器中关联 Schema，无需在包内写入 `$schema`。
+
+| 接口 | 用途 | 打包函数与示例 |
+| --- | --- | --- |
+| v1 | 根据歌名、歌手和音质解析单曲地址 | [`packageSource`](sdk/examples/bach.mts) |
+| v2 | 接入平台曲库、搜索和播放 | [`packagePlatform`](sdk/examples/strings.mts) |
+| v2 | 调整侧栏、歌单页签或歌曲菜单 | [`packageWorkspace`](sdk/examples/studio.xlplugin) |
+| v2 | 按元数据和离线规则分类 | [`packageClassifier`](docs/classifier-plugin.md) |
+| v2 | 对匿名候选排序 | [`packageRecommender`](sdk/examples/sense.mts) |
+
+- **标识和版本**　使用自有的反向域名标识，如 `com.example.albums`，更新时保持不变。按 SemVer 递增版本号。普通包包含 `manifest` 和 `code`，纯界面扩展可使用空字符串作为代码。
+- **权限和数据**　只声明功能所需的权限和完整域名。离线界面插件使用 `hosts: []` 和 `ui.extend`。使用宿主提供的接口，勿打包密码、Cookie、令牌或私钥。仅接入有权使用的资源。
+- **签名和发布**　建议使用独立的 Ed25519 发布密钥[签名](sdk/typescript/README.md#发布者签名)。安装签名包后，宿主会将该插件标识绑定到公钥。更新时沿用同一密钥，并说明权限和域名变更。第三方签名不会获得官方插件标记。
+
+在仓库根目录用 Node.js 24 和 Rust 离线验证示例，再将最后一条命令的路径换成自己的插件文件。
+
+```sh
+cargo build --locked -p xl-source-worker
+node --test sdk/typescript/platform.test.mjs sdk/typescript/classifier.test.mjs sdk/typescript/recommend.test.mjs
+node sdk/typescript/check-plugin.mjs sdk/examples/studio.xlplugin
+```
+
+在「插件中心 → 本地插件」安装，核对权限和改动，测试启用、停用、卸载以及拒绝授权的情况。详见[平台与界面协议](docs/platform-plugins.md)和[音源接口](docs/source-api.md)。
+
+## 源码构建
 
 macOS、Linux 的命令从仓库根目录执行。开发依赖为 Flutter 3.50.3（Dart 3.14.3）、Rust 1.100.1 和相应系统的 Flutter 构建工具。Apple 平台需 Xcode 与 CocoaPods，Linux 需要 GTK 3、libmpv 开发包，Android 需 JDK 21、SDK 36 与 NDK 28.2.13676358。Windows x64 使用带 C++ 桌面工作负载的 Visual Studio。Windows 音频依赖目前只提供 x64 构建。Linux 目标机需要安装 libmpv。
 

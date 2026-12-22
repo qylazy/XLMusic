@@ -180,7 +180,7 @@ class _TransportState extends State<Transport> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  item?.title ?? '未在播放',
+                  item?.title ?? tr(context, '未在播放', 'Not playing'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -194,7 +194,9 @@ class _TransportState extends State<Transport> {
                   Padding(
                     padding: const EdgeInsets.only(top: 3),
                     child: Text(
-                      item.artist.isEmpty ? '未知艺术家' : item.artist,
+                      item.artist.isEmpty
+                          ? tr(context, '未知艺术家', 'Unknown artist')
+                          : item.artist,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -212,7 +214,7 @@ class _TransportState extends State<Transport> {
 
     final tappedMeta = ready && widget.onLyrics != null
         ? Tooltip(
-            message: '查看歌词',
+            message: tr(context, '查看歌词', 'Show lyrics'),
             child: TactilePress(onTap: widget.onLyrics, child: metadata),
           )
         : metadata;
@@ -449,7 +451,11 @@ class _VolumeControlState extends State<_VolumeControl> {
                       key: const ValueKey('vertical-volume-slider'),
                       max: 100,
                       value: volume,
-                      semanticFormatterCallback: (v) => '音量 ${v.round()}%',
+                      semanticFormatterCallback: (v) => tr(
+                        context,
+                        '音量 ${v.round()}%',
+                        'Volume ${v.round()}%',
+                      ),
                       onChanged: _change,
                       onChangeEnd: (value) async {
                         await guard(
@@ -546,11 +552,15 @@ class _FavoriteTransportButtonState extends State<_FavoriteTransportButton> {
         ? const Color(0xfff47892)
         : const Color(0xffde4a6b);
     return Tooltip(
-      message: widget.favorite ? '取消收藏当前歌曲' : '收藏当前歌曲',
+      message: widget.favorite
+          ? tr(context, '取消收藏当前歌曲', 'Remove current song from favorites')
+          : tr(context, '收藏当前歌曲', 'Add current song to favorites'),
       child: Semantics(
         button: true,
         toggled: widget.favorite,
-        label: widget.favorite ? '取消收藏当前歌曲' : '收藏当前歌曲',
+        label: widget.favorite
+            ? tr(context, '取消收藏当前歌曲', 'Remove current song from favorites')
+            : tr(context, '收藏当前歌曲', 'Add current song to favorites'),
         child: TactilePress(
           onTap: widget.onPressed,
           pressedScale: .95,
@@ -687,7 +697,9 @@ class _PrimaryPlayButtonState extends State<_PrimaryPlayButton> {
         ? p.onAccent
         : p.canvas;
     final radius = playing ? size * .31 : size / 2;
-    final tip = widget.playing ? '暂停' : '播放';
+    final tip = widget.playing
+        ? tr(context, '暂停', 'Pause')
+        : tr(context, '播放', 'Play');
 
     return Tooltip(
       message: tip,
@@ -948,7 +960,7 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
                 onSelected: (mode) => guard(context, () => deck.setMode(mode)),
               ),
               _TransportButton(
-                tooltip: '上一首',
+                tooltip: tr(context, '上一首', 'Previous track'),
                 size: size,
                 nudgeX: -3.5,
                 onPressed: ready
@@ -967,7 +979,7 @@ class _PlaybackFooterState extends State<_PlaybackFooter> {
                 onPressed: ready ? () => guard(context, deck.toggle) : null,
               ),
               _TransportButton(
-                tooltip: '下一首',
+                tooltip: tr(context, '下一首', 'Next track'),
                 size: size,
                 nudgeX: 3.5,
                 onPressed: ready

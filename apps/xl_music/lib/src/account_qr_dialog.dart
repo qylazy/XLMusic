@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'app_language.dart';
+
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'account_ui.dart';
@@ -97,7 +100,7 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
         }
       });
     } else {
-      _localError = '当前平台暂不支持扫码登录';
+      _localError = tr(context, '当前平台暂不支持扫码登录', 'QR sign-in unavailable');
     }
   }
 
@@ -320,7 +323,11 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
         _manualCheckPending = false;
         _localError = _sanitizeQrMessage(
           error.message,
-          fallback: '扫码登录未完成，请重试',
+          fallback: tr(
+            context,
+            '扫码登录未完成，请重试',
+            'QR sign-in incomplete. Try again.',
+          ),
         );
       });
     } catch (_) {
@@ -329,7 +336,11 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
         _supersededView = null;
         _manualCheckRequested = false;
         _manualCheckPending = false;
-        _localError = '扫码登录出现异常，请重试';
+        _localError = tr(
+          context,
+          '扫码登录出现异常，请重试',
+          'QR sign-in failed. Try again.',
+        );
       });
     }
   }
@@ -585,7 +596,7 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
         statusCopy.failureKind == _QrFailureKind.qqConsent;
     final displayMethods = <String, String>{
       if (widget.platform == AccountPlatform.qq && methods.containsKey('qq'))
-        'qq': '手机 QQ 扫码',
+        'qq': tr(context, '手机 QQ 扫码', 'QQ mobile QR'),
       for (final entry in methods.entries)
         if (widget.platform != AccountPlatform.qq || entry.key != 'qq')
           entry.key: _displayMethodLabel(
@@ -600,9 +611,13 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
     final headerSubtitle =
         widget.platform == AccountPlatform.qq &&
             (phase == QrPhase.verifying || qqConsentRecovery)
-        ? '应用内扫码 · 手机已确认'
+        ? tr(context, '应用内扫码 · 手机已确认', 'Confirmed on phone')
         : isNeedsVerification
-        ? '网易易盾官方交互验证 · 通过后继续当前码'
+        ? tr(
+            context,
+            '网易易盾官方交互验证 · 通过后继续当前码',
+            'Complete NetEase Yidun verification to continue with this code.',
+          )
         : _headerSubtitle(
             platform: widget.platform,
             methodId: selectedMethod,
@@ -710,7 +725,13 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
                 ),
                 onPressed: _switchToQqWindow,
                 icon: const Icon(Icons.open_in_new_rounded, size: 14),
-                label: const Text('改用官方 QQ 扫码 · 自动读取曲库'),
+                label: Text(
+                  tr(
+                    context,
+                    '改用官方 QQ 扫码 · 自动读取曲库',
+                    'Use QQ QR and sync library',
+                  ),
+                ),
               ),
             ),
           )
@@ -786,7 +807,11 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${caps.name}扫码登录',
+                                    tr(
+                                      context,
+                                      '${caps.name}扫码登录',
+                                      '${caps.name} QR sign-in',
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -813,7 +838,13 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
                             ),
                             IconButton(
                               key: const ValueKey('qr-close-button'),
-                              tooltip: _completed ? '完成并关闭' : '关闭并取消扫码（Esc）',
+                              tooltip: _completed
+                                  ? tr(context, '完成并关闭', 'Done')
+                                  : tr(
+                                      context,
+                                      '关闭并取消扫码（Esc）',
+                                      'Cancel scan (Esc)',
+                                    ),
                               visualDensity: VisualDensity.compact,
                               onPressed: _cancelOrClose,
                               icon: Icon(
@@ -1031,8 +1062,12 @@ String _displayMethodLabel({
   required String rawLabel,
 }) {
   if (platform == AccountPlatform.qq) {
-    if (methodId == 'qq') return '手机 QQ 扫码';
-    if (methodId == 'wechat') return '微信扫码';
+    if (methodId == 'qq') {
+      return appLanguage.value.text('手机 QQ 扫码', 'QQ mobile QR');
+    }
+    if (methodId == 'wechat') {
+      return appLanguage.value.text('微信扫码', 'WeChat QR');
+    }
   }
   return rawLabel;
 }
@@ -1054,16 +1089,28 @@ String? _headerSubtitle({
 }) {
   if (platform == AccountPlatform.qq) {
     return _isQqWechatMethod(platform, methodId, methodLabel)
-        ? '仅限微信扫此码 · 不支持 QQ 音乐 App 直接扫'
-        : '仅限手机 QQ 扫此码 · 不支持 QQ 音乐 App 直接扫';
+        ? appLanguage.value.text(
+            '仅限微信扫此码 · 不支持 QQ 音乐 App 直接扫',
+            'Scan with WeChat, not QQ Music',
+          )
+        : appLanguage.value.text(
+            '仅限手机 QQ 扫此码 · 不支持 QQ 音乐 App 直接扫',
+            'Scan with QQ, not QQ Music',
+          );
   }
   if (platform == AccountPlatform.netease) {
-    return '网易云音乐 App 扫码';
+    return appLanguage.value.text(
+      '网易云音乐 App 扫码',
+      'Scan with NetEase Cloud Music',
+    );
   }
   if (platform == AccountPlatform.soda) {
     return methodLabel != null && methodLabel.isNotEmpty
-        ? '$methodLabel · 曲库只读'
-        : '官方抖音扫码 · 曲库只读';
+        ? appLanguage.value.text(
+            '$methodLabel · 曲库只读',
+            '$methodLabel · Read only',
+          )
+        : appLanguage.value.text('官方抖音扫码 · 曲库只读', 'Douyin QR · Read only');
   }
   return methodLabel;
 }
@@ -1085,7 +1132,15 @@ _QrStatusCopy _describeQrStatus({
 }) {
   final sanitizedCustom = _sanitizeQrMessage(
     view?.message,
-    fallback: phase == QrPhase.verifying ? '正在核验账号信息并保存凭据' : '登录状态核验异常，请重试',
+    fallback: phase == QrPhase.verifying
+        ? appLanguage.value.text(
+            '正在核验账号信息并保存凭据',
+            'Verifying account and saving credentials',
+          )
+        : appLanguage.value.text(
+            '登录状态核验异常，请重试',
+            'Could not verify sign-in. Try again.',
+          ),
   );
   final hasCustom = sanitizedCustom != null && sanitizedCustom.isNotEmpty;
   final isSoda = platform == AccountPlatform.soda;
@@ -1104,57 +1159,112 @@ _QrStatusCopy _describeQrStatus({
       (view?.image != null && view!.image!.isNotEmpty);
 
   return switch (phase) {
-    QrPhase.preparing => const _QrStatusCopy(
-      liveBadgeLabel: '正在获取二维码…',
+    QrPhase.preparing => _QrStatusCopy(
+      liveBadgeLabel: appLanguage.value.text('正在获取二维码…', 'Getting QR code…'),
       liveBadgeIcon: Icons.hourglass_top_rounded,
       liveBadgeTone: AccountBadgeTone.neutral,
-      headline: '正在准备二维码…',
-      subtitle: '请稍候片刻',
+      headline: appLanguage.value.text('正在准备二维码…', 'Preparing QR code…'),
+      subtitle: appLanguage.value.text('请稍候片刻', 'Please wait'),
       tone: AccountBadgeTone.neutral,
     ),
     QrPhase.waiting => () {
       final (badgeLabel, badgeIcon, badgeTone) = retrying
           ? (
               checking
-                  ? '网络波动，正在自动重试检查…'
+                  ? appLanguage.value.text(
+                      '网络波动，正在自动重试检查…',
+                      'Connection interrupted. Retrying…',
+                    )
                   : (pollCount > 0
-                        ? '网络临时波动 · 将自动重试（已查 $pollCount 次）'
-                        : '网络临时波动 · 将自动重试检查'),
+                        ? appLanguage.value.text(
+                            '网络临时波动 · 将自动重试（已查 $pollCount 次）',
+                            'Retrying · $pollCount checks',
+                          )
+                        : appLanguage.value.text(
+                            '网络临时波动 · 将自动重试检查',
+                            'Connection interrupted. Retrying…',
+                          )),
               Icons.sync_problem_rounded,
               AccountBadgeTone.warm,
             )
           : checking
           ? (
-              pollCount == 0 ? '正在首次检查扫码状态…' : '正在检查扫码结果（已查 $pollCount 次）…',
+              pollCount == 0
+                  ? appLanguage.value.text(
+                      '正在首次检查扫码状态…',
+                      'Checking scan status…',
+                    )
+                  : appLanguage.value.text(
+                      '正在检查扫码结果（已查 $pollCount 次）…',
+                      'Checking scan status · $pollCount checks',
+                    ),
               Icons.sync_rounded,
               AccountBadgeTone.accent,
             )
           : manualCheckPending
-          ? ('已发起检查，正在查询原码结果…', Icons.sync_rounded, AccountBadgeTone.accent)
+          ? (
+              appLanguage.value.text(
+                '已发起检查，正在查询原码结果…',
+                'Checking the current code…',
+              ),
+              Icons.sync_rounded,
+              AccountBadgeTone.accent,
+            )
           : manualCheckJustFinished
           ? (
-              '刚已检查原码（已查 $pollCount 次）· 暂未收到扫码',
+              appLanguage.value.text(
+                '刚已检查原码（已查 $pollCount 次）· 暂未收到扫码',
+                'No scan yet · $pollCount checks',
+              ),
               Icons.radar_rounded,
               AccountBadgeTone.warm,
             )
-          : ('等待扫码', Icons.qr_code_scanner_rounded, AccountBadgeTone.neutral);
+          : (
+              appLanguage.value.text('等待扫码', 'Waiting for scan'),
+              Icons.qr_code_scanner_rounded,
+              AccountBadgeTone.neutral,
+            );
       final expiryText = _expiryHint(view?.expiresAt);
       final defaultSubtitle = retrying
-          ? '当前二维码仍有效，可等待自动重试或点下方立即检查'
+          ? appLanguage.value.text(
+              '当前二维码仍有效，可等待自动重试或点下方立即检查',
+              'This code is valid. Wait or check now.',
+            )
           : manualCheckJustFinished
           ? (isQq
                 ? (isQqWechat
-                      ? '刚已查过当前二维码，暂未收到微信扫码记录；请使用微信扫一扫（不支持 QQ 音乐 App 直接扫）'
-                      : '刚已查过当前二维码，暂未收到手机 QQ 扫码记录；请使用手机 QQ 扫一扫（不支持 QQ 音乐 App 直接扫）')
+                      ? appLanguage.value.text(
+                          '刚已查过当前二维码，暂未收到微信扫码记录；请使用微信扫一扫（不支持 QQ 音乐 App 直接扫）',
+                          'No scan yet. Use WeChat to scan the code.',
+                        )
+                      : appLanguage.value.text(
+                          '刚已查过当前二维码，暂未收到手机 QQ 扫码记录；请使用手机 QQ 扫一扫（不支持 QQ 音乐 App 直接扫）',
+                          'No scan yet. Use QQ to scan the code.',
+                        ))
                 : isNetease
-                ? '刚已查过当前二维码，暂未收到扫码记录；请用网易云音乐 App 扫码确认后再点检查'
-                : '刚已查过当前二维码，暂未收到扫码或确认记录；请确认扫码后再试')
+                ? appLanguage.value.text(
+                    '刚已查过当前二维码，暂未收到扫码记录；请用网易云音乐 App 扫码确认后再点检查',
+                    'Scan and confirm in NetEase Cloud Music, then check again.',
+                  )
+                : appLanguage.value.text(
+                    '刚已查过当前二维码，暂未收到扫码或确认记录；请确认扫码后再试',
+                    'Scan and confirm, then check again.',
+                  ))
           : isQq
-          ? '$expiryText · 手机确认后自动登录'
+          ? appLanguage.value.text(
+              '$expiryText · 手机确认后自动登录',
+              '$expiryText · Confirm on your phone',
+            )
           : isNetease
-          ? '$expiryText · 扫码确认后自动登录，也可手动检查原码'
+          ? appLanguage.value.text(
+              '$expiryText · 扫码确认后自动登录，也可手动检查原码',
+              '$expiryText · Confirm the scan or check now',
+            )
           : isSoda
-          ? '$expiryText · 请勿用相机或浏览器打开'
+          ? appLanguage.value.text(
+              '$expiryText · 请勿用相机或浏览器打开',
+              '$expiryText · Use the app to scan',
+            )
           : expiryText;
       return _QrStatusCopy(
         liveBadgeLabel: badgeLabel,
@@ -1176,44 +1286,88 @@ _QrStatusCopy _describeQrStatus({
     }(),
     QrPhase.scanned => () {
       if (view?.awaitingSession == true) {
-        return const _QrStatusCopy(
-          liveBadgeLabel: '手机已确认',
+        return _QrStatusCopy(
+          liveBadgeLabel: appLanguage.value.text('手机已确认', 'Confirmed on phone'),
           liveBadgeIcon: Icons.check_circle_outline_rounded,
           liveBadgeTone: AccountBadgeTone.accent,
-          headline: '正在等待平台返回登录会话',
-          subtitle: '不用重新扫码，收到会话后会自动验证曲库账号。',
+          headline: appLanguage.value.text(
+            '正在等待平台返回登录会话',
+            'Waiting for the sign-in session',
+          ),
+          subtitle: appLanguage.value.text(
+            '不用重新扫码，收到会话后会自动验证曲库账号。',
+            'Your library will be verified automatically. No need to scan again.',
+          ),
           tone: AccountBadgeTone.accent,
         );
       }
       if (needsVerification) {
         final isSubmitting = !verificationOpen && checking;
         final (badgeLabel, badgeIcon, badgeTone) = isSubmitting
-            ? ('正在提交安全验证结果…', Icons.sync_rounded, AccountBadgeTone.accent)
+            ? (
+                appLanguage.value.text(
+                  '正在提交安全验证结果…',
+                  'Submitting verification…',
+                ),
+                Icons.sync_rounded,
+                AccountBadgeTone.accent,
+              )
             : verificationOpen
             ? (
-                '验证窗口已打开 · 等待完成',
+                appLanguage.value.text(
+                  '验证窗口已打开 · 等待完成',
+                  'Waiting for verification',
+                ),
                 Icons.verified_user_rounded,
                 AccountBadgeTone.accent,
               )
-            : ('需要安全验证 · 等待发起', Icons.gpp_maybe_rounded, AccountBadgeTone.warm);
+            : (
+                appLanguage.value.text('需要安全验证 · 等待发起', 'Verification needed'),
+                Icons.gpp_maybe_rounded,
+                AccountBadgeTone.warm,
+              );
         final headline = isSubmitting
-            ? '正在提交网易云安全验证…'
+            ? appLanguage.value.text(
+                '正在提交网易云安全验证…',
+                'Submitting NetEase verification…',
+              )
             : verificationOpen
-            ? '请在验证窗口中完成安全验证'
-            : '网易云安全验证';
+            ? appLanguage.value.text(
+                '请在验证窗口中完成安全验证',
+                'Complete verification in the new window',
+              )
+            : appLanguage.value.text('网易云安全验证', 'NetEase verification');
         final subtitle = hasCustom
             ? sanitizedCustom
             : isSubmitting
-            ? '正在向网易云音乐提交安全验证结果'
+            ? appLanguage.value.text(
+                '正在向网易云音乐提交安全验证结果',
+                'Submitting verification to NetEase',
+              )
             : verificationOpen
-            ? '网易易盾官方交互验证窗口已打开，完成验证后将自动提交并继续当前二维码。'
-            : '网易云音乐要求完成安全验证后才能继续当前二维码登录。';
+            ? appLanguage.value.text(
+                '网易易盾官方交互验证窗口已打开，完成验证后将自动提交并继续当前二维码。',
+                'Complete Yidun verification to continue with this code.',
+              )
+            : appLanguage.value.text(
+                '网易云音乐要求完成安全验证后才能继续当前二维码登录。',
+                'Complete NetEase verification to continue.',
+              );
         final expiryText = _expiryHint(view?.expiresAt, forVerification: true);
         final guidance = isSubmitting
-            ? '已收到网易易盾验证结果，正在使用当前二维码提交；验证码通过后仍须平台确认（如需请在网易云音乐 App 确认），请勿重复发起验证。'
+            ? appLanguage.value.text(
+                '已收到网易易盾验证结果，正在使用当前二维码提交；验证码通过后仍须平台确认（如需请在网易云音乐 App 确认），请勿重复发起验证。',
+                'Verification submitted. Confirm in NetEase Cloud Music if prompted.',
+              )
             : verificationOpen
-            ? '已由网易易盾在原生隔离窗口弹出官方交互验证；通过后将自动继续当前码（仍须平台确认），$expiryText。'
-            : '点击「开始安全验证」将由网易易盾在原生隔离窗口弹出官方交互验证，通过后继续当前码（仍须平台确认），$expiryText。';
+            ? appLanguage.value.text(
+                '已由网易易盾在原生隔离窗口弹出官方交互验证；通过后将自动继续当前码（仍须平台确认），$expiryText。',
+                'Complete Yidun verification in the isolated window, then confirm. $expiryText',
+              )
+            : appLanguage.value.text(
+                '点击「开始安全验证」将由网易易盾在原生隔离窗口弹出官方交互验证，通过后继续当前码（仍须平台确认），$expiryText。',
+                'Start Yidun verification in an isolated window, then confirm. $expiryText',
+              );
         return _QrStatusCopy(
           liveBadgeLabel: badgeLabel,
           liveBadgeIcon: badgeIcon,
@@ -1229,47 +1383,97 @@ _QrStatusCopy _describeQrStatus({
       }
       final (badgeLabel, badgeIcon, badgeTone) = retrying
           ? (
-              checking ? '网络波动，正在重试确认结果…' : '网络波动 · 等待重试确认（已查 $pollCount 次）',
+              checking
+                  ? appLanguage.value.text(
+                      '网络波动，正在重试确认结果…',
+                      'Connection interrupted. Retrying…',
+                    )
+                  : appLanguage.value.text(
+                      '网络波动 · 等待重试确认（已查 $pollCount 次）',
+                      'Retrying · $pollCount checks',
+                    ),
               Icons.sync_problem_rounded,
               AccountBadgeTone.warm,
             )
           : checking || manualCheckPending
-          ? ('已扫码 · 正在检查确认结果…', Icons.sync_rounded, AccountBadgeTone.accent)
+          ? (
+              appLanguage.value.text('已扫码 · 正在检查确认结果…', 'Scanned · Checking…'),
+              Icons.sync_rounded,
+              AccountBadgeTone.accent,
+            )
           : manualCheckJustFinished
           ? (
-              '刚已检查原码（已查 $pollCount 次）· 等待手机确认',
+              appLanguage.value.text(
+                '刚已检查原码（已查 $pollCount 次）· 等待手机确认',
+                'Waiting for confirmation · $pollCount checks',
+              ),
               Icons.check_circle_outline_rounded,
               AccountBadgeTone.accent,
             )
           : (
-              '已扫码 · 等待手机确认',
+              appLanguage.value.text(
+                '已扫码 · 等待手机确认',
+                'Scanned · Confirm on phone',
+              ),
               Icons.check_circle_outline_rounded,
               AccountBadgeTone.accent,
             );
       final scannedHeadline = isSoda
-          ? '已扫码，请在抖音 App 上确认'
+          ? appLanguage.value.text('已扫码，请在抖音 App 上确认', 'Confirm in Douyin')
           : isQq
-          ? (isQqWechat ? '已扫码，请在微信上确认' : '已扫码，请在手机 QQ 上确认')
-          : '已扫码，请在手机上确认';
+          ? (isQqWechat
+                ? appLanguage.value.text('已扫码，请在微信上确认', 'Confirm in WeChat')
+                : appLanguage.value.text('已扫码，请在手机 QQ 上确认', 'Confirm in QQ'))
+          : appLanguage.value.text('已扫码，请在手机上确认', 'Confirm on your phone');
       final defaultScannedSubtitle = retrying
-          ? '网络临时波动，当前二维码仍有效；手机点确认后可点击下方按钮立即检查'
+          ? appLanguage.value.text(
+              '网络临时波动，当前二维码仍有效；手机点确认后可点击下方按钮立即检查',
+              'Code still valid. Confirm on your phone, then check again.',
+            )
           : manualCheckJustFinished
           ? (isQq
                 ? (isQqWechat
-                      ? '刚已检查原码，暂未收到确认；请在微信点击“确认登录”后再点检查'
-                      : '刚已检查原码，暂未收到确认；请在手机 QQ 点击“确认登录”后再点检查')
+                      ? appLanguage.value.text(
+                          '刚已检查原码，暂未收到确认；请在微信点击“确认登录”后再点检查',
+                          'Confirm in WeChat and check again.',
+                        )
+                      : appLanguage.value.text(
+                          '刚已检查原码，暂未收到确认；请在手机 QQ 点击“确认登录”后再点检查',
+                          'Confirm in QQ and check again.',
+                        ))
                 : isNetease
-                ? '刚已检查原码，暂未收到确认；请在网易云音乐 App 点击确认后再点检查'
-                : '刚已检查原码，请确认已在手机上点击确认登录')
+                ? appLanguage.value.text(
+                    '刚已检查原码，暂未收到确认；请在网易云音乐 App 点击确认后再点检查',
+                    'Confirm in NetEase Cloud Music and check again.',
+                  )
+                : appLanguage.value.text(
+                    '刚已检查原码，请确认已在手机上点击确认登录',
+                    'Confirm sign-in on your phone.',
+                  ))
           : isQq
           ? (isQqWechat
-                ? '请在微信内点击确认登录，确认后自动完成，也可点击下方按钮立即检查原码'
-                : '请在手机 QQ 内点击确认登录，确认后自动完成，也可点击下方按钮立即检查原码')
+                ? appLanguage.value.text(
+                    '请在微信内点击确认登录，确认后自动完成，也可点击下方按钮立即检查原码',
+                    'Confirm in WeChat or check the current code.',
+                  )
+                : appLanguage.value.text(
+                    '请在手机 QQ 内点击确认登录，确认后自动完成，也可点击下方按钮立即检查原码',
+                    'Confirm in QQ or check the current code.',
+                  ))
           : isNetease
           ? (!hasCode
-                ? '安全验证已提交，仍须平台确认；请在网易云音乐 App 点击确认，或点下方检查结果'
-                : '请在网易云音乐 App 上点击确认，确认后自动完成，也可点击下方按钮立即检查原码')
-          : '在手机上确认后会自动完成，也可点击下方按钮立即检查原码';
+                ? appLanguage.value.text(
+                    '安全验证已提交，仍须平台确认；请在网易云音乐 App 点击确认，或点下方检查结果',
+                    'Verification sent. Confirm in NetEase Cloud Music or check now.',
+                  )
+                : appLanguage.value.text(
+                    '请在网易云音乐 App 上点击确认，确认后自动完成，也可点击下方按钮立即检查原码',
+                    'Confirm in NetEase Cloud Music or check now.',
+                  ))
+          : appLanguage.value.text(
+              '在手机上确认后会自动完成，也可点击下方按钮立即检查原码',
+              'Confirm on your phone or check now.',
+            );
       return _QrStatusCopy(
         liveBadgeLabel: badgeLabel,
         liveBadgeIcon: badgeIcon,
@@ -1287,88 +1491,159 @@ _QrStatusCopy _describeQrStatus({
           sanitizedCustom.contains('QQ 互联') &&
           sanitizedCustom.contains('窗口')) {
         return _QrStatusCopy(
-          liveBadgeLabel: '已扫码 · 等待授权',
+          liveBadgeLabel: appLanguage.value.text(
+            '已扫码 · 等待授权',
+            'Scanned · Awaiting access',
+          ),
           liveBadgeIcon: Icons.open_in_new_rounded,
           liveBadgeTone: AccountBadgeTone.secondary,
-          headline: '请在官方窗口确认授权',
+          headline: appLanguage.value.text(
+            '请在官方窗口确认授权',
+            'Approve access in the browser',
+          ),
           subtitle: sanitizedCustom,
           tone: AccountBadgeTone.secondary,
           preserveFullSubtitle: true,
-          verifyingOverlayLabel: '等待 QQ 互联',
+          verifyingOverlayLabel: appLanguage.value.text(
+            '等待 QQ 互联',
+            'Waiting for QQ Connect',
+          ),
         );
       }
       final isSaving =
           hasCustom &&
           (sanitizedCustom.contains('保存') || sanitizedCustom.contains('钥匙串'));
       return _QrStatusCopy(
-        liveBadgeLabel: isSaving ? '正在保存凭据…' : '已确认 · 正在核验账号',
+        liveBadgeLabel: isSaving
+            ? appLanguage.value.text('正在保存凭据…', 'Saving credentials…')
+            : appLanguage.value.text(
+                '已确认 · 正在核验账号',
+                'Confirmed · Verifying account',
+              ),
         liveBadgeIcon: isSaving
             ? Icons.key_rounded
             : Icons.verified_user_rounded,
         liveBadgeTone: AccountBadgeTone.accent,
-        headline: isSaving ? '正在保存登录凭据…' : '正在核验登录…',
-        subtitle: hasCustom ? sanitizedCustom : '确认已收到，正在核验账号信息',
+        headline: isSaving
+            ? appLanguage.value.text('正在保存登录凭据…', 'Saving sign-in credentials…')
+            : appLanguage.value.text('正在核验登录…', 'Verifying sign-in…'),
+        subtitle: hasCustom
+            ? sanitizedCustom
+            : appLanguage.value.text(
+                '确认已收到，正在核验账号信息',
+                'Verifying your account',
+              ),
         tone: AccountBadgeTone.accent,
         preserveFullSubtitle: true,
-        verifyingOverlayLabel: isSaving ? '保存凭据…' : '正在核验…',
+        verifyingOverlayLabel: isSaving
+            ? appLanguage.value.text('保存凭据…', 'Saving credentials…')
+            : appLanguage.value.text('正在核验…', 'Verifying…'),
       );
     }(),
     QrPhase.confirmed => _QrStatusCopy(
-      liveBadgeLabel: '已验证并保存',
+      liveBadgeLabel: appLanguage.value.text('已验证并保存', 'Verified and saved'),
       liveBadgeIcon: Icons.check_circle_rounded,
       liveBadgeTone: AccountBadgeTone.accent,
-      headline: '登录成功',
+      headline: appLanguage.value.text('登录成功', 'Signed in'),
       subtitle: profileName != null && profileName.isNotEmpty
-          ? '欢迎，$profileName'
-          : '已连接到 $platformName',
+          ? appLanguage.value.text('欢迎，$profileName', 'Welcome, $profileName')
+          : appLanguage.value.text(
+              '已连接到 $platformName',
+              'Connected to $platformName',
+            ),
       tone: AccountBadgeTone.accent,
     ),
     QrPhase.expired => _QrStatusCopy(
       liveBadgeLabel: pollCount > 0
-          ? '已超时失效（已查 $pollCount 次 · 未登录）'
-          : '已超时失效 · 未登录',
+          ? appLanguage.value.text(
+              '已超时失效（已查 $pollCount 次 · 未登录）',
+              'Expired · $pollCount checks',
+            )
+          : appLanguage.value.text('已超时失效 · 未登录', 'Expired · Signed out'),
       liveBadgeIcon: Icons.timer_off_rounded,
       liveBadgeTone: AccountBadgeTone.warm,
-      headline: '二维码已过期',
-      subtitle: hasCustom ? sanitizedCustom : '点击刷新获取新的二维码',
+      headline: appLanguage.value.text('二维码已过期', 'Code expired'),
+      subtitle: hasCustom
+          ? sanitizedCustom
+          : appLanguage.value.text('点击刷新获取新的二维码', 'Refresh for a new code'),
       guidanceNote: canFallbackWebsite
-          ? '可点击「刷新二维码」重新扫码，或「改用官网登录」在官方隔离窗口完成后手动同步。'
+          ? appLanguage.value.text(
+              '可点击「刷新二维码」重新扫码，或「改用官网登录」在官方隔离窗口完成后手动同步。',
+              'Refresh the code or sign in on the website and sync manually.',
+            )
           : null,
       tone: AccountBadgeTone.warm,
       preserveFullSubtitle: true,
     ),
     QrPhase.cancelled => _QrStatusCopy(
-      liveBadgeLabel: '本次扫码已取消',
+      liveBadgeLabel: appLanguage.value.text('本次扫码已取消', 'Scan canceled'),
       liveBadgeIcon: Icons.cancel_outlined,
       liveBadgeTone: AccountBadgeTone.neutral,
-      headline: '登录已取消',
-      subtitle: hasCustom && sanitizedCustom != '登录已取消'
+      headline: appLanguage.value.text('登录已取消', 'Sign-in canceled'),
+      subtitle:
+          hasCustom &&
+              sanitizedCustom !=
+                  appLanguage.value.text('登录已取消', 'Sign-in canceled')
           ? sanitizedCustom
-          : '如需登录请重新获取二维码',
+          : appLanguage.value.text(
+              '如需登录请重新获取二维码',
+              'Get a new code to sign in.',
+            ),
       tone: AccountBadgeTone.neutral,
       preserveFullSubtitle: hasCustom,
     ),
     QrPhase.failed => () {
       final detail = hasCustom
           ? sanitizedCustom
-          : (_sanitizeQrMessage(fallbackError, fallback: '扫码登录未完成，请重试') ??
-                '网络异常，请重试');
+          : (_sanitizeQrMessage(
+                  fallbackError,
+                  fallback: appLanguage.value.text(
+                    '扫码登录未完成，请重试',
+                    'QR sign-in incomplete. Try again.',
+                  ),
+                ) ??
+                appLanguage.value.text(
+                  '网络异常，请重试',
+                  'Network error. Try again.',
+                ));
       if (canUseQqWindow && !isQqWechat) {
         final reauth = detail.contains('QQ 互联要求重新登录');
         if (reauth ||
             detail.contains('无法加载 QQ 互联授权页面') ||
             detail.contains('无法加载 QQ 授权页面')) {
           return _QrStatusCopy(
-            liveBadgeLabel: '授权未完成 · 未登录',
+            liveBadgeLabel: appLanguage.value.text(
+              '授权未完成 · 未登录',
+              'Access incomplete · Signed out',
+            ),
             liveBadgeIcon: reauth
                 ? Icons.open_in_new_rounded
                 : Icons.wifi_off_rounded,
             liveBadgeTone: AccountBadgeTone.warm,
-            headline: reauth ? 'QQ 互联要求重新登录' : 'QQ 授权页未能加载',
+            headline: reauth
+                ? appLanguage.value.text(
+                    'QQ 互联要求重新登录',
+                    'QQ Connect needs a new sign-in',
+                  )
+                : appLanguage.value.text(
+                    'QQ 授权页未能加载',
+                    'QQ authorization failed',
+                  ),
             subtitle: reauth
-                ? '请用同一 QQ 在官方窗口扫码确认，登录后会自动读取曲库。'
-                : '请检查网络后重试应用内扫码，也可以用同一 QQ 在官方窗口扫码。',
-            guidanceNote: canSwitchToWechat ? '微信扫码可能会登录到不同的音乐账号。' : null,
+                ? appLanguage.value.text(
+                    '请用同一 QQ 在官方窗口扫码确认，登录后会自动读取曲库。',
+                    'Scan with the same QQ account. Your library will load automatically.',
+                  )
+                : appLanguage.value.text(
+                    '请检查网络后重试应用内扫码，也可以用同一 QQ 在官方窗口扫码。',
+                    'Check your connection or scan with the same QQ account on the website.',
+                  ),
+            guidanceNote: canSwitchToWechat
+                ? appLanguage.value.text(
+                    '微信扫码可能会登录到不同的音乐账号。',
+                    'WeChat may use a different music account.',
+                  )
+                : null,
             tone: AccountBadgeTone.warm,
             preserveFullSubtitle: true,
             failureKind: _QrFailureKind.qqConsent,
@@ -1391,21 +1666,42 @@ _QrStatusCopy _describeQrStatus({
       );
       final String? guidanceNote = canUseQqWindow
           ? (canSwitchToWechat
-                ? '用同一 QQ 在官方窗口扫码即可自动读取曲库。微信可能对应不同账号。'
-                : '也可在官方窗口用手机 QQ 扫码，确认后自动读取曲库。')
+                ? appLanguage.value.text(
+                    '用同一 QQ 在官方窗口扫码即可自动读取曲库。微信可能对应不同账号。',
+                    'Scan with the same QQ account to sync. WeChat may use a different account.',
+                  )
+                : appLanguage.value.text(
+                    '也可在官方窗口用手机 QQ 扫码，确认后自动读取曲库。',
+                    'Scan with QQ in the browser to sync automatically.',
+                  ))
           : canSwitchToWechat
-          ? '也可改用微信扫码，微信可能对应不同账号。'
+          ? appLanguage.value.text(
+              '也可改用微信扫码，微信可能对应不同账号。',
+              'WeChat may use another account.',
+            )
           : isSoda && failureKind == _QrFailureKind.verification
-          ? '若手机提示无法访问页面，请刷新二维码，用已登录的抖音 App 扫一扫。'
+          ? appLanguage.value.text(
+              '若手机提示无法访问页面，请刷新二维码，用已登录的抖音 App 扫一扫。',
+              'Refresh the code and scan with the Douyin app.',
+            )
           : canFallbackWebsite
-          ? '可重试扫码，或改用官网登录后手动同步。'
+          ? appLanguage.value.text(
+              '可重试扫码，或改用官网登录后手动同步。',
+              'Scan again or sign in on the web and sync manually.',
+            )
           : null;
       return switch (failureKind) {
         _QrFailureKind.security => _QrStatusCopy(
-          liveBadgeLabel: '安全校验提示 · 未登录',
+          liveBadgeLabel: appLanguage.value.text(
+            '安全校验提示 · 未登录',
+            'Security check · Signed out',
+          ),
           liveBadgeIcon: Icons.gpp_maybe_rounded,
           liveBadgeTone: AccountBadgeTone.warm,
-          headline: '需要额外安全验证（未登录）',
+          headline: appLanguage.value.text(
+            '需要额外安全验证（未登录）',
+            'Verification required',
+          ),
           subtitle: detail,
           guidanceNote: guidanceNote,
           tone: AccountBadgeTone.warm,
@@ -1414,10 +1710,13 @@ _QrStatusCopy _describeQrStatus({
           prioritizeQqWindow: prioritizeQqWindow,
         ),
         _QrFailureKind.timeout => _QrStatusCopy(
-          liveBadgeLabel: '请求超时 · 未登录',
+          liveBadgeLabel: appLanguage.value.text(
+            '请求超时 · 未登录',
+            'Timed out · Signed out',
+          ),
           liveBadgeIcon: Icons.timer_off_rounded,
           liveBadgeTone: AccountBadgeTone.warm,
-          headline: '检查超时，未完成登录',
+          headline: appLanguage.value.text('检查超时，未完成登录', 'Sign-in timed out'),
           subtitle: detail,
           guidanceNote: guidanceNote,
           tone: AccountBadgeTone.warm,
@@ -1426,10 +1725,16 @@ _QrStatusCopy _describeQrStatus({
           prioritizeQqWindow: prioritizeQqWindow,
         ),
         _QrFailureKind.network => _QrStatusCopy(
-          liveBadgeLabel: '网络异常 · 未登录',
+          liveBadgeLabel: appLanguage.value.text(
+            '网络异常 · 未登录',
+            'Offline · Signed out',
+          ),
           liveBadgeIcon: Icons.wifi_off_rounded,
           liveBadgeTone: AccountBadgeTone.danger,
-          headline: '网络异常，未完成登录',
+          headline: appLanguage.value.text(
+            '网络异常，未完成登录',
+            'Network error · Sign-in incomplete',
+          ),
           subtitle: detail,
           guidanceNote: guidanceNote,
           tone: AccountBadgeTone.danger,
@@ -1438,10 +1743,13 @@ _QrStatusCopy _describeQrStatus({
           prioritizeQqWindow: prioritizeQqWindow,
         ),
         _ => _QrStatusCopy(
-          liveBadgeLabel: '核验未通过 · 未登录',
+          liveBadgeLabel: appLanguage.value.text(
+            '核验未通过 · 未登录',
+            'Verification failed',
+          ),
           liveBadgeIcon: Icons.error_outline_rounded,
           liveBadgeTone: AccountBadgeTone.danger,
-          headline: '扫码登录未完成',
+          headline: appLanguage.value.text('扫码登录未完成', 'Sign-in incomplete'),
           subtitle: detail,
           guidanceNote: guidanceNote,
           tone: AccountBadgeTone.danger,
@@ -1463,28 +1771,44 @@ String _waitingHeadline({
   final raw = methodLabel?.trim();
   if (platform == AccountPlatform.qq) {
     return _isQqWechatMethod(platform, methodId, raw)
-        ? '请使用微信 App 扫一扫'
-        : '请使用手机 QQ 扫一扫';
+        ? appLanguage.value.text('请使用微信 App 扫一扫', 'Scan with WeChat')
+        : appLanguage.value.text('请使用手机 QQ 扫一扫', 'Scan with QQ');
   }
   if (platform == AccountPlatform.netease) {
-    return '请使用网易云音乐 App 扫一扫';
+    return appLanguage.value.text(
+      '请使用网易云音乐 App 扫一扫',
+      'Scan with NetEase Cloud Music',
+    );
   }
   if (platform == AccountPlatform.soda) {
     if (raw == null || raw.isEmpty || raw.contains('抖音')) {
-      return '请使用已登录的抖音 App 扫一扫';
+      return appLanguage.value.text(
+        '请使用已登录的抖音 App 扫一扫',
+        'Scan with Douyin while signed in',
+      );
     }
   }
   if (raw == null || raw.isEmpty) {
-    return '请使用 $platformName App 扫一扫';
+    return appLanguage.value.text(
+      '请使用 $platformName App 扫一扫',
+      'Scan with $platformName',
+    );
   }
   final target = raw.endsWith('扫码')
       ? raw.substring(0, raw.length - 2).trim()
       : raw;
   if (target.isEmpty) {
     return platform == AccountPlatform.soda
-        ? '请使用已登录的抖音 App 扫一扫'
-        : '请使用 $platformName App 扫一扫';
+        ? appLanguage.value.text(
+            '请使用已登录的抖音 App 扫一扫',
+            'Scan with Douyin while signed in',
+          )
+        : appLanguage.value.text(
+            '请使用 $platformName App 扫一扫',
+            'Scan with $platformName',
+          );
   }
+  if (appLanguage.value == AppLanguage.english) return 'Scan with $target';
   final startsAscii = RegExp(r'^[A-Za-z0-9]').hasMatch(target);
   final endsAscii = RegExp(r'[A-Za-z0-9]$').hasMatch(target);
   final prefix = startsAscii ? '请使用 ' : '请使用';
@@ -1494,27 +1818,49 @@ String _waitingHeadline({
 
 String _expiryHint(DateTime? expiresAt, {bool forVerification = false}) {
   if (expiresAt == null) {
-    return forVerification ? '仍受原二维码有效时限约束' : '二维码仅在当前窗口临时展示';
+    return forVerification
+        ? appLanguage.value.text(
+            '仍受原二维码有效时限约束',
+            'The original expiry time still applies',
+          )
+        : appLanguage.value.text(
+            '二维码仅在当前窗口临时展示',
+            'This code is only shown in this window',
+          );
   }
   final remaining = expiresAt.difference(DateTime.now());
   if (remaining.inSeconds <= 0) {
-    return forVerification ? '当前二维码即将超时' : '二维码即将过期';
+    return forVerification
+        ? appLanguage.value.text('当前二维码即将超时', 'Code expiring soon')
+        : appLanguage.value.text('二维码即将过期', 'Code expiring soon');
   }
   if (remaining.inMinutes >= 1) {
     final minutes = (remaining.inSeconds / 60).ceil();
-    return forVerification ? '原码约 $minutes 分钟内有效' : '约 $minutes 分钟内有效';
+    return forVerification
+        ? appLanguage.value.text(
+            '原码约 $minutes 分钟内有效',
+            'Original code expires in about $minutes min',
+          )
+        : appLanguage.value.text(
+            '约 $minutes 分钟内有效',
+            'Expires in about $minutes min',
+          );
   }
-  return forVerification ? '请尽快完成安全验证' : '请尽快扫码';
+  return forVerification
+      ? appLanguage.value.text('请尽快完成安全验证', 'Complete verification soon')
+      : appLanguage.value.text('请尽快扫码', 'Scan soon');
 }
 
 String _compactVerificationExpiryHint(DateTime expiresAt) {
   final remaining = expiresAt.difference(DateTime.now());
-  if (remaining.inSeconds <= 0) return '即将超时';
+  if (remaining.inSeconds <= 0) {
+    return appLanguage.value.text('即将超时', 'Expiring soon');
+  }
   if (remaining.inMinutes >= 1) {
     final minutes = (remaining.inSeconds / 60).ceil();
-    return '约 $minutes 分钟有效';
+    return appLanguage.value.text('约 $minutes 分钟有效', 'About $minutes min left');
   }
-  return '请尽快验证';
+  return appLanguage.value.text('请尽快验证', 'Verify soon');
 }
 
 class _QrMethodSwitcher extends StatelessWidget {
@@ -1683,7 +2029,7 @@ class _QrCodeCard extends StatelessWidget {
         icon: Icons.qr_code_2_rounded,
         iconColor: brandTint,
         badgeColor: brandTint.withValues(alpha: .12),
-        label: '获取中…',
+        label: tr(context, '获取中…', 'Loading…'),
       ),
       QrPhase.scanned => _QrPhaseOverlay(
         key: const ValueKey('overlay-scanned'),
@@ -1691,7 +2037,7 @@ class _QrCodeCard extends StatelessWidget {
         icon: Icons.check_circle_rounded,
         iconColor: const Color(0xFF0B8173),
         badgeColor: const Color(0xFFE2F5F2),
-        label: '已扫码',
+        label: tr(context, '已扫码', 'Scanned'),
       ),
       QrPhase.verifying => _QrPhaseOverlay(
         key: ValueKey('overlay-verifying-${verifyingLabel ?? "default"}'),
@@ -1701,7 +2047,7 @@ class _QrCodeCard extends StatelessWidget {
             : Icons.verified_user_rounded,
         iconColor: const Color(0xFF0B8173),
         badgeColor: const Color(0xFFE2F5F2),
-        label: verifyingLabel ?? '正在核验…',
+        label: verifyingLabel ?? tr(context, '正在核验…', 'Verifying…'),
       ),
       QrPhase.confirmed => _QrPhaseOverlay(
         key: const ValueKey('overlay-confirmed'),
@@ -1709,7 +2055,7 @@ class _QrCodeCard extends StatelessWidget {
         icon: Icons.check_rounded,
         iconColor: Colors.white,
         badgeColor: const Color(0xFF0B8173),
-        label: '登录成功',
+        label: tr(context, '登录成功', 'Signed in'),
       ),
       QrPhase.expired => _QrPhaseOverlay(
         key: const ValueKey('overlay-expired'),
@@ -1717,7 +2063,7 @@ class _QrCodeCard extends StatelessWidget {
         icon: Icons.refresh_rounded,
         iconColor: const Color(0xFFC9782D),
         badgeColor: const Color(0xFFFCF3E8),
-        label: '点击刷新',
+        label: tr(context, '点击刷新', 'Refresh'),
         onTap: onRefresh,
       ),
       QrPhase.cancelled => _QrPhaseOverlay(
@@ -1726,7 +2072,7 @@ class _QrCodeCard extends StatelessWidget {
         icon: Icons.refresh_rounded,
         iconColor: const Color(0xFF5D6C82),
         badgeColor: const Color(0xFFF1F5FA),
-        label: '重新扫码',
+        label: tr(context, '重新扫码', 'Scan again'),
         onTap: onRefresh,
       ),
       QrPhase.failed => () {
@@ -1735,25 +2081,25 @@ class _QrCodeCard extends StatelessWidget {
             Icons.gpp_maybe_rounded,
             const Color(0xFFC9782D),
             const Color(0xFFFCF3E8),
-            '重新扫码',
+            tr(context, '重新扫码', 'Scan again'),
           ),
           _QrFailureKind.timeout => (
             Icons.timer_off_rounded,
             const Color(0xFFC9782D),
             const Color(0xFFFCF3E8),
-            '点此重试',
+            tr(context, '点此重试', 'Retry'),
           ),
           _QrFailureKind.network => (
             Icons.wifi_off_rounded,
             const Color(0xFFD64556),
             const Color(0xFFFDECEF),
-            '点此重试',
+            tr(context, '点此重试', 'Retry'),
           ),
           _ => (
             Icons.error_outline_rounded,
             const Color(0xFFD64556),
             const Color(0xFFFDECEF),
-            '点此重试',
+            tr(context, '点此重试', 'Retry'),
           ),
         };
         return _QrPhaseOverlay(
@@ -1775,7 +2121,7 @@ class _QrCodeCard extends StatelessWidget {
                 icon: Icons.qr_code_2_rounded,
                 iconColor: brandTint,
                 badgeColor: brandTint.withValues(alpha: .12),
-                label: '获取中…',
+                label: tr(context, '获取中…', 'Loading…'),
               ),
     };
 
@@ -1923,15 +2269,19 @@ class _QrVerificationCard extends StatelessWidget {
         ? Icons.verified_user_rounded
         : Icons.gpp_maybe_rounded;
     final title = submitting
-        ? '正在提交验证'
+        ? tr(context, '正在提交验证', 'Verifying')
         : verificationOpen
-        ? '安全验证进行中'
-        : '需要安全验证';
+        ? tr(context, '安全验证进行中', 'Verifying…')
+        : tr(context, '需要安全验证', 'Verification required');
     final caption = submitting
-        ? '已收到校验结果，等待平台确认'
+        ? tr(context, '已收到校验结果，等待平台确认', 'Waiting for the service to confirm')
         : verificationOpen
-        ? '请在弹出的原生隔离窗口完成验证'
-        : '原二维码已隐藏 · 网易易盾交互验证';
+        ? tr(
+            context,
+            '请在弹出的原生隔离窗口完成验证',
+            'Complete verification in the isolated window',
+          )
+        : tr(context, '原二维码已隐藏 · 网易易盾交互验证', 'Code hidden · Yidun verification');
     final expiryText = expiresAt != null
         ? _compactVerificationExpiryHint(expiresAt!)
         : null;
@@ -2246,7 +2596,7 @@ class _QrActionRow extends StatelessWidget {
             ),
             onPressed: onFallbackWebsite,
             icon: const Icon(Icons.open_in_browser_rounded, size: 16),
-            label: const Text('改用官网登录'),
+            label: Text(tr(context, '改用官网登录', 'Use website')),
           ),
         );
       }
@@ -2267,7 +2617,7 @@ class _QrActionRow extends StatelessWidget {
             ),
             onPressed: onFallbackWebsite,
             icon: const Icon(Icons.open_in_browser_rounded, size: 15.5),
-            label: const Text('改用官网登录'),
+            label: Text(tr(context, '改用官网登录', 'Use website')),
           ),
         );
       }
@@ -2280,7 +2630,7 @@ class _QrActionRow extends StatelessWidget {
         ),
         onPressed: onFallbackWebsite,
         icon: const Icon(Icons.open_in_browser_rounded, size: 15),
-        label: const Text('改用官网登录'),
+        label: Text(tr(context, '改用官网登录', 'Use website')),
       );
     }
 
@@ -2312,17 +2662,21 @@ class _QrActionRow extends StatelessWidget {
               ),
               label: Text(
                 verificationSubmitting
-                    ? '正在提交验证…'
+                    ? tr(context, '正在提交验证…', 'Submitting…')
                     : verificationOpen
-                    ? '等待安全验证…'
-                    : '开始安全验证',
+                    ? tr(context, '等待安全验证…', 'Waiting…')
+                    : tr(context, '开始安全验证', 'Start verification'),
               ),
             ),
           ),
           if (canFallbackWebsite) buildWebsiteFallbackButton(),
         ] else if (isPollingPhase) ...[
           Tooltip(
-            message: '立即检查当前二维码的登录结果，不会刷新二维码（⌘R）',
+            message: tr(
+              context,
+              '立即检查当前二维码的登录结果，不会刷新二维码（⌘R）',
+              'Check sign-in without refreshing the code (⌘R)',
+            ),
             child: TactilePress(
               enabled: canCheck,
               pressedScale: 0.96,
@@ -2339,7 +2693,11 @@ class _QrActionRow extends StatelessWidget {
                   size: 16,
                 ),
                 label: Text(
-                  checking ? (retrying ? '正在重试检查…' : '正在检查结果…') : '我已确认，检查结果',
+                  checking
+                      ? (retrying
+                            ? tr(context, '正在重试检查…', 'Retrying…')
+                            : tr(context, '正在检查结果…', 'Checking…'))
+                      : tr(context, '我已确认，检查结果', 'Check sign-in'),
                 ),
               ),
             ),
@@ -2355,7 +2713,7 @@ class _QrActionRow extends StatelessWidget {
             ),
             onPressed: canRefresh ? onRefresh : null,
             icon: const Icon(Icons.refresh_rounded, size: 15),
-            label: const Text('刷新二维码'),
+            label: Text(tr(context, '刷新二维码', 'Refresh code')),
           ),
         ] else if (primaryRefresh) ...[
           if (phase == QrPhase.failed && onSwitchToQqWindow != null) ...[
@@ -2377,7 +2735,11 @@ class _QrActionRow extends StatelessWidget {
                     : Icons.refresh_rounded,
                 size: 15.5,
               ),
-              label: Text(prioritizeQqWindow ? '官方 QQ 扫码' : '重试'),
+              label: Text(
+                prioritizeQqWindow
+                    ? tr(context, '官方 QQ 扫码', 'QQ QR code')
+                    : tr(context, '重试', 'Retry'),
+              ),
             ),
             OutlinedButton.icon(
               key: ValueKey(
@@ -2397,7 +2759,11 @@ class _QrActionRow extends StatelessWidget {
                     : Icons.open_in_new_rounded,
                 size: 15.5,
               ),
-              label: Text(prioritizeQqWindow ? '重试' : '官方 QQ 扫码'),
+              label: Text(
+                prioritizeQqWindow
+                    ? tr(context, '重试', 'Retry')
+                    : tr(context, '官方 QQ 扫码', 'QQ QR code'),
+              ),
             ),
             if (canSwitchToWechat)
               OutlinedButton.icon(
@@ -2409,7 +2775,7 @@ class _QrActionRow extends StatelessWidget {
                 ),
                 onPressed: onSwitchToWechat,
                 icon: const Icon(Icons.qr_code_2_rounded, size: 15.5),
-                label: const Text('改用微信扫码'),
+                label: Text(tr(context, '改用微信扫码', 'Use WeChat')),
               ),
             if (canFallbackWebsite)
               TextButton(
@@ -2419,7 +2785,7 @@ class _QrActionRow extends StatelessWidget {
                   textStyle: secondaryTextStyle,
                 ),
                 onPressed: onFallbackWebsite,
-                child: const Text('官网手动同步'),
+                child: Text(tr(context, '官网手动同步', 'Manual web sync')),
               ),
           ] else if (canSwitchToWechat) ...[
             TactilePress(
@@ -2433,7 +2799,7 @@ class _QrActionRow extends StatelessWidget {
                 ),
                 onPressed: onSwitchToWechat,
                 icon: const Icon(Icons.qr_code_2_rounded, size: 16),
-                label: const Text('改用微信扫码'),
+                label: Text(tr(context, '改用微信扫码', 'Use WeChat')),
               ),
             ),
             if (canFallbackWebsite) buildWebsiteFallbackButton(tonal: true),
@@ -2448,7 +2814,7 @@ class _QrActionRow extends StatelessWidget {
               ),
               onPressed: canRefresh ? onRefresh : null,
               icon: const Icon(Icons.refresh_rounded, size: 15),
-              label: const Text('重试'),
+              label: Text(tr(context, '重试', 'Retry')),
             ),
           ] else if (prioritizeWebsiteFallback) ...[
             buildWebsiteFallbackButton(primary: true),
@@ -2461,7 +2827,7 @@ class _QrActionRow extends StatelessWidget {
               ),
               onPressed: canRefresh ? onRefresh : null,
               icon: const Icon(Icons.refresh_rounded, size: 15),
-              label: const Text('重试'),
+              label: Text(tr(context, '重试', 'Retry')),
             ),
           ] else ...[
             TactilePress(
@@ -2478,7 +2844,11 @@ class _QrActionRow extends StatelessWidget {
                 ),
                 onPressed: canRefresh ? onRefresh : null,
                 icon: const Icon(Icons.refresh_rounded, size: 16),
-                label: Text(isRetry ? '重试' : '刷新二维码'),
+                label: Text(
+                  isRetry
+                      ? tr(context, '重试', 'Retry')
+                      : tr(context, '刷新二维码', 'Refresh code'),
+                ),
               ),
             ),
             if (canFallbackWebsite) buildWebsiteFallbackButton(),
@@ -2495,7 +2865,7 @@ class _QrActionRow extends StatelessWidget {
               ),
               onPressed: onDone,
               icon: const Icon(Icons.check_rounded, size: 16),
-              label: const Text('完成'),
+              label: Text(tr(context, '完成', 'Done')),
             ),
           ),
         if (phase != QrPhase.confirmed)
@@ -2507,7 +2877,7 @@ class _QrActionRow extends StatelessWidget {
               textStyle: buttonTextStyle,
             ),
             onPressed: onCancel,
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
       ],
     );

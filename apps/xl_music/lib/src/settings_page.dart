@@ -605,15 +605,22 @@ class _SettingsLayout extends StatelessWidget {
       header: true,
       child: Text(title, style: Theme.of(context).textTheme.headlineMedium),
     );
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: wide ? 1160 : 760),
-        child: Column(
+    // Keep the viewport full width so wheel and trackpad input in either
+    // gutter reaches the same scroll position as input above the cards.
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final margin = pageSidePadding(MediaQuery.sizeOf(context).width);
+        final inset =
+            ((bounds.maxWidth - (wide ? 1160 : 760)) / 2).clamp(
+              margin,
+              double.infinity,
+            ) +
+            4;
+        return Column(
           children: [
             if (onBack != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+                padding: EdgeInsets.fromLTRB(inset, 8, inset, 12),
                 child: Row(
                   spacing: 8,
                   children: [
@@ -635,7 +642,7 @@ class _SettingsLayout extends StatelessWidget {
                     wide ? 'settings-main-scroll' : 'settings-storage-scroll',
                   ),
                   primary: false,
-                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+                  padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
                   children: [
                     if (onBack == null) ...[
                       heading,
@@ -647,8 +654,8 @@ class _SettingsLayout extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }

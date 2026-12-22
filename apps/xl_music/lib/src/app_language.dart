@@ -10,6 +10,9 @@ enum AppLanguage {
 
   const AppLanguage(this.label, this.locale);
   final String label;
+
+  String text(String chinese, String english) =>
+      this == AppLanguage.english ? english : chinese;
   final Locale locale;
 
   static AppLanguage resolve(List<Locale>? locales) {
@@ -38,11 +41,12 @@ class AppLanguageScope extends InheritedWidget {
       language != oldWidget.language;
 }
 
+AppLanguage languageOf(BuildContext context) =>
+    context.dependOnInheritedWidgetOfExactType<AppLanguageScope>()?.language ??
+    AppLanguage.chinese;
+
 String tr(BuildContext context, String chinese, String english) =>
-    context.dependOnInheritedWidgetOfExactType<AppLanguageScope>()?.language ==
-        AppLanguage.english
-    ? english
-    : chinese;
+    languageOf(context).text(chinese, english);
 
 final appLanguage = AppLanguagePreference();
 

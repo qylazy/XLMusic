@@ -1,6 +1,8 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_language.dart';
+
 import 'account_ui.dart';
 import 'accounts/models.dart';
 import 'design.dart';
@@ -163,4 +165,4 @@ BoxDecoration _idleMusicRowDecoration(
 );
 
 String musicPlatformName(MusicPlatform? platform) =>
-    platform?.displayName ?? '本地音乐';
+    platform?.displayName ?? appLanguage.value.text('本地音乐', 'Local music');
