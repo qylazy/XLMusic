@@ -371,6 +371,23 @@ class _SignatureVerificationCard extends StatelessWidget {
       Color tone,
       Color bg,
     ) = switch (status) {
+      SourceSignatureStatus.official => (
+        Icons.verified_rounded,
+        tr(context, '官方插件', 'Official plugin'),
+        publisherKey == null
+            ? tr(
+                context,
+                '文件指纹与 XLMusic 旧版内置插件一致。',
+                'Matches the bundled plugin from an earlier XLMusic release.',
+              )
+            : tr(
+                context,
+                '已验证 XLMusic 插件发布签名。',
+                'Verified the XLMusic plugin signature.',
+              ),
+        p.accentInk,
+        p.accentSoft,
+      ),
       SourceSignatureStatus.trusted => (
         Icons.verified_rounded,
         tr(context, '签名有效 · 可信发布者', 'Valid signature · Trusted publisher'),

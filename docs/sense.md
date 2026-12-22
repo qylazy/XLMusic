@@ -130,11 +130,15 @@ Mac 版按文字要求选歌时，进度页显示本次请求、音乐记忆样�
 
 模型只可提供受限的结构化建议。播放器在本机校验意图、解析相对时间并执行排除规则。AI 不可用、结果无效或额度不足时会退回本机解析，不会自动换用其他收费服务。
 
-在「设置 → XL Sense → AI 解析每日额度」或「学习与隐私」中可以调整[每日预算](../apps/xl_music/lib/src/sense/budget.dart)。两个入口同步。用 `./scripts/xl build macos --release --dart-define=XL_SENSE_LOCAL_TEST=true` 构建的本地测试包默认不限额，保留已有的关闭设置和累计用量。测试模式下可再手动指定额度。普通构建默认每天 6,000 token，可选「关闭」、3,000、6,000、12,000 或「不限」。选择「不限」后，XL Sense 继续统计用量，服务商的计费和限额仍然适用。切换额度保留当天的用量，按本地日期跨天归零。
+在「设置 → XL Sense → AI 解析每日额度」或「学习与隐私」中可以调整[每日预算](../apps/xl_music/lib/src/sense/budget.dart)。两个入口同步。用 `./scripts/xl build macos --release --dart-define=XL_SENSE_LOCAL_TEST=true` 构建的本地测试包默认不限额，保留已有的关闭设置和累计用量。测试模式下可再手动指定额度。普通构建首次使用默认每天 100 万 token，可选 100 万、500 万、1000 万、不限制或自定义。旧额度保留为自定义值，输入 0 可关闭。选择「不限制」后，XL Sense 继续统计用量，服务商的计费和限额仍然适用。切换额度保留当天的用量，按本地日期跨天归零。
 
 每日额度为「不限」时，XL Sense 不向 ChatGPT 等支持省略输出限制的服务指定输出上限，思考强度沿用设置。Anthropic Messages 必须提交 max_tokens，因此不限模式下使用 4,096。服务自身的限制仍然有效。
 
 设置每日额度时，应用从当日剩余额度中扣除输入字节数和封装开销，将余量作为本次输出上限。自动推荐还会给手动请求保留 2,400 tokens。请求结束后优先按服务商返回的用量结算，缺失时标为估算。设置了每日上限时，预留不足时选歌退回本机解析，音乐记忆停止请求并保留当前草稿。这里只统计 XL Sense 请求，其他 AI 功能单独计算。
+
+## 插件来源
+
+XL Sense 使用独立的 Ed25519 插件发布密钥。应用核对插件标识和已经过运行时验证的公钥。旧版内置包按完整文件的 SHA-256 指纹确认来源。修改插件后，使用 [签名工具](../sdk/examples/sign-source.mjs) 对生成的原始包签名，私钥保存在仓库外。第三方重新打包不继承官方标记。
 
 ## 开发和离线验证
 
@@ -142,11 +146,11 @@ Mac 版按文字要求选歌时，进度页显示本次请求、音乐记忆样�
 
 宿主将初选后的候选送入独立插件进程，每项只有整数分数 `score`、本批次的歌手分组编号 `artist`、熟悉标记 `familiar` 和近期标记 `recent`。插件看不到歌名、路径、账号、原始记忆、模型密钥或稳定的曲目编号。插件只返回下标排列 `order`。[运行时](../crates/plugin-runtime/src/recommend.rs)校验候选数量为 1 至 128，且每个下标恰好出现一次。选曲范围和播放操作由宿主管理。
 
-在仓库根目录使用 Node.js 24 和 Rust 工具链。以下命令将生成包与随应用附带的版本逐字节比较，再检查清单并验证一次真实排序。
+在仓库根目录使用 Node.js 24 和 Rust 工具链。以下命令将生成包与官方签名包的 payload 逐字节比较，再检查清单并验证一次真实排序。
 
 ```sh
 cargo build --locked -p xl-source-worker
-node sdk/examples/sense.mts | cmp - apps/xl_music/assets/plugins/sense.xlplugin
+node --test sdk/typescript/recommend.test.mjs
 node sdk/typescript/check-plugin.mjs apps/xl_music/assets/plugins/sense.xlplugin
 node sdk/typescript/check-plugin.mjs apps/xl_music/assets/plugins/sense.xlplugin '{"action":"rank","candidates":[{"score":870,"artist":0,"familiar":true,"recent":false},{"score":866,"artist":0,"familiar":true,"recent":false},{"score":856,"artist":1,"familiar":false,"recent":false}]}'
 ```

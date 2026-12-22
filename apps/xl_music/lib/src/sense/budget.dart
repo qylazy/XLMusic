@@ -37,7 +37,10 @@ final class SenseBudget extends ChangeNotifier {
 
   // Use an explicit label on disk so corrupt negative limits fail closed.
   static const unlimited = -2;
-  static const limits = [0, 3000, 6000, 12000, unlimited];
+  static const defaultLimit = 1000000;
+  static const limits = [defaultLimit, 5000000, 10000000, unlimited];
+  static bool validLimit(int value) =>
+      value == 0 || value >= _minimumOutput + _overhead;
   static const _minimumOutput = 384;
   static const _overhead = 32;
   int? get availablePromptBytes =>
@@ -51,7 +54,7 @@ final class SenseBudget extends ChangeNotifier {
   bool _running = false;
   int _day = 0, _used = 0, _calls = 0, _reserved = 0;
   final bool localTest;
-  int _standardLimit = 6000;
+  int _standardLimit = defaultLimit;
   late int _limit = localTest ? unlimited : _standardLimit;
   bool _estimated = false;
 
@@ -98,7 +101,7 @@ final class SenseBudget extends ChangeNotifier {
           when used >= 0 && calls >= 0) {
         int decodeLimit(Object? value) => switch (value) {
           'unlimited' => unlimited,
-          int value when value >= 0 && limits.contains(value) => value,
+          int value when validLimit(value) => value,
           _ => throw const FormatException(),
         };
         _standardLimit = decodeLimit(limit);
@@ -122,12 +125,14 @@ final class SenseBudget extends ChangeNotifier {
   }
 
   Future<void> setLimit(int value) async {
-    if (!limits.contains(value)) throw ArgumentError.value(value, 'limit');
+    if (value != unlimited && !validLimit(value)) {
+      throw ArgumentError.value(value, 'limit');
+    }
     await load();
     if (_disposed) return;
     _rollOver();
     if (!localTest || value == 0 || _standardLimit == 0) {
-      _standardLimit = localTest && value != 0 ? 6000 : value;
+      _standardLimit = localTest && value != 0 ? defaultLimit : value;
     }
     _limit = value;
     await _persist();
@@ -188,10 +193,15 @@ final class SenseBudget extends ChangeNotifier {
     if (output != null && output < minimumOutput) {
       throw StateError('今日 AI 额度不足');
     }
-    final reservation = input + (output ?? 0);
+    // Never send a multi-million daily allowance as a single model output limit.
+    final responseLimit = output?.clamp(
+      0,
+      minimumOutput > 12000 ? minimumOutput : 12000,
+    );
+    final reservation = input + (responseLimit ?? 0);
     _running = true;
     final meter = AiUsageMeter(
-      maxOutputTokens: output,
+      maxOutputTokens: responseLimit,
       allowLargeInput: localTest && configuredLimit == unlimited,
       onText: onText,
       onAccepted: onAccepted,

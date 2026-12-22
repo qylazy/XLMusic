@@ -81,7 +81,9 @@ mod tests {
     }
 
     fn script(code: &str) -> String {
-        let mut package: Value = serde_json::from_str(EXAMPLE).unwrap();
+        let envelope: Value = serde_json::from_str(EXAMPLE).unwrap();
+        let mut package: Value =
+            serde_json::from_str(envelope["payload"].as_str().unwrap()).unwrap();
         package["code"] = json!(code);
         package.to_string()
     }

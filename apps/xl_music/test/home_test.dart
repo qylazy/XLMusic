@@ -812,8 +812,6 @@ void main() {
       expect(shelf, findsNothing);
       await tester.ensureVisible(find.text('关于与更新').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('关于与更新').last);
-      await tester.pumpAndSettle();
       expect(find.textContaining('当前版本'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       deck.dispose();
@@ -1154,8 +1152,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('nav-settings')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('关于与更新').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('关于与更新').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('当前版本'), findsOneWidget);
 

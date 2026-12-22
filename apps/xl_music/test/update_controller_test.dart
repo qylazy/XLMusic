@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xl_music/src/app_language.dart';
 import 'package:xl_music/src/design.dart';
-import 'package:xl_music/src/extensions.dart';
+import 'package:xl_music/src/update_card.dart';
 import 'package:xl_music/src/release_feed.dart';
 import 'package:xl_music/src/update_controller.dart';
 
@@ -109,53 +109,64 @@ void main() {
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   });
 
-  test('public upgrade retains opt-out and never reads a private credential', () async {
-    feed.private = false;
-    feed.update = _release;
-    prefs.writeAsStringSync(jsonEncode({
-      'repo': 'QingyChen/XLMusic',
-      'private': true,
-      'automatic': false,
-      'connected': true,
-    }));
-    final c = create();
-    addTearDown(c.dispose);
-    await c.load();
-    expect(c.automatic, isFalse);
-    expect(c.connected, isTrue);
-    await c.check(background: true);
-    expect(feed.calls, 0);
-    await c.check();
-    expect(c.phase, UpdatePhase.available);
-    expect(feed.installed, isNull);
-    await c.install();
-    expect(feed.nativeCalls, ['available', 'install']);
-  });
-
-  test('public checks retry network failure in an hour then resume daily checks', () async {
-    feed.private = false;
-    final scheduled = <Duration>[];
-    await runZoned(() async {
+  test(
+    'public upgrade retains opt-out and never reads a private credential',
+    () async {
+      feed.private = false;
+      feed.update = _release;
+      prefs.writeAsStringSync(
+        jsonEncode({
+          'repo': 'QingyChen/XLMusic',
+          'private': true,
+          'automatic': false,
+          'connected': true,
+        }),
+      );
       final c = create();
       addTearDown(c.dispose);
       await c.load();
-      expect(scheduled.last, UpdateController.startupDelay);
-      feed.issue = UpdateIssue.network;
+      expect(c.automatic, isFalse);
+      expect(c.connected, isTrue);
       await c.check(background: true);
-      expect(scheduled.last, const Duration(hours: 1));
-      feed.issue = null;
-      feed.update = _release;
-      await c.check(background: true);
-      expect(scheduled.last, UpdateController.interval);
-      expect(prompts, ['0.6.0']);
-      expect(feed.nativeCalls, ['available']);
-    }, zoneSpecification: ZoneSpecification(
-      createTimer: (self, parent, zone, duration, fn) {
-        if (duration >= const Duration(seconds: 1)) scheduled.add(duration);
-        return parent.createTimer(zone, duration, fn);
-      },
-    ));
-  });
+      expect(feed.calls, 0);
+      await c.check();
+      expect(c.phase, UpdatePhase.available);
+      expect(feed.installed, isNull);
+      await c.install();
+      expect(feed.nativeCalls, ['available', 'install']);
+    },
+  );
+
+  test(
+    'public checks retry network failure in an hour then resume daily checks',
+    () async {
+      feed.private = false;
+      final scheduled = <Duration>[];
+      await runZoned(
+        () async {
+          final c = create();
+          addTearDown(c.dispose);
+          await c.load();
+          expect(scheduled.last, UpdateController.startupDelay);
+          feed.issue = UpdateIssue.network;
+          await c.check(background: true);
+          expect(scheduled.last, const Duration(hours: 1));
+          feed.issue = null;
+          feed.update = _release;
+          await c.check(background: true);
+          expect(scheduled.last, UpdateController.interval);
+          expect(prompts, ['0.6.0']);
+          expect(feed.nativeCalls, ['available']);
+        },
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, duration, fn) {
+            if (duration >= const Duration(seconds: 1)) scheduled.add(duration);
+            return parent.createTimer(zone, duration, fn);
+          },
+        ),
+      );
+    },
+  );
 
   test('first launch, broken preferences and missing access never contact a private repository', () async {
     for (final corrupt in [
@@ -360,7 +371,7 @@ void main() {
           home: Scaffold(
             body: Padding(
               padding: const EdgeInsets.all(16),
-              child: UpdatePage(controller: c, onBack: () {}),
+              child: SingleChildScrollView(child: UpdateCard(c)),
             ),
           ),
         ),

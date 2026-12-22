@@ -22,7 +22,6 @@ import 'design.dart';
 import 'desktop_lyrics.dart';
 import 'desktop_controls.dart';
 import 'player_preferences.dart';
-import 'extensions.dart';
 import 'global_music_search.dart';
 import 'library.dart';
 import 'lyrics_controller.dart';
@@ -58,8 +57,7 @@ enum _HomeSection {
   settings('设置', Icons.settings_outlined, Icons.settings_rounded),
   plugins('插件中心', Icons.extension_outlined, Icons.extension_rounded),
   sense('XL Sense', Icons.radio_outlined, Icons.radio_rounded),
-  classifier('AI 分类', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded),
-  about('关于与更新', Icons.info_outline_rounded, Icons.info_rounded);
+  classifier('AI 分类', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded);
 
   const _HomeSection(this.label, this.icon, this.activeIcon);
 
@@ -79,7 +77,6 @@ enum _HomeSection {
     _HomeSection.plugins => 'Plugins',
     _HomeSection.sense => label,
     _HomeSection.classifier => 'AI classification',
-    _HomeSection.about => 'About and updates',
   });
 
   ValueKey<String> get navKey => ValueKey(
@@ -966,9 +963,6 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   String _selectedEntry(List<FeatureEntry> entries) {
-    if (section == _HomeSection.about) {
-      return _settingsEntry.id;
-    }
     // Multiple packages may point at the same destination. Prefer the one
     // the user chose, falling back to the first remaining shortcut.
     String? fallback;
@@ -1428,12 +1422,6 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                                 onOpenPlaylistDetail:
                                                     _openQqPlaylists,
                                               ),
-                                              _HomeSection.about => UpdatePage(
-                                                controller: _updates,
-                                                onBack: () => select(
-                                                  _HomeSection.settings,
-                                                ),
-                                              ),
                                             },
                                           ),
                                         ),
@@ -1604,7 +1592,6 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     desktop: widget.desktop,
     unavailableShortcuts: _unavailableShortcuts,
     setGlobalShortcut: _setGlobalShortcut,
-    onAbout: () => select(_HomeSection.about),
   );
 
   Widget _libraryViews() {

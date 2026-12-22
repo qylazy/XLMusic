@@ -214,7 +214,6 @@ void main() {
       desktop: DesktopControls(),
       unavailableShortcuts: unavailable,
       setGlobalShortcut: (_, _) async {},
-      onAbout: () {},
       aiConnections: c.ai,
       sense: c,
     );
@@ -939,7 +938,12 @@ void main() {
       await _tap(tester, find.byTooltip('忘记'));
       expect(c.book.rules, isEmpty);
       expect(c.book.recipes.keys, ['录音室']);
-      await _tap(tester, find.text('3000'));
+      await _tap(tester, find.text('自定义'));
+      await tester.enterText(
+        find.byKey(const ValueKey('custom-budget-input')),
+        '3000',
+      );
+      await _tap(tester, find.text('保存'));
       expect(c.budget.limit, 3000);
       await _tap(tester, find.text('完成').last);
       await _tap(tester, find.text('完成').last);
@@ -1598,7 +1602,7 @@ void main() {
       await show(tester, const Size(1100, 740), ai: ai);
       await _tap(tester, _key('memory-entry'));
       await _tap(tester, _key('memory-settings'));
-      await _tap(tester, find.text('不限').last);
+      await _tap(tester, find.text('不限制').last);
       await _tap(tester, find.text('完成').last);
       expect(find.text('AI 选歌'), findsNothing);
       expect(find.byTooltip(RegExp('AI 选歌')), findsOneWidget);
@@ -1686,7 +1690,7 @@ void main() {
     expect(memory.dx, closeTo(tester.getTopLeft(find.text('缓存管理')).dx, 1));
     expect(memory.dx, closeTo(tester.getTopLeft(find.text('AI 解析每日额度')).dx, 1));
     await _tap(tester, _key('budget'));
-    await _tap(tester, find.text('不限').last);
+    await _tap(tester, find.text('不限制').last);
     expect(c.budget.limit, SenseBudget.unlimited);
     expect(c.budget.calls, 0);
     await tester.ensureVisible(find.text('关于与更新'));
@@ -1695,14 +1699,14 @@ void main() {
     await _tap(tester, find.text('学习与隐私'));
     expect(
       tester
-          .widget<ChoiceChip>(_inDialog(find.widgetWithText(ChoiceChip, '不限')))
+          .widget<ChoiceChip>(_inDialog(find.widgetWithText(ChoiceChip, '不限制')))
           .selected,
       isTrue,
     );
-    await _tap(tester, _inDialog(find.text('12000')));
+    await _tap(tester, _inDialog(find.text('500 万')));
     await _tap(tester, find.text('完成'));
     expect(
-      find.descendant(of: _key('budget'), matching: find.text('12000')),
+      find.descendant(of: _key('budget'), matching: find.text('500 万')),
       findsOneWidget,
     );
   });
@@ -1724,7 +1728,12 @@ void main() {
       await _tap(tester, find.text('Learning & privacy'));
       expect(find.textContaining('Listening history is off'), findsOneWidget);
       expect(find.textContaining('Local mixes need no setup'), findsOneWidget);
-      await _tap(tester, find.text('Off'));
+      await _tap(tester, find.text('Custom'));
+      await tester.enterText(
+        find.byKey(const ValueKey('custom-budget-input')),
+        '0',
+      );
+      await _tap(tester, find.text('Save'));
       expect(c.budget.limit, 0);
       await _tap(tester, find.text('Done'));
       expect(find.text('Learning paused'), findsOneWidget);

@@ -4,8 +4,12 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
+
+final class ManifestHttpException extends HttpException {
+  ManifestHttpException(this.status) : super('获取更新清单失败（HTTP $status）');
+  final int status;
+}
 
 abstract final class Updates {
   static const version = '0.5.1+19';
@@ -40,7 +44,6 @@ abstract final class Updates {
   static const _maxBytes = 256 * 1024;
   static const _deadline = Duration(seconds: 15);
 
-  @visibleForTesting
   static Future<String> fetchManifest(Uri endpoint) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8)
@@ -79,7 +82,7 @@ abstract final class Updates {
         continue;
       }
       if (response.statusCode != HttpStatus.ok) {
-        throw HttpException('获取更新清单失败（HTTP ${response.statusCode}）');
+        throw ManifestHttpException(response.statusCode);
       }
       final encoding = response.headers.value(
         HttpHeaders.contentEncodingHeader,

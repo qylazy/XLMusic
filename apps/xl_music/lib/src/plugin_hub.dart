@@ -320,7 +320,7 @@ class _OriginBadge extends StatelessWidget {
         : Color.lerp(p.accentSecondary, p.ink, .16)!;
     final bg = p.accentSecondary.withValues(alpha: p.isDark ? .16 : .10);
     final border = p.accentSecondary.withValues(alpha: p.isDark ? .34 : .26);
-    const label = '官方服务';
+    final label = tr(context, '官方插件', 'Official plugin');
 
     return Container(
       padding: EdgeInsets.symmetric(
@@ -673,7 +673,7 @@ class _HubLyricSourceCard extends StatelessWidget {
                       ),
                     ),
                     _VersionChip(
-                      label: '官方内置 · ${Updates.version}',
+                      label: '官方插件 · ${Updates.version}',
                       compact: true,
                     ),
                   ],

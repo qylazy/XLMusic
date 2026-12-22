@@ -286,6 +286,21 @@ List<_Response> _assets({
 }
 
 void _privateUpdateTests() {
+  test('public feed retries a transient failure once and respects HTTP rate limits', () async {
+    final feed = GitHubReleaseFeed(repository: _repository, private: false);
+    for (final statuses in [[429], [503, 429]]) {
+      await expectLater(_mockHub([
+        for (final code in statuses) _Response([], statusCode: code),
+      ], () => feed.latest(_token), inspect: (client) {
+        expect(client.requests, hasLength(statuses.length));
+        for (final (url, request) in client.requests) {
+          expect(url.host, 'github.com');
+          expect(request.headers.value(HttpHeaders.authorizationHeader), isNull);
+        }
+      }), _issue(UpdateIssue.rateLimit));
+    }
+  });
+
   test('private access rejects credentials and repository overrides before networking', () async {
     await HttpOverrides.runZoned(() async {
       for (final token in [null, '', 'old-token', '$_token\n', '$_token bad']) {
@@ -398,26 +413,8 @@ void _privateUpdateTests() {
           final name = files.first['name'] as String;
           final length = await File('$directory/$name').length();
           List<_Response> responses() => [
-            _json({
-              'draft': false,
-              'prerelease': false,
-              'tag_name': 'v${data['version']}',
-              'assets': [
-                {
-                  'state': 'uploaded',
-                  'id': 716,
-                  'name': 'xlmusic-update.json',
-                  'size': bytes.length,
-                },
-                {
-                  'state': 'uploaded',
-                  'id': 717,
-                  'name': name,
-                  'size': length,
-                  'digest': 'sha256:${files.first['sha256']}',
-                },
-              ],
-            }),
+            _Response.redirect('https://github.com/${Updates.repo}/releases/download/v${data['version']}/xlmusic-update.json'),
+            _Response.redirect('https://release-assets.githubusercontent.com/manifest'),
             _Response([bytes], length: bytes.length),
           ];
           for (final raw in files) {
@@ -438,7 +435,10 @@ void _privateUpdateTests() {
               [...responses(), _Response.redirect('https://release-assets.githubusercontent.com/test?sig=test')],
               () => before.installer(pending, null),
               inspect: (client) {
-                for (final (_, request) in client.requests) {
+                expect(client.requests.first.$1.path, '/${Updates.repo}/releases/latest/download/xlmusic-update.json');
+                expect(client.requests.last.$1.path, '/${Updates.repo}/releases/download/v${pending.version}/$name');
+                for (final (url, request) in client.requests) {
+                  expect(url.host, isNot('api.github.com'));
                   expect(request.headers.value(HttpHeaders.authorizationHeader), isNull);
                 }
               },

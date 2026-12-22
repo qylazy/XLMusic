@@ -2,7 +2,13 @@ part of 'sources.dart';
 
 typedef SourceChange = ({String id, SourceInfo? active});
 
-enum SourceSignatureStatus { unsigned, verified, trusted }
+enum SourceSignatureStatus { unsigned, verified, trusted, official }
+
+// The worker verifies Ed25519 before returning a publisher key. Older releases
+// shipped one unsigned ranker, so recognize only those exact bytes.
+const _sensePublisher = '/VPbLuNaaEGZd2Jbkb65xJyLESrsV/zAyR7NPO8f6gY=';
+const _legacySenseDigest =
+    '41a89065880e70f34531bd5312a364265c7fa7cb33afafbd614555d2b1f0c3fa';
 
 /// An immutable approval snapshot. Editing the imported file cannot change
 /// either the package being installed or the permissions shown to the user.
@@ -24,12 +30,17 @@ final class SourceInfo {
         _ => null,
       },
       publisherKey = metadata['publisherKey'] as String?,
-      signatureStatus = switch (metadata['publisherKey']) {
-        null => SourceSignatureStatus.unsigned,
-        final String key when trustedPublishers[metadata['id']] == key =>
-          SourceSignatureStatus.trusted,
-        _ => SourceSignatureStatus.verified,
-      } {
+      signatureStatus =
+          metadata['id'] == 'org.xlmusic.sense' &&
+              (metadata['publisherKey'] == _sensePublisher ||
+                  _digest == _legacySenseDigest)
+          ? SourceSignatureStatus.official
+          : switch (metadata['publisherKey']) {
+              null => SourceSignatureStatus.unsigned,
+              final String key when trustedPublishers[metadata['id']] == key =>
+                SourceSignatureStatus.trusted,
+              _ => SourceSignatureStatus.verified,
+            } {
     final descriptor = metadata['platform'] as Map<String, dynamic>?;
     platform = descriptor == null
         ? null

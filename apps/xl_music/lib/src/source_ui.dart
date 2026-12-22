@@ -36,6 +36,7 @@ String sourceQualityLabel(String raw, {bool showRaw = true}) => switch (raw) {
 };
 
 String sourceSignatureLabel(SourceSignatureStatus status) => switch (status) {
+  SourceSignatureStatus.official => '官方插件',
   SourceSignatureStatus.trusted => '可信发布者',
   SourceSignatureStatus.verified => '已签名 · 未知发布者',
   SourceSignatureStatus.unsigned => '未签名',
@@ -699,14 +700,29 @@ class _SourcesSectionState extends State<SourcesSection> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
-                                              Text(
-                                                'XL Sense',
-                                                style: TextStyle(
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.w700,
-                                                  letterSpacing: -0.25,
-                                                  color: p.ink,
-                                                ),
+                                              Wrap(
+                                                spacing: 8,
+                                                runSpacing: 4,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                children: [
+                                                  Text(
+                                                    'XL Sense',
+                                                    style: TextStyle(
+                                                      fontSize: 16,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      letterSpacing: -0.25,
+                                                      color: p.ink,
+                                                    ),
+                                                  ),
+                                                  const _SignatureTrustBadge(
+                                                    status:
+                                                        SourceSignatureStatus
+                                                            .official,
+                                                    compact: true,
+                                                  ),
+                                                ],
                                               ),
                                               const SizedBox(height: 3),
                                               Text(
@@ -1926,7 +1942,7 @@ class _SignatureTrustBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final (IconData icon, Color fg, Color bg, Color border) = switch (status) {
-      SourceSignatureStatus.trusted => (
+      SourceSignatureStatus.official || SourceSignatureStatus.trusted => (
         Icons.verified_rounded,
         p.accentInk,
         p.accentSoft,
@@ -1966,6 +1982,7 @@ class _SignatureTrustBadge extends StatelessWidget {
           Flexible(
             child: Text(
               tr(context, sourceSignatureLabel(status), switch (status) {
+                SourceSignatureStatus.official => 'Official plugin',
                 SourceSignatureStatus.trusted => 'Trusted publisher',
                 SourceSignatureStatus.verified => 'Signed · Unknown publisher',
                 SourceSignatureStatus.unsigned => 'Unsigned',

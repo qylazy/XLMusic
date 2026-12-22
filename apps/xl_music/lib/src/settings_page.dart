@@ -27,6 +27,7 @@ import 'sources.dart';
 import 'theme_switcher.dart';
 import 'track_art.dart';
 import 'updates.dart';
+import 'update_card.dart';
 import 'update_controller.dart';
 
 part 'settings_controls.dart';
@@ -50,7 +51,6 @@ class SettingsPage extends StatefulWidget {
     this.desktopLyrics,
     required this.unavailableShortcuts,
     required this.setGlobalShortcut,
-    required this.onAbout,
     this.aiConnections,
     this.sense,
     this.updates,
@@ -71,7 +71,6 @@ class SettingsPage extends StatefulWidget {
   final ValueNotifier<Set<PlayerCommand>> unavailableShortcuts;
   final Future<void> Function(PlayerCommand, ShortcutBinding?)
   setGlobalShortcut;
-  final VoidCallback onAbout;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -491,27 +490,18 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         SettingRow(
-          icon: Icons.info_outline_rounded,
-          title: _text('关于与更新', 'About and updates'),
-          description: 'v${Updates.version}',
-          trailing: widget.updates == null
-              ? null
-              : ListenableBuilder(
-                  listenable: widget.updates!,
-                  builder: (context, _) {
-                    final latest = widget.updates?.release;
-                    return latest == null
-                        ? const Icon(Icons.chevron_right_rounded)
-                        : Text(
-                            'v${latest.version}',
-                            style: TextStyle(
-                              color: context.palette.accent,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          );
-                  },
-                ),
-          onTap: widget.onAbout,
+          icon: Icons.policy_outlined,
+          title: _text('开源许可', 'Open-source licenses'),
+          description: _text(
+            'GPL-3.0 及第三方许可',
+            'GPL-3.0 and third-party licenses',
+          ),
+          onTap: () => showLicensePage(
+            context: context,
+            applicationName: 'XLMusic',
+            applicationVersion: Updates.version,
+            applicationLegalese: 'XLMusic · GPL-3.0-only',
+          ),
         ),
       ],
     );
@@ -523,55 +513,61 @@ class _SettingsPageState extends State<SettingsPage> {
       title: _text('设置', 'Settings'),
       wide: true,
       children: [
-        LayoutBuilder(
-          builder: (context, bounds) {
-            if (bounds.maxWidth < 680) {
-              return Column(
-                children: [
-                  appearance,
-                  startup,
-                  playback,
-                  lyrics,
-                  if (ai != null) AiSettingsCard(connections: ai),
-                  ?memoryCard,
-                  shortcuts,
-                  library,
-                  tools,
-                ],
-              );
-            }
-            return Row(
-              key: const ValueKey('settings-card-columns'),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 16,
-              children: [
-                Expanded(
-                  child: Column(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LayoutBuilder(
+              builder: (context, bounds) {
+                if (bounds.maxWidth < 680) {
+                  return Column(
                     children: [
                       appearance,
-                      lyrics,
-                      if (ai != null && memoryCard != null)
-                        AiSettingsCard(connections: ai),
-                      shortcuts,
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    children: [
                       startup,
                       playback,
-                      if (ai != null && memoryCard == null)
-                        AiSettingsCard(connections: ai),
+                      lyrics,
+                      if (ai != null) AiSettingsCard(connections: ai),
                       ?memoryCard,
+                      shortcuts,
                       library,
                       tools,
                     ],
-                  ),
-                ),
-              ],
-            );
-          },
+                  );
+                }
+                return Row(
+                  key: const ValueKey('settings-card-columns'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 16,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        children: [
+                          appearance,
+                          lyrics,
+                          if (ai != null && memoryCard != null)
+                            AiSettingsCard(connections: ai),
+                          shortcuts,
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          startup,
+                          playback,
+                          if (ai != null && memoryCard == null)
+                            AiSettingsCard(connections: ai),
+                          ?memoryCard,
+                          library,
+                          tools,
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            UpdateCard(widget.updates),
+          ],
         ),
       ],
     );
