@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_music/src/accounts.dart';
+import 'package:xl_music/src/app_language.dart';
 
 const apple = AccountPlatform.apple;
 const spotify = AccountPlatform.spotify;
@@ -178,6 +179,67 @@ void main() {
     app().dispose();
     await h.root.delete(recursive: true);
   });
+
+  test(
+    'website startup errors stay distinct from platform login errors',
+    () async {
+      final previous = appLanguage.selection;
+      addTearDown(() => appLanguage.select(previous));
+      await app().load();
+      await h.enable(netease);
+      for (final (language, code, text) in [
+        (AppLanguage.chinese, 'web_runtime_missing', '请安装'),
+        (AppLanguage.english, 'web_runtime_missing', 'was not found'),
+        (AppLanguage.english, 'web_runtime_failed', 'folder permissions'),
+      ]) {
+        appLanguage.value = language;
+        h.onNative = (method, args) => method == 'webOpen'
+            ? Future<Object?>.error(
+                PlatformException(code: code, message: 'native detail'),
+              )
+            : null;
+        await expectLater(
+          app().openWebsite(netease),
+          throwsA(
+            isA<AccountException>()
+                .having((e) => e.code, 'code', AccountErrorCode.webRuntime)
+                .having(
+                  (e) => e.message,
+                  'detail',
+                  allOf(
+                    contains(text),
+                    contains('WebView2'),
+                    isNot(contains('native detail')),
+                  ),
+                ),
+          ),
+        );
+        expect(app().state(netease).authorized, isFalse);
+      }
+    },
+  );
+
+  test(
+    'a missing Windows media session never suggests Spotify Connect',
+    () async {
+      await app().load();
+      h.onNative = (method, args) => method == 'desktopConnect'
+          ? Future<Object?>.error(PlatformException(code: 'no_device'))
+          : null;
+      await expectLater(
+        app().connectPlayer(apple),
+        throwsA(
+          isA<AccountException>()
+              .having((e) => e.code, 'code', AccountErrorCode.inactive)
+              .having(
+                (e) => e.message,
+                'detail',
+                allOf(contains('Windows'), isNot(contains('Spotify'))),
+              ),
+        ),
+      );
+    },
+  );
 
   test('local installs default off and each website is isolated', () async {
     await app().load();

@@ -123,20 +123,40 @@ function Assert-Bundle([string]$Directory) {
 
 function Test-PackedPlayer([string]$Directory) {
     $exe = Join-Path $Directory 'xl_music.exe'
-    $process = Start-Process -FilePath $exe -ArgumentList '--verify-package' -WorkingDirectory $env:TEMP -PassThru
-    if (!$process.WaitForExit(100000)) {
-        $process.Kill($true)
-        throw 'Timed out starting the packaged player'
+    # Own all temporary stores, including native and worker files, so they
+    # can be removed even after a crash. Do not share the user's TEMP tree.
+    $probe = Join-Path ([IO.Path]::GetTempPath()) ('xl-verify-' + [guid]::NewGuid())
+    [void](New-Item -ItemType Directory -Path $probe)
+    $oldTemp, $oldTmp = $env:TEMP, $env:TMP
+    $process = $null
+    try {
+        try {
+            $env:TEMP = $env:TMP = $probe
+            $process = Start-Process -FilePath $exe -ArgumentList '--verify-package' -WorkingDirectory $probe -PassThru
+        } finally {
+            $env:TEMP = $oldTemp
+            $env:TMP = $oldTmp
+        }
+        if (!$process.WaitForExit(100000)) {
+            $process.Kill($true)
+            $process.WaitForExit()
+            throw 'Timed out starting the packaged player'
+        }
+        $code = $process.ExitCode
+    } finally {
+        if ($process) { $process.Dispose() }
+        Remove-Item -LiteralPath $probe -Recurse -Force
     }
-    if ($process.ExitCode -ne 0) {
+    if ($code -ne 0) {
         $checks = @{21='native channel';22='Rust library import';23='audio features, artwork and SQLite';
             24='XL Sense worker';25='Windows credential storage';26='libmpv playback and seek';
             27='queue restoration';28='Flutter workspace';29='temporary directory cleanup';
             30='desktop lyrics and island';31='XL Sense mix and music memory restoration';
             32='single player relaunch signal';33='closing the restored player';34='restored player shutdown timeout';
-            35='temporary file access denied';36='temporary file still in use';37='temporary directory still receiving writes'}
-        $what = $checks[$process.ExitCode]
-        throw "Packaged player failed ($($process.ExitCode)) $what"
+            35='temporary file access denied';36='temporary file still in use';37='temporary directory still receiving writes';
+            38='application exit listeners'}
+        $what = $checks[$code]
+        throw "Packaged player failed ($code) $what"
     }
     Write-Host 'Release app launched. Rust import, audio, artwork, worker, credentials, silent playback, restoration and UI passed.'
 }
@@ -206,6 +226,7 @@ try {
                 # Report every independent failure, but never upload unless all pass.
                 $verificationFailures = [Collections.Generic.List[string]]::new()
                 Invoke-VerificationGroup 'Unpacked app startup, playback, memory and shutdown' {
+                    Test-PackedPlayer $unpacked
                     Test-PackedPlayer $unpacked
                 }
                 Invoke-VerificationGroup 'Native audio compatibility' {

@@ -22,6 +22,7 @@ constexpr UINT kVerified = WM_APP + 81;
 
 struct Site {
   std::wstring title;
+  std::wstring english;
   std::wstring host;
   std::wstring library;
   std::set<std::wstring> login;
@@ -31,18 +32,18 @@ struct Site {
 // arbitrary hosts to the system browser when an isolated page rejects them.
 const std::map<std::string, Site> kSites{
     {"apple",
-     {L"Apple Music",
+     {L"Apple Music", L"Apple Music",
       L"music.apple.com",
       L"/library/recently-added",
       {L"account.apple.com", L"appleid.apple.com", L"idmsa.apple.com"}}},
     {"netease",
-     {L"网易云音乐",
+     {L"网易云音乐", L"NetEase Cloud Music",
       L"music.163.com",
       L"/#/my",
       {L"y.music.163.com", L"reg.163.com", L"dl.reg.163.com", L"dl2.reg.163.com",
        L"passport.163.com", L"ac.dun.163.com"}}},
     {"qq",
-     {L"QQ 音乐",
+     {L"QQ 音乐", L"QQ Music",
       L"y.qq.com",
       L"/n/ryqq_v2/profile",
       {L"i.y.qq.com", L"u.y.qq.com", L"graph.qq.com", L"ptlogin2.qq.com",
@@ -51,7 +52,7 @@ const std::map<std::string, Site> kSites{
        L"captcha.qq.com", L"t.captcha.qq.com", L"open.weixin.qq.com",
        L"login.weixin.qq.com"}}},
     {"kugou",
-     {L"酷狗音乐",
+     {L"酷狗音乐", L"Kugou Music",
       L"www.kugou.com",
       L"/newuc/user/uc/type=edit",
       {L"kugou.com", L"m.kugou.com", L"login.kugou.com", L"login-user.kugou.com",
@@ -181,6 +182,7 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
   const std::string id;
   const Site& site;
   const std::wstring directory;
+  bool chinese;
   HWND window = nullptr;
   ComPtr<ICoreWebView2Controller> controller;
   ComPtr<ICoreWebView2> view;
@@ -198,11 +200,12 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
   ULONGLONG deadline = 0;
 
   Page(Channel& channel, const std::string& name, const std::wstring& root,
-       bool verify = false)
+       bool use_chinese, bool verify = false)
       : accounts(channel),
         id(name),
         site(kSites.at(name)),
         directory(root + L"\\web-" + Wide(name) + (verify ? L"-verification" : L"")),
+        chinese(use_chinese),
         verifying(verify) {}
   ~Page() { Close(false); }
 
@@ -290,6 +293,13 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     return DefWindowProcW(hwnd, msg, w, l);
   }
 
+  std::wstring Title() const {
+    if (verifying)
+      return chinese ? L"XLMusic · 网易云音乐安全验证"
+                     : L"XLMusic · NetEase Cloud Music verification";
+    return L"XLMusic · " + (chinese ? site.title : site.english) + L" · https://" + site.host;
+  }
+
   bool MakeWindow() {
     WNDCLASSW wc{};
     wc.lpfnWndProc = Proc;
@@ -298,8 +308,7 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
     if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
-    auto title = verifying ? L"XLMusic · 网易云音乐安全验证"
-                           : L"XLMusic · " + site.title + L" · https://" + site.host;
+    const auto title = Title();
     const auto dpi = GetDpiForSystem();
     window = CreateWindowExW(0, kClass, title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
                              CW_USEDEFAULT, MulDiv(verifying ? 434 : 1050, dpi, 96),
@@ -312,6 +321,12 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     auto reply = std::move(pending);
     Close(false);
     if (reply) reply->Error(code, message);
+  }
+
+  void EnvironmentFailed(HRESULT status) {
+    Fail(status == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) ? "web_runtime_missing"
+                                                          : "web_runtime_failed",
+         "WebView2 could not start");
   }
 
   void Finish() {
@@ -572,15 +587,14 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
                 HRESULT status, ICoreWebView2Environment* env) -> HRESULT {
               if (auto self = weak.lock(); self && token == self->generation) {
                 if (FAILED(status) || !env)
-                  self->Fail("web_open_failed",
-                             "请安装或更新 Microsoft Edge WebView2 运行时");
+                  self->EnvironmentFailed(status);
                 else
                   self->Attach(env);
               }
               return S_OK;
             })
             .Get());
-    if (FAILED(hr)) Fail("web_open_failed", "未能启动 Microsoft Edge WebView2 运行时");
+    if (FAILED(hr)) EnvironmentFailed(hr);
   }
 
   void Qq(const QqWebQuery& query, Reply reply) {
@@ -658,8 +672,19 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
 };
 
 WebHost::WebHost(Channel& accounts, std::wstring root)
-    : accounts_(accounts), root_(std::move(root)) {}
+    : accounts_(accounts), root_(std::move(root)),
+      chinese_(PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE) {}
 WebHost::~WebHost() = default;
+
+void WebHost::SetLanguage(bool chinese) {
+  chinese_ = chinese;
+  for (const auto& entry : pages_) {
+    const auto& page = entry.second;
+    if (!page) continue;
+    page->chinese = chinese;
+    if (page->window) SetWindowTextW(page->window, page->Title().c_str());
+  }
+}
 
 void WebHost::Invoke(const Call& call, Reply reply) {
   const auto& method = call.method_name();
@@ -674,11 +699,12 @@ void WebHost::Invoke(const Call& call, Reply reply) {
         verification->Close(false);
       return reply->Success();
     }
-    if (!verification) verification = std::make_shared<Page>(accounts_, id, root_, true);
+    if (!verification)
+      verification = std::make_shared<Page>(accounts_, id, root_, chinese_, true);
     return verification->Open(attempt, false, std::move(reply));
   }
   auto& page = pages_[id];
-  if (!page) page = std::make_shared<Page>(accounts_, id, root_);
+  if (!page) page = std::make_shared<Page>(accounts_, id, root_, chinese_);
   if (method == "qqLibraryPage" || method == "qqStreamUri" || method == "qqSetFavorite") {
     QqWebQuery request;
     if (!request.Parse(call)) return reply->Error("invalid_arguments", "无效的 QQ 曲库请求");

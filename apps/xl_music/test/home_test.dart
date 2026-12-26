@@ -57,6 +57,18 @@ class _Library implements Library {
 }
 
 class _Deck extends Deck {
+  int queueStarts = 0;
+
+  @override
+  Future<void> openQueue(
+    List<LibraryTrack> items,
+    int start, {
+    PlayMode? mode,
+  }) {
+    queueStarts++;
+    return super.openQueue(items, start, mode: mode);
+  }
+
   @override
   Future<void> open(List<LibraryTrack> items, int start) async {
     tracks = List.unmodifiable(items);
@@ -387,6 +399,7 @@ void main() {
       expect(find.byKey(const ValueKey('now-playing-sheet')), findsOneWidget);
       expect(deck.current?.title, '夜曲');
       expect(deck.playing, true);
+      expect(deck.queueStarts, 1);
       final searchModifier = Platform.isMacOS
           ? LogicalKeyboardKey.metaLeft
           : LogicalKeyboardKey.controlLeft;
@@ -1014,6 +1027,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('播放全部'));
       await tester.pumpAndSettle();
+      expect(deck.queueStarts, 1);
       expect(deck.current?.title, '春天');
       expect(deck.playing, true);
       expect(find.byType(LiveEqGlyph), findsWidgets);

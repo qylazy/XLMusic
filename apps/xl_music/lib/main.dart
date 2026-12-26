@@ -115,12 +115,29 @@ Future<void> main([List<String> arguments = const []]) async {
     });
     _applyWindowTheme();
     appearance.addListener(_applyWindowTheme);
+    if (windowsDesktop) {
+      _applyWindowLanguage();
+      appLanguage.addListener(_applyWindowLanguage);
+    }
   }
   runApp(
     ProviderScope(
       child: MusicApp(preferences: preferences, desktop: desktop),
     ),
   );
+}
+
+Future<void> _applyWindowLanguage() async {
+  try {
+    await _window.invokeMethod<String>(
+      'language',
+      appLanguage.value.locale.languageCode,
+    );
+  } on PlatformException catch (error) {
+    debugPrint('Window language unavailable · ${error.code}');
+  } on MissingPluginException {
+    // Older hosts use the system language for the tray.
+  }
 }
 
 Future<void> _applyWindowTheme() async {
@@ -215,7 +232,15 @@ class MusicApp extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.all(30),
                 child: SingleChildScrollView(
-                  child: SelectableText('XLMusic 启动失败\n\n$e'),
+                  child: Builder(
+                    builder: (context) => SelectableText(
+                      tr(
+                        context,
+                        'XLMusic 启动失败\n\n$e',
+                        'XLMusic could not start\n\n$e',
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),

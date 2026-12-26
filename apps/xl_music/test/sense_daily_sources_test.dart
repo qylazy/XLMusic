@@ -51,6 +51,15 @@ void main() {
       promotable: promotable,
     );
     expect(picks, [1, 2, 3, 4, -2, -3]);
+    expect(
+      dailyVariety(
+        [1, 2, 3, 4, -1, -2, -3, -4],
+        6,
+        platform: platform,
+        promotable: promotable,
+      ),
+      [1, 2, 3, 4, -2, -3],
+    );
     final shown = spreadDailyDiscoveries(
       picks,
       platform: platform,

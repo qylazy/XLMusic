@@ -315,11 +315,7 @@ void main() {
   });
 
   tearDown(() async {
-    await sense.memory.flush();
-    // Drain queued journal updates and daily invalidations before deleting the fixture.
-    await sense.journal.flush();
-    await sense.interactions.flush();
-    await sense.daily.save();
+    await sense.flush();
     sense.dispose();
     await store.refresh();
     store.dispose();
@@ -330,6 +326,33 @@ void main() {
     registry.dispose();
     accounts.dispose();
     await dir.delete(recursive: true);
+  });
+
+  test('desktop exit drains a queued favorite and its resulting memory exactly once', () async {
+    await sense.memory.setEnabled(true);
+    final track = library.tracks.first;
+    final favorite = store.toggleFavorite(track);
+    // Quit while the collection is still waiting for disk.
+    await sense.flush();
+    expect(store.isFavorite(track), isTrue);
+    final onDisk = jsonDecode(
+      await File(p.join(dir.path, 'sense-memory.json')).readAsString(),
+    ) as Map;
+    expect(onDisk['events'], hasLength(1));
+    await favorite;
+    sense.dispose();
+    cloud.dispose();
+    await startSense();
+    expect(sense.memory.events.single.id, senseTrackId(track));
+    expect(sense.memory.events.single.reason, 'favorite');
+    final unlike = store.toggleFavorite(track);
+    await sense.flush();
+    await unlike;
+    sense.dispose();
+    cloud.dispose();
+    await startSense();
+    expect(sense.memory.events.single.reason, 'unfavorite');
+    expect(sense.budget.calls, 0);
   });
 
   test('response hints report activity without leaking raw output or changing completed results', () {
@@ -1537,6 +1560,40 @@ void main() {
       expect(prompts.last, contains('平台新作 1'));
       expect(prompts.last, isNot(contains('平台新作 0')));
       expect(platform.searches, isEmpty);
+    },
+  );
+
+  test(
+    'lower-priority platform candidates do not consume online discovery slots',
+    () async {
+      final prompts = await useModel(
+        '{"order":[0,1],"more":[["星球坠落","艾热","旋律"],'
+        '["目不转睛","王以太","律动"]]}',
+      );
+      await connect();
+      await sense.memory.setEnabled(true);
+      await sense.budget.setLimit(SenseBudget.unlimited);
+      await sense.journal.confirm([], portrait: '已确认');
+      await sense.journal.edit(
+        null,
+        const TasteNote('少听歌手', locked: true, less: true),
+      );
+      platform.feed = (_) => AccountPage(
+        [
+          for (var i = 0; i < 5; i++)
+            AccountItem('feed$i', '不太想听 $i', '少听歌手', durationMs: 180000),
+        ],
+        null,
+        personalized: true,
+      );
+      await sense.configureDaily(true, 10, searchMissing: true);
+      await sense.generate(automatic: true);
+      expect(sense.daily.sources?.sent, 5, reason: sense.notice);
+      expect(prompts, hasLength(1));
+      expect(platform.searches, ['艾热 星球坠落', '王以太 目不转睛']);
+      expect(sense.results.any((e) => e.row.artist == '少听歌手'), isFalse);
+      expect(sense.daily.sources?.verified, 2);
+      expect(sense.results.where((e) => e.row is CloudMusicRow), hasLength(2));
     },
   );
 

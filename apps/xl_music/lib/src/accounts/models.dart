@@ -161,6 +161,7 @@ enum AccountErrorCode {
   storage,
   native,
   webClosed,
+  webRuntime,
 }
 
 final class AccountException implements Exception {

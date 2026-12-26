@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' show Random;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,8 @@ import 'desktop_platform.dart';
 import 'accounts.dart';
 import 'ai/ai_connections.dart';
 import 'app_language.dart';
+import 'appearance.dart';
+import 'diagnostic_log.dart';
 import 'ai/ai_settings.dart';
 import 'classifier.dart' show MusicClassifier;
 import 'classifier_page.dart';
@@ -194,6 +197,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   late final CloudLibrary cloudLibrary;
   late final CloudPlayback cloudPlayback;
   late final SenseController sense;
+  AppLifecycleListener? _stateLifecycle;
   late final CollectionStore collections;
   late final LocalCoverLookup localCovers;
   late final StreamSubscription<String> errors;
@@ -273,6 +277,9 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       plugins,
       _ai,
     )..load(collections.load());
+    if (hasDesktopWorkspace) {
+      _stateLifecycle = AppLifecycleListener(onExitRequested: _flushBeforeExit);
+    }
     localCovers = LocalCoverLookup(accounts, collections);
     if (hasDesktopWorkspace && widget.deck is NativeDeck) {
       localCovers.addListener(_syncSystemCover);
@@ -407,7 +414,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
           (deck is! PlaybackDeck || deck.canStartLibrary) &&
           _preferences.autoPlay &&
           tracks.isNotEmpty) {
-        await deck.open(tracks, 0);
+        await deck.openQueue(tracks, 0);
       }
     });
   }
@@ -563,8 +570,27 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     });
   }
 
+  Future<AppExitResponse> _flushBeforeExit() async {
+    try {
+      await Future.wait([
+        sense.flush(),
+        _preferences.saved,
+        appLanguage.saved,
+        appearance.saved,
+      ]).timeout(const Duration(seconds: 3));
+    } catch (error, trace) {
+      diagnosticLog.record(
+        DiagnosticEvent.stateFlushFailed,
+        error: error,
+        stack: trace,
+      );
+    }
+    return AppExitResponse.exit;
+  }
+
   @override
   void dispose() {
+    _stateLifecycle?.dispose();
     _queueMotion.dispose();
     errors.cancel();
     _preferences.removeListener(_applyPlaybackPreferences);
@@ -1087,12 +1113,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         final deck = widget.deck;
         unawaited(
           guard(context, () async {
-            if (deck is PlaybackDeck) {
-              await deck.openInMode(tracks, start, PlayMode.shuffle);
-            } else {
-              await deck.setMode(PlayMode.shuffle);
-              if (mounted) await deck.open(tracks, start);
-            }
+            await deck.openQueue(tracks, start, mode: PlayMode.shuffle);
           }),
         );
     }
@@ -1162,13 +1183,22 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         if (found < 0) return;
         start = found;
       }
-      await widget.deck.open(all, start);
+      if (anchor == null) {
+        await widget.deck.openQueue(all, start);
+      } else {
+        await widget.deck.open(all, start);
+      }
     });
   }
 
   Future<void> _playCollectionTracks(List<LibraryTrack> tracks, int start) {
     catalog.cancelAllTracks();
     return widget.deck.open(tracks, start);
+  }
+
+  Future<void> _playCollectionQueue(List<LibraryTrack> tracks, int start) {
+    catalog.cancelAllTracks();
+    return widget.deck.openQueue(tracks, start);
   }
 
   Future<void> _playNextTrack(LibraryTrack track) =>
@@ -1415,6 +1445,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                                     _pendingCloudPlaylist,
                                                 onPlayTracks:
                                                     _playCollectionTracks,
+                                                onPlayAll: _playCollectionQueue,
                                                 onPlayNext: _playNextTrack,
                                               ),
                                               _HomeSection.search =>

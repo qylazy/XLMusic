@@ -159,7 +159,22 @@ abstract class Deck extends ChangeNotifier {
   final _chosen = Expando<int>();
   String? get recommendationScene => _mixScenes[tracks]?[index];
   bool get automaticSelection =>
+      _chosen[tracks] == -1 ||
       recommendationScene != null && _chosen[tracks] != index;
+
+  /// The user chose a collection or the app resumed a queue. The first
+  /// track is no more an explicit song choice than the ones that follow it.
+  Future<void> openQueue(
+    List<LibraryTrack> items,
+    int start, {
+    PlayMode? mode,
+  }) async {
+    if (start < 0 || start >= items.length) return;
+    if (mode != null) await setMode(mode);
+    final queue = List<LibraryTrack>.unmodifiable(items);
+    _chosen[queue] = -1;
+    await open(queue, start);
+  }
 
   Future<void> openRecommendations(
     List<LibraryTrack> items,

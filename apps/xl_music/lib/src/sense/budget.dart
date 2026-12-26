@@ -50,6 +50,7 @@ final class SenseBudget extends ChangeNotifier {
   final DateTime Function() _clock;
   Future<void>? _loading;
   Future<void> _writes = Future.value();
+  Future<void> flush() => _writes;
   bool _disposed = false;
   bool _running = false;
   int _day = 0, _used = 0, _calls = 0, _reserved = 0;

@@ -133,6 +133,34 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('play all and shuffle cannot create a direct artist preference from their first song', () async {
+    final store = CollectionStore(null, deck, _Library(songs));
+    addTearDown(store.dispose);
+    await store.load();
+    var elapsed = Duration.zero;
+    final memory = SenseMemory(null, deck, store, elapsed: () => elapsed);
+    addTearDown(memory.dispose);
+    await memory.setEnabled(true);
+    await deck.openQueue(songs, 0);
+    expect(memory.sample!.automatic, isTrue);
+    expect(memory.sample!.recommended, isFalse);
+    for (final second in [10, 20, 30]) {
+      elapsed += const Duration(seconds: 10);
+      output.tick(second);
+    }
+    output.done();
+    await deck.savePlaybackState();
+    expect(memory.events.single.direct, isFalse);
+    expect(memory.events.single.recommended, isFalse);
+    await deck.openQueue(songs, 2, mode: PlayMode.shuffle);
+    expect(deck.mode, PlayMode.shuffle);
+    expect(memory.sample!.automatic, isTrue);
+    await deck.jump(0);
+    expect(memory.sample!.automatic, isFalse);
+    await deck.open(songs, 0);
+    expect(memory.sample!.automatic, isFalse);
+  });
+
   test('real deck assigns selection provenance per occurrence, including repeats and undo', () async {
     final store = CollectionStore(null, deck, _Library(songs));
     addTearDown(store.dispose);

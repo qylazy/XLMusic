@@ -54,6 +54,7 @@ final class CollectionStore extends ChangeNotifier {
 
   CollectionData _data = const CollectionData();
   Future<void> _pending = Future<void>.value();
+  Future<void> flush() => _pending;
   bool _restored = false;
   bool _disposed = false;
   Map<String, LibraryTrack> _tracks = const {};

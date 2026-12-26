@@ -320,8 +320,12 @@ void main() {
       Future<Object?> Function() nextSnapshot = () async =>
           _webPayload(state: 'signedOut', message: '页面未检测到登录态');
 
+      var runtimeInstalled = false;
       final controller = AccountController.withDependencies(
         nativeCall: (method, args) async {
+          if (!runtimeInstalled && method == 'webNavigate') {
+            throw PlatformException(code: 'web_runtime_missing');
+          }
           if (method == 'webSnapshot') {
             return nextSnapshot();
           }
@@ -383,12 +387,36 @@ void main() {
         findsOneWidget,
       );
 
-      // Reopen via recovery action, then test signedOut.
+      // A missing web runtime needs a reopen action, not a sync retry.
       await _tapVisible(
         tester,
         find.descendant(of: webPanel, matching: find.text('重新打开曲库页')),
       );
       await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: webPanel,
+          matching: find.textContaining('WebView2'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: webPanel, matching: find.text('重新同步')),
+        findsNothing,
+      );
+      runtimeInstalled = true;
+      await _tapVisible(
+        tester,
+        find.descendant(of: webPanel, matching: find.text('重新打开登录页')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: webPanel,
+          matching: find.textContaining('WebView2'),
+        ),
+        findsNothing,
+      );
       await _tapVisible(
         tester,
         find.byKey(const ValueKey('account-web-sync-netease')),

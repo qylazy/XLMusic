@@ -461,6 +461,22 @@ class SenseController extends ChangeNotifier {
     }
   }
 
+  /// Drain local writes only. A queued favorite can emit feedback after its
+  /// own file is committed, which in turn schedules both memory and journal.
+  /// Never wait for a provider, call the model, or start a new analysis here.
+  Future<void> flush() async {
+    await Future.wait([store.flush(), tags.flush(), book.flush()]);
+    if (_disposed) return;
+    await Future.wait([
+      memory.flush(),
+      if (_scheduled) _writeJournal(),
+      journal.flush(),
+      interactions.flush(),
+      budget.flush(),
+      daily._writes,
+    ]);
+  }
+
   void _scheduleJournal() {
     if (_scheduled) return;
     _scheduled = true;

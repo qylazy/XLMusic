@@ -153,6 +153,7 @@ class PlayerPreferences extends ChangeNotifier {
   final _global = <PlayerCommand, ShortcutBinding>{};
   File? _file;
   Future<void> _pending = Future.value();
+  Future<void> get saved => _pending;
 
   ThemeAccent get accent => _accent;
   StartPage get startPage => _startPage;

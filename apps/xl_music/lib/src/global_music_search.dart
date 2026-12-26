@@ -916,7 +916,11 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
                             unawaited(
                               guard(
                                 context,
-                                () => widget.playback.playRows(queue, 0),
+                                () => widget.playback.playRows(
+                                  queue,
+                                  0,
+                                  pickedTrack: false,
+                                ),
                               ),
                             );
                           },

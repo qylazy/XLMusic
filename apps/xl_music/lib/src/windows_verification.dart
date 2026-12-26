@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data' show Endian;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -51,6 +52,12 @@ Future<void> verifyWindowsPackage(
 
   try {
     check(await account.invokeMethod<bool>('verification') == true);
+    const window = MethodChannel('com.xinglanzhenke.xlmusic/window');
+    for (final language in ['en', 'zh']) {
+      check(
+        await window.invokeMethod<String>('language', language) == language,
+      );
+    }
     final root = sandbox = await Directory.systemTemp.createTemp('xl-package ');
     stage = 22;
     await initializeBundledCore();
@@ -183,6 +190,11 @@ Future<void> verifyWindowsPackage(
       if (element != null && hasHome(element)) break;
     }
     check(hasHome(WidgetsBinding.instance.rootElement!) && !frameworkFailed);
+    stage = 38;
+    check(
+      await WidgetsBinding.instance.handleRequestAppExit() ==
+          AppExitResponse.exit,
+    );
     runApp(const SizedBox.shrink());
     await WidgetsBinding.instance.endOfFrame;
     check(!frameworkFailed);
@@ -237,8 +249,9 @@ Future<void> cleanVerificationDirectory(Directory root) async {
     } on FileSystemException catch (error) {
       if ((error is PathNotFoundException ||
               const {2, 3}.contains(error.osError?.errorCode)) &&
-          !await root.exists())
+          !await root.exists()) {
         return;
+      }
       if (attempt >= 16 ||
           !const {2, 3, 5, 32, 33, 145}.contains(error.osError?.errorCode)) {
         rethrow;
@@ -293,8 +306,7 @@ Future<void> verifyDesktopSense(
           !controller.results.any((result) => result.id == id)) {
         throw StateError('Local selection did not include the fixture');
       }
-      await controller.memory.flush();
-      await controller.journal.flush();
+      await controller.flush();
     } finally {
       controller.dispose();
     }

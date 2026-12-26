@@ -259,7 +259,6 @@ void main() {
     expect(find.widgetWithText(InputChip, 'die for you'), findsOneWidget);
   });
 
-
   testWidgets('recalls and deletes individual or all search terms', (
     tester,
   ) async {
@@ -367,6 +366,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(deck.tracks, expected);
       expect(deck.current, items.first);
+      expect(deck.automaticSelection, isTrue);
       expect(deck.tracks.contains(items.last), isFalse);
     },
   );

@@ -721,6 +721,7 @@ class CollectionPage extends StatefulWidget {
     required this.wide,
     required this.lowHeight,
     required this.onPlayTracks,
+    this.onPlayAll,
     this.onPlayNext,
     this.topBar,
     this.headerBuilder,
@@ -741,6 +742,7 @@ class CollectionPage extends StatefulWidget {
   final bool lowHeight;
   final Future<void> Function(List<LibraryTrack> tracks, int start)
   onPlayTracks;
+  final Future<void> Function(List<LibraryTrack> tracks, int start)? onPlayAll;
   final Future<void> Function(LibraryTrack track)? onPlayNext;
   final Widget? topBar;
   final Widget Function(Widget)? headerBuilder;
@@ -757,6 +759,9 @@ class CollectionPage extends StatefulWidget {
 }
 
 class _CollectionPageState extends State<CollectionPage> {
+  Future<void> _playEntireList(List<LibraryTrack> tracks, int start) =>
+      (widget.onPlayAll ?? widget.deck.openQueue)(tracks, start);
+
   String? _selectedPlaylistId;
   String? _selectedAlbumKey;
   String? _selectedArtistKey;
@@ -1113,7 +1118,7 @@ class _CollectionPageState extends State<CollectionPage> {
     CloudLibrary cloud,
     CloudSource source,
     CloudPage page, {
-    bool toggleCurrent = true,
+    bool pickedTrack = true,
   }) {
     final playback = widget.cloudPlayback;
     final stream = playback != null && playback.canPlay(source);
@@ -1128,7 +1133,7 @@ class _CollectionPageState extends State<CollectionPage> {
           final id = item.id;
           if (_bufferingId(source) == id) return;
           final current = widget.deck.current;
-          if (toggleCurrent &&
+          if (pickedTrack &&
               current is TransientTrack &&
               playback.matchesRow(CloudMusicRow(source, item), current) &&
               playback.isCurrentCloudTrack(current)) {
@@ -1138,7 +1143,12 @@ class _CollectionPageState extends State<CollectionPage> {
           final token = Object();
           setState(() => _buffering = (token: token, source: source, id: id));
           try {
-            await playback.play(source, page.items, index);
+            await playback.play(
+              source,
+              page.items,
+              index,
+              pickedTrack: pickedTrack,
+            );
           } finally {
             if (mounted && _buffering?.token == token) {
               setState(() => _buffering = null);
@@ -1400,8 +1410,9 @@ class _CollectionPageState extends State<CollectionPage> {
           first,
           deck: widget.deck,
           playback: widget.cloudPlayback,
-          onPlayTracks: widget.onPlayTracks,
+          onPlayTracks: _playEntireList,
           repeatAll: repeatAll,
+          pickedTrack: false,
         ),
       ),
     );
@@ -1780,7 +1791,7 @@ class _CollectionPageState extends State<CollectionPage> {
                     cloud,
                     detail.source,
                     detailPage,
-                    toggleCurrent: false,
+                    pickedTrack: false,
                   ),
                 )
               : null,
@@ -1960,7 +1971,7 @@ class _CollectionPageState extends State<CollectionPage> {
         if (playsInApp) {
           playAll = _cloudPlayAll(
             page,
-            _playAction(cloud, source, page, toggleCurrent: false),
+            _playAction(cloud, source, page, pickedTrack: false),
           );
         }
         body = CloudTracksView(
@@ -2290,7 +2301,7 @@ class _CollectionPageState extends State<CollectionPage> {
     void select(String choice) {
       switch (choice) {
         case 'play':
-          guard(context, () => widget.onPlayTracks(list.tracks, 0));
+          guard(context, () => _playEntireList(list.tracks, 0));
         case 'rename':
           showRenamePlaylistDialog(context, widget.store, list);
         case 'up':
@@ -2435,7 +2446,7 @@ class _CollectionPageState extends State<CollectionPage> {
               _PlayAllButton(
                 compact: compactHeader,
                 onPressed: () =>
-                    guard(context, () => widget.onPlayTracks(tracks, 0)),
+                    guard(context, () => _playEntireList(tracks, 0)),
               ),
             TactilePress(
               pressedScale: 0.96,
@@ -2659,10 +2670,8 @@ class _CollectionPageState extends State<CollectionPage> {
                       tracks: entry.value,
                       onOpen: () =>
                           setState(() => _selectedAlbumKey = entry.key),
-                      onPlay: () => guard(
-                        context,
-                        () => widget.onPlayTracks(entry.value, 0),
-                      ),
+                      onPlay: () =>
+                          guard(context, () => _playEntireList(entry.value, 0)),
                     );
                   },
                 ),
@@ -2709,8 +2718,7 @@ class _CollectionPageState extends State<CollectionPage> {
           actions: [
             _PlayAllButton(
               compact: compactHeader,
-              onPressed: () =>
-                  guard(context, () => widget.onPlayTracks(tracks, 0)),
+              onPressed: () => guard(context, () => _playEntireList(tracks, 0)),
             ),
           ],
         ),
@@ -2844,10 +2852,8 @@ class _CollectionPageState extends State<CollectionPage> {
                       ),
                       onOpen: () =>
                           setState(() => _selectedArtistKey = entry.key),
-                      onPlay: () => guard(
-                        context,
-                        () => widget.onPlayTracks(entry.value, 0),
-                      ),
+                      onPlay: () =>
+                          guard(context, () => _playEntireList(entry.value, 0)),
                     );
                   },
                 ),
@@ -2896,8 +2902,7 @@ class _CollectionPageState extends State<CollectionPage> {
           actions: [
             _PlayAllButton(
               compact: compactHeader,
-              onPressed: () =>
-                  guard(context, () => widget.onPlayTracks(tracks, 0)),
+              onPressed: () => guard(context, () => _playEntireList(tracks, 0)),
             ),
           ],
         ),
@@ -3080,6 +3085,7 @@ Future<void> _playRows(
   required CloudPlayback? playback,
   required Future<void> Function(List<LibraryTrack>, int)? onPlayTracks,
   required bool repeatAll,
+  bool pickedTrack = true,
 }) async {
   final skipped = rows.where((row) => !_canQueue(row, playback)).length;
   if (skipped > 0) {
@@ -3093,7 +3099,12 @@ Future<void> _playRows(
     );
   }
   if (playback != null) {
-    await playback.playRows(rows, index, repeatAll: repeatAll);
+    await playback.playRows(
+      rows,
+      index,
+      repeatAll: repeatAll,
+      pickedTrack: pickedTrack,
+    );
     return;
   }
   final local = rows.whereType<LocalMusicRow>().toList();

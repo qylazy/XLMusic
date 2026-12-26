@@ -55,6 +55,7 @@ final class AppLanguagePreference extends ChangeNotifier
     implements ValueListenable<AppLanguage> {
   File? _file;
   Future<void> _pending = Future.value();
+  Future<void> get saved => _pending;
   WidgetsBinding? _binding;
   AppLanguage _system = AppLanguage.chinese;
 

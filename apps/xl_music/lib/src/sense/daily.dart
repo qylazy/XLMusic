@@ -753,9 +753,21 @@ extension DailySense on SenseController {
         daily.platformDiscovery &&
         canSearchPlatforms &&
         hasDesktopWorkspace;
-    final streaming = list.where((r) => r.row is CloudMusicRow).length;
+    final songs = {for (final song in catalog.songs()) song.id: song};
+    final lowered = {
+      for (final e in run.order)
+        if (e.pick.demoted) e.pick.id,
+    };
+    bool promotable(SenseResult pick) =>
+        !lowered.contains(pick.id) && songs[pick.id]?.inPlaylist != true;
+    // A soft negative can stay at the end of a small pool. It is not a
+    // discovery and must not prevent looking for a better alternative.
+    final streaming = list
+        .where((r) => r.row is CloudMusicRow && promotable(r))
+        .length;
     final shortage = (daily.count ~/ 3 - streaming).clamp(0, 12);
-    final missing = (daily.count - list.length).clamp(0, 12);
+    final available = list.where((r) => !lowered.contains(r.id)).length;
+    final missing = (daily.count - available).clamp(0, 12);
     var extra = allowedSearch ? (missing > shortage ? missing : shortage) : 0;
     if (retry &&
         sameScope &&
@@ -816,11 +828,6 @@ extension DailySense on SenseController {
     for (final event in listens) {
       plays.update(event.id, (n) => n + 1, ifAbsent: () => 1);
     }
-    final songs = {for (final song in catalog.songs()) song.id: song};
-    final lowered = {
-      for (final e in run.order)
-        if (e.pick.demoted) e.pick.id,
-    };
     List<SenseResult> diversify(List<SenseResult> pool) {
       if (!daily.platformDiscovery) return pool.take(daily.count).toList();
       return run.respectChoices(
@@ -828,8 +835,7 @@ extension DailySense on SenseController {
           pool,
           daily.count,
           platform: (r) => r.row is CloudMusicRow,
-          promotable: (r) =>
-              !lowered.contains(r.id) && songs[r.id]?.inPlaylist != true,
+          promotable: promotable,
         ),
       );
     }
@@ -1007,8 +1013,7 @@ extension DailySense on SenseController {
         ? spreadDailyDiscoveries(
             selected,
             platform: (r) => r.row is CloudMusicRow,
-            promotable: (r) =>
-                !lowered.contains(r.id) && songs[r.id]?.inPlaylist != true,
+            promotable: promotable,
           )
         : selected;
     final old = (

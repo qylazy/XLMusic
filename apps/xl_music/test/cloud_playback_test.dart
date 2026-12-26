@@ -394,6 +394,22 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('platform playlist starts are distinct from explicitly picking its first track', () async {
+    await playback.play(_source, _songs, 0, pickedTrack: false);
+    expect(deck.automaticSelection, isTrue);
+    expect(deck.recommendationScene, isNull);
+    await playback.play(_source, _songs, 0);
+    expect(deck.automaticSelection, isFalse);
+    await playback.playRows(
+      [CloudMusicRow(_source, _songs.first)],
+      0,
+      repeatAll: true,
+      pickedTrack: false,
+    );
+    expect(deck.mode, PlayMode.repeatAll);
+    expect(deck.automaticSelection, isTrue);
+  });
+
   test('play next inserts a cloud history entry without switching or fetching audio', () async {
     final local = LibraryTrack(
       path: (File('${root.path}/local.wav')..createSync()).path,

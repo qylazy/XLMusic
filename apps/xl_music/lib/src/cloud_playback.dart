@@ -107,16 +107,19 @@ final class CloudPlayback {
   Future<void> play(
     CloudSource source,
     List<AccountItem> items,
-    int index,
-  ) async {
+    int index, {
+    bool pickedTrack = true,
+  }) async {
     if (_disposed || index < 0 || index >= items.length) return;
     if (!canPlay(source)) {
       deck.errors.add('此来源当前无法直接播放，请确认音乐平台已连接');
       return;
     }
-    await playRows([
-      for (final item in items) CloudMusicRow(source, item),
-    ], index);
+    await playRows(
+      [for (final item in items) CloudMusicRow(source, item)],
+      index,
+      pickedTrack: pickedTrack,
+    );
   }
 
   // Profiles and website snapshots are immutable. Cache only the computed
@@ -219,7 +222,7 @@ final class CloudPlayback {
     int index, {
     bool repeatAll = false,
     String? recommendationScene,
-    bool pickedTrack = false,
+    bool? pickedTrack,
   }) async {
     if (_disposed || index < 0 || index >= rows.length) return;
     final playable = <(int, MusicRow)>[
@@ -237,7 +240,13 @@ final class CloudPlayback {
         tracks,
         start,
         scene: recommendationScene,
-        pickedTrack: pickedTrack,
+        pickedTrack: pickedTrack ?? false,
+      );
+    } else if (pickedTrack == false) {
+      await player.openQueue(
+        tracks,
+        start,
+        mode: repeatAll ? PlayMode.repeatAll : null,
       );
     } else if (repeatAll && player is PlaybackDeck) {
       await player.openInMode(tracks, start, PlayMode.repeatAll);

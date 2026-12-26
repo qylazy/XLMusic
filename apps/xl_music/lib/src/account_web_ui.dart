@@ -584,6 +584,28 @@ class _WebSessionBody extends StatelessWidget {
 
     // No snapshot: error recovery path first
     if (webContext.lastError case final error?) {
+      if (error.code == AccountErrorCode.webRuntime) {
+        return _WebRecoveryCard(
+          icon: Icons.web_asset_off_rounded,
+          tone: AccountBadgeTone.warm,
+          title: tr(context, '无法打开网页登录窗口', 'Sign-in window unavailable'),
+          message: error.message,
+          hint: tr(
+            context,
+            '本机曲库和离线选歌仍可使用。',
+            'Your local library and offline recommendations are still available.',
+          ),
+          actions: [
+            _RecoveryAction(
+              label: tr(context, '重新打开登录页', 'Reopen sign-in'),
+              icon: Icons.open_in_new_rounded,
+              enabled: !state.busy,
+              primary: true,
+              onPressed: onNavigateLogin,
+            ),
+          ],
+        );
+      }
       final isClosed = error.code == AccountErrorCode.webClosed;
       final isTimeout = error.code == AccountErrorCode.timeout;
       return _WebRecoveryCard(

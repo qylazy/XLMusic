@@ -327,6 +327,13 @@ class PlaybackDeck extends Deck {
   Future<void> open(List<LibraryTrack> items, int start) => _open(items, start);
 
   @override
+  Future<void> openQueue(
+    List<LibraryTrack> items,
+    int start, {
+    PlayMode? mode,
+  }) => _open(items, start, mode: mode, pickedTrack: false);
+
+  @override
   Future<void> openRecommendations(
     List<LibraryTrack> items,
     int start, {
@@ -343,7 +350,7 @@ class PlaybackDeck extends Deck {
     int start, {
     PlayMode? mode,
     String? recommendationScene,
-    bool pickedTrack = false,
+    bool pickedTrack = true,
   }) {
     if (start < 0 || start >= items.length) return Future<void>.value();
     _requestedFirstTrack = items[start];
@@ -357,7 +364,7 @@ class PlaybackDeck extends Deck {
         _QueueEntry(
           track,
           recommendationScene: recommendationScene,
-          automatic: i != start || recommendationScene != null && !pickedTrack,
+          automatic: i != start || !pickedTrack,
         ),
     ];
     return _enqueue(() async {

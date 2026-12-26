@@ -117,6 +117,7 @@ class SenseBook extends ChangeNotifier {
   Map<String, SenseIntent> get recipes => Map.unmodifiable(_recipes);
   List<SenseIntent> get rules => List.unmodifiable(_rules);
   Future<void> _pending = Future.value();
+  Future<void> flush() => _pending;
   bool _disposed = false;
   static const _limit = 8 * 1024 * 1024;
 

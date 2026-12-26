@@ -101,6 +101,13 @@ DesktopHost::DesktopHost(HWND window, flutter::BinaryMessenger* messenger, bool 
     reply->NotImplemented();
   });
   window_channel_.SetMethodCallHandler([this](const Call& call, Reply reply) {
+    if (call.method_name() == "language") {
+      const auto language = String(call.arguments());
+      if (language != "zh" && language != "en")
+        return reply->Error("invalid_language", "Unknown interface language");
+      web_.SetLanguage(language == "zh");
+      return reply->Success(Value(std::string(web_.chinese() ? "zh" : "en")));
+    }
     if (call.method_name() != "appearance") return reply->NotImplemented();
     Appearance(String(call.arguments()));
     reply->Success(Value(0));
@@ -228,7 +235,7 @@ void DesktopHost::Menu() {
   HMENU menu = CreatePopupMenu();
   AppendMenuW(menu, MF_STRING, kRestore, L"XLMusic");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  const bool zh = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
+  const bool zh = web_.chinese();
   AppendMenuW(menu, MF_STRING, kPrevious, zh ? L"上一曲" : L"Previous");
   AppendMenuW(menu, MF_STRING, kPlay, zh ? L"播放 / 暂停" : L"Play / Pause");
   AppendMenuW(menu, MF_STRING, kNext, zh ? L"下一曲" : L"Next");

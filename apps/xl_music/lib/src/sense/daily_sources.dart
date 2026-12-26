@@ -87,17 +87,14 @@ List<T> dailyVariety<T>(
 }) {
   if (ranked.length <= limit) return ranked;
   final head = ranked.take(limit).toList();
-  final shortage = limit ~/ 3 - head.where(platform).length;
+  bool discovery(T item) => platform(item) && promotable(item);
+  final shortage = limit ~/ 3 - head.where(discovery).length;
   if (shortage <= 0) return head;
-  final extra = ranked
-      .skip(limit)
-      .where((e) => platform(e) && promotable(e))
-      .take(shortage)
-      .toList();
+  final extra = ranked.skip(limit).where(discovery).take(shortage).toList();
   if (extra.isEmpty) return head;
   var remove = extra.length;
   for (var i = head.length - 1; i >= 0 && remove > 0; i--) {
-    if (!platform(head[i])) {
+    if (!discovery(head[i])) {
       head.removeAt(i);
       remove--;
     }

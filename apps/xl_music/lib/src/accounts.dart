@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import 'app_language.dart';
 import 'desktop_platform.dart';
 import 'accounts/cloud_cover_url.dart';
 import 'accounts/connection.dart';
@@ -932,8 +933,12 @@ final class AccountController extends ChangeNotifier {
       result = await operation.wait(
         _invokeNative('neteaseVerify', arguments, waitForCompletion: true),
       );
-    } catch (_) {
+    } catch (error) {
       operation.check();
+      if (error is AccountException &&
+          error.code == AccountErrorCode.webRuntime) {
+        rethrow;
+      }
       throw const AccountException(
         AccountErrorCode.forbidden,
         '网易云音乐扫码安全验证（8821）当前不可用，请前往网易云音乐官网登录',
@@ -2808,6 +2813,31 @@ final class AccountController extends ChangeNotifier {
         throw MissingPluginException();
       }
       if (error.code == 'web_closed') throw websiteClosed;
+      if (error.code == 'web_runtime_missing' ||
+          error.code == 'web_runtime_failed') {
+        throw AccountException(
+          AccountErrorCode.webRuntime,
+          error.code == 'web_runtime_missing'
+              ? appLanguage.value.text(
+                  '找不到 Microsoft Edge WebView2 运行时。请安装后重新打开登录窗口。',
+                  'Microsoft Edge WebView2 Runtime was not found. Install it and reopen the sign-in window.',
+                )
+              : appLanguage.value.text(
+                  '无法启动 Microsoft Edge WebView2。请检查运行时安装和本机目录写入权限后重试。',
+                  'Microsoft Edge WebView2 could not start. Check the runtime installation and folder permissions.',
+                ),
+        );
+      }
+      if (method.startsWith('desktop') && error.code == 'no_device') {
+        // Spotify Connect's device picker cannot start a Windows media session.
+        throw AccountException(
+          AccountErrorCode.inactive,
+          appLanguage.value.text(
+            '请先在对应的 Windows 播放器中播放一首歌，再连接。',
+            'Start playback in the Windows player you want to control, then reconnect.',
+          ),
+        );
+      }
       if (error.code == 'web_changed' &&
           (method == 'qqLibraryPage' || method == 'qqStreamUri')) {
         throw _qqWebsiteChanged;
