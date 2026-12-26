@@ -5,6 +5,8 @@
 #include <optional>
 
 #include "channels.h"
+#include "lyrics_host.h"
+#include "media_host.h"
 #include "secure_store.h"
 
 namespace xl {
@@ -28,15 +30,15 @@ class DesktopHost {
   bool ShowIcon();
   void DropIcon();
   void Menu();
-  void PlaybackEvent(const std::string& event);
 
   HWND window_;
   bool verification_;
   SecureStore store_;
+  LyricsHost lyrics_;
   Channel controls_;
   Channel accounts_;
   Channel window_channel_;
-  Channel playback_;
+  MediaHost playback_;
   std::map<int, Shortcut> shortcuts_;
   bool paused_ = false;
   bool background_ = false;

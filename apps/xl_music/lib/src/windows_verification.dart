@@ -13,6 +13,8 @@ import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'cover_store.dart';
+import 'desktop_lyrics.dart';
+import 'desktop_lyrics_protocol.dart';
 import 'home.dart';
 import 'library.dart';
 import 'local_audio.dart';
@@ -63,7 +65,8 @@ Future<void> verifyWindowsPackage(
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
       ),
     );
-    check(await CoverStore.instance.load(song) != null);
+    final cover = await CoverStore.instance.load(song);
+    check(cover != null);
     stage = 24;
     final sources = SourceStore(root);
     final package = await rootBundle.load('assets/plugins/sense.xlplugin');
@@ -86,6 +89,40 @@ Future<void> verifyWindowsPackage(
       check(await account.invokeMethod<String>('${key}Read', args) == probe);
       await account.invokeMethod<void>('${key}Delete', args);
       check(await account.invokeMethod<String>('${key}Read', args) == null);
+    }
+    stage = 30;
+    final lyrics = WindowsLyricsTransport();
+    try {
+      await lyrics.send({'type': 'hello'});
+      await lyrics.send({
+        'type': 'snapshot',
+        'title': 'Sample',
+        'artist': '测试',
+        'cover': cover,
+        'durationMs': 6000,
+        'positionMs': 300,
+        'playing': false,
+        'showWords': true,
+        'appearance': const DesktopAppearance(
+          desktop: true,
+          island: true,
+        ).toJson(),
+        'lines': [
+          {
+            'startMs': 0,
+            'endMs': 1500,
+            'text': '测试',
+            'translation': 'Test',
+            'words': [
+              {'text': '测试', 'startMs': 0, 'endMs': 1500},
+            ],
+          },
+        ],
+      });
+      await lyrics.send({'type': 'clock', 'positionMs': 900, 'playing': true});
+      await lyrics.send({'type': 'clear'});
+    } finally {
+      await lyrics.close();
     }
     stage = 26;
     final engine = deck = await NativeDeck.create(
@@ -113,7 +150,7 @@ Future<void> verifyWindowsPackage(
     deck = null;
     stage = 27;
     final restored = deck = await NativeDeck.create(
-      systemSession: false,
+      systemSession: true,
       root: root,
     );
     check(restored.current?.path == song.path && !restored.playing);

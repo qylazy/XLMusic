@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import 'desktop_platform.dart';
 import 'accounts/cloud_cover_url.dart';
 import 'accounts/connection.dart';
 import 'accounts/kugou_qr.dart';
@@ -563,7 +564,7 @@ final class AccountController extends ChangeNotifier {
       slot.qrView = QrLoginView(
         phase: QrPhase.verifying,
         method: selected,
-        message: '正在保存登录凭据到 macOS 钥匙串',
+        message: '正在保存登录凭据到 $credentialStoreZh',
         pollCount: pollCount,
       );
       _changed();
@@ -587,8 +588,8 @@ final class AccountController extends ChangeNotifier {
         throw AccountException(
           error.code,
           error.code == AccountErrorCode.timeout
-              ? '保存登录凭据到 macOS 钥匙串超时，请重试'
-              : '无法将登录凭据保存到 macOS 钥匙串，请重试',
+              ? '保存登录凭据到 $credentialStoreZh超时，请重试'
+              : '无法将登录凭据保存到 $credentialStoreZh，请重试',
         );
       }
     } catch (cause) {
@@ -2770,7 +2771,7 @@ final class AccountController extends ChangeNotifier {
     if (nativeCall == null) {
       throw const AccountException(
         AccountErrorCode.unsupported,
-        '此宿主没有可用的 macOS 账号服务',
+        '此宿主没有可用的本机账号服务',
       );
     }
     final timeout = switch (method) {
@@ -2785,13 +2786,13 @@ final class AccountController extends ChangeNotifier {
     } on TimeoutException {
       throw AccountException(
         AccountErrorCode.timeout,
-        method.startsWith('web') ? '官网操作超时，请重试' : 'macOS 账号操作超时，请重试',
+        method.startsWith('web') ? '官网操作超时，请重试' : '本机账号操作超时，请重试',
       );
     } on MissingPluginException {
       if (allowMissingMethod) rethrow;
       throw const AccountException(
         AccountErrorCode.unsupported,
-        '此版本没有可用的 macOS 账号服务',
+        '此版本没有可用的本机账号服务',
       );
     } on PlatformException catch (error) {
       if (allowMissingMethod &&
@@ -2838,8 +2839,8 @@ final class AccountController extends ChangeNotifier {
       };
       final message = switch (method) {
         'qqStreamUri' => 'QQ 音乐官网播放请求失败',
-        _ when method.startsWith('secret') => '无法访问 macOS 钥匙串',
-        _ => error.message ?? 'macOS 账号操作失败',
+        _ when method.startsWith('secret') => '无法访问 $credentialStoreZh',
+        _ => error.message ?? '本机账号操作失败',
       };
       throw AccountException(code, message);
     }

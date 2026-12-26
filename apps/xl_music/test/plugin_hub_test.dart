@@ -324,8 +324,8 @@ void main() {
         expect(find.text('Apple Music'), findsOneWidget);
         expect(find.text('已安装 0 / 6'), findsOneWidget);
 
-        // Cloud setup remains independent of the macOS desktop-player action.
-        if (Platform.isMacOS) {
+        // The injected host supplies desktop-player support on both systems.
+        if (accounts.canConnectPlayer(AccountPlatform.apple)) {
           for (final platform in ['apple', 'spotify']) {
             final setup = find.byKey(ValueKey('account-cloud-setup-$platform'));
             expect(

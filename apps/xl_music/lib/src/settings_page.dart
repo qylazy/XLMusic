@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -224,10 +226,14 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.layers_outlined,
           title: _text('后台运行', 'Keep running in background'),
           description: desktop == null
-              ? _text('适用于 macOS', 'Available on macOS')
+              ? _text('适用于 macOS 和 Windows', 'Available on macOS and Windows')
               : _text(
-                  '关闭窗口后继续播放，可从 Dock 返回',
-                  'Keep playing when the window closes',
+                  Platform.isWindows
+                      ? '关闭窗口后继续播放，可从系统托盘返回'
+                      : '关闭窗口后继续播放，可从 Dock 返回',
+                  Platform.isWindows
+                      ? 'Keep playing when closed. Reopen from the system tray.'
+                      : 'Keep playing when the window closes',
                 ),
           trailing: Switch(
             key: const ValueKey('settings-background'),
@@ -306,7 +312,7 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.notifications_none_rounded,
           title: _text('切歌时通知', 'Notify on track change'),
           description: desktop == null
-              ? _text('适用于 macOS', 'Available on macOS')
+              ? _text('适用于 macOS 和 Windows', 'Available on macOS and Windows')
               : _text(
                   '在系统通知中显示歌名和歌手',
                   'Show the title and artist in system notifications',
@@ -320,8 +326,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     if (value && !await desktop.requestNotifications()) {
                       throw StateError(
                         _text(
-                          '请在 macOS 系统设置中允许 XLMusic 发送通知',
-                          'Allow XLMusic notifications in macOS System Settings',
+                          '请在系统设置中允许 XLMusic 发送通知',
+                          'Allow XLMusic notifications in system settings',
                         ),
                       );
                     }

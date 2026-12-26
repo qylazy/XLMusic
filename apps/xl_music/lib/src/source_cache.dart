@@ -13,15 +13,16 @@ final class _SourceFlight {
         InternetAddress.lookup(uri.host).timeout(ioDeadline);
 
     // Opted-in macOS calls need DNS before HttpClient chooses DIRECT or CONNECT.
-    final checkedAddresses = useSystemProxy && Platform.isMacOS
+    final checkedAddresses =
+        useSystemProxy && (Platform.isMacOS || Platform.isWindows)
         ? await lookup()
         : null;
     check();
     final proxyPort =
         checkedAddresses != null && containsOnlySourceFakeIps(checkedAddresses)
-        ? macSystemConnectPort(uri) ??
+        ? systemConnectPort(uri) ??
               (throw const FormatException(
-                '此音源域名使用 Fake-IP，但 macOS 没有适用的 127.0.0.1 HTTPS 系统代理',
+                '此音源域名使用 Fake-IP，但系统没有适用的 127.0.0.1 HTTPS 代理',
               ))
         : null;
 

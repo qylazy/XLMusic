@@ -284,24 +284,29 @@ final class DesktopLyricsController extends ChangeNotifier {
     try {
       await _closing;
       if (!_live(generation)) return;
-      if (!Platform.isMacOS || !await File(_helperPath).exists()) {
+      if (!Platform.isWindows &&
+          (!Platform.isMacOS || !await File(_helperPath).exists())) {
         if (_live(generation)) {
           _reconnect('此版本未提供 macOS 歌词桌面配套进程');
         }
         return;
       }
       if (!_live(generation)) return;
-      final pipe = DesktopLyricsPipe(
-        await Process.start(_helperPath, const [
-          '--stdio-v1',
-        ], includeParentEnvironment: false),
-      );
+      final DesktopLyricsTransport pipe = Platform.isWindows
+          ? WindowsLyricsTransport()
+          : DesktopLyricsPipe(
+              await Process.start(_helperPath, const [
+                '--stdio-v1',
+              ], includeParentEnvironment: false),
+            );
       if (!_live(generation)) {
         await pipe.close();
         return;
       }
       final session = _session = _Session(pipe, _clock.elapsedMilliseconds);
-      unawaited(pipe.process.exitCode.then((_) => _failed(session)));
+      if (pipe is DesktopLyricsPipe) {
+        unawaited(pipe.process.exitCode.then((_) => _failed(session)));
+      }
       await pipe.send(const {'type': 'hello'});
       if (!_live(generation) || _session != session) return;
       session.ready = true;
@@ -442,7 +447,11 @@ final class DesktopLyricsController extends ChangeNotifier {
         'appearance': (style ?? const DesktopAppearance(desktop: true))
             .toJson(),
       };
-      if (artwork != null && artwork.length <= 512 * 1024) {
+      if (Platform.isWindows &&
+          artwork != null &&
+          artwork.length <= 512 * 1024) {
+        fields['cover'] = artwork;
+      } else if (artwork != null && artwork.length <= 512 * 1024) {
         final encoded = base64Encode(artwork);
         if (utf8.encode(jsonEncode(fields)).length + encoded.length + 128 <
             desktopLyricsFrameLimit) {
@@ -542,7 +551,7 @@ final class DesktopLyricsController extends ChangeNotifier {
 final class _Session {
   DesktopAppearance? style;
   _Session(this.pipe, this.firstFrameAt);
-  final DesktopLyricsPipe pipe;
+  final DesktopLyricsTransport pipe;
   final int firstFrameAt;
   bool ready = false;
   bool sending = false;

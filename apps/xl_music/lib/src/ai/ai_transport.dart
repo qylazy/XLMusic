@@ -132,7 +132,7 @@ final class AiOperation {
     final uri = request.uri;
     final local = isLoopback(uri);
     final port = !local && HttpClient.findProxyFromEnvironment(uri) == 'DIRECT'
-        ? macSystemConnectPort(uri)
+        ? systemConnectPort(uri)
         : null;
     late HttpClientRequest out;
     for (var attempt = 0; ; attempt++) {

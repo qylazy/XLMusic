@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_language.dart';
 import '../design.dart';
+import '../desktop_platform.dart';
 import '../motion.dart';
 import '../playback_popover.dart';
 import '../settings_group.dart';
@@ -771,8 +772,8 @@ class _ConnectionsDialogState extends State<_ConnectionsDialog> {
         _hint(
           tr(
             context,
-            '使用开发者 API 额度，密钥保存在本机钥匙串。',
-            'Uses developer API credit. Your key stays in the device Keychain.',
+            '使用开发者 API 额度，密钥保存在$credentialStoreZh。',
+            'Uses developer API credit. Your key stays in $credentialStoreEn.',
           ),
         ),
       if (local) ...[

@@ -414,7 +414,7 @@ void main() {
         expect(state.profile, isNull);
         expect(terminal.message, (error as AccountException).message);
         expect(terminal.message, switch (scenario) {
-          _Scenario.failSave => contains('钥匙串'),
+          _Scenario.failSave => contains(Platform.isWindows ? '加密存储' : '钥匙串'),
           _Scenario.qqConsentRequired => _qqConsentRequiredMessage,
           _ => contains('会话不匹配'),
         });

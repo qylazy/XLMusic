@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/accounts.dart';
 import 'package:xl_music/src/accounts/qq_qr.dart';
@@ -2298,7 +2299,7 @@ void main() {
     await collection.load();
     await deck.open([track], 0);
     await deck.savePlaybackState();
-    final snapshot = File('${root.path}/playback.json');
+    final snapshot = File(p.join(root.path, 'playback.json'));
     expect(
       jsonDecode(await snapshot.readAsString())['tracks'][0]['path'],
       local.path,
@@ -2343,6 +2344,11 @@ void main() {
       expect(value, isNot(contains(cloudTrack.path)));
       expect(value, isNot(contains(queuedTrack.path)));
       expect(value, isNot(contains(cache.path)));
+      final encodedCachePath = jsonEncode(cache.path);
+      expect(
+        value,
+        isNot(contains(encodedCachePath.substring(1, encodedCachePath.length - 1))),
+      );
       expect(value, isNot(contains(_host)));
       expect(value, isNot(contains(_token)));
       expect(value, isNot(contains(_credential)));

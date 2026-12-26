@@ -12,22 +12,60 @@ $zip = Join-Path $dist 'XLMusic-Windows-x64.zip'
 function Invoke-Checked([string]$Command, [string[]]$Options) {
     $tail = [Collections.Generic.Queue[string]]::new()
     $issues = [Collections.Generic.List[string]]::new()
+    $failedTests = [Collections.Generic.List[string]]::new()
+    $context = 0
     & $Command @Options 2>&1 | ForEach-Object {
         $line = "$_"
+        if ($line -match '\[E\]$') {
+            if ($failedTests.Count -lt 60) { $failedTests.Add($line) }
+            $context = 4
+        }
         if ($tail.Count -ge 14) { [void]$tail.Dequeue() }
         $tail.Enqueue($line)
-        if ($issues.Count -lt 18 -and $line -match 'error [A-Z]+[0-9]+|fatal error|^Error:|\[E\]|^Expected:|^  Actual:|^The following|^  Which:|^Bad state:|^TimeoutException|^Exception:|^FileSystemException:|CMake Error') {
-            $issues.Add($line)
+        if ($issues.Count -lt 160 -and ($context -gt 0 -or $line -match 'error [A-Z]+[0-9]+|fatal error|^Error:|\[E\]|^Expected:|^  Actual:|^The following|^  Which:|^Bad state:|^TimeoutException|^Exception:|^FileSystemException:|CMake Error|: Error:')) {
+            $issues.Add($line.Substring(0,[Math]::Min(512,$line.Length)))
         }
+        if ($context -gt 0) { $context-- }
         Write-Host $line
     }
     if ($LASTEXITCODE -ne 0) {
         if ($env:GITHUB_ACTIONS) {
-            $summary = (($issues.ToArray() + $tail.ToArray()) | Select-Object -Unique) -join ' | '
-            $summary = $summary.Replace('%','%25').Replace("`r",' ').Replace("`n",' ')
-            Write-Host "::error title=Windows ${Stage}::$($summary.Substring(0,[Math]::Min($summary.Length,3800)))"
+            $details = @(($failedTests.ToArray() + $issues.ToArray() + $tail.ToArray()) | Select-Object -Unique)
+            for ($offset = 0; $offset -lt $details.Count -and $offset -lt 144; $offset += 16) {
+                $summary = ($details | Select-Object -Skip $offset -First 16) -join ' | '
+                $summary = $summary.Replace('%','%25').Replace("`r",' ').Replace("`n",' ')
+                Write-Host "::error title=Windows ${Stage}::$($summary.Substring(0,[Math]::Min($summary.Length,7400)))"
+            }
         }
         throw "$Command failed with exit code $LASTEXITCODE"
+    }
+}
+
+function Test-Application {
+    $report = "build/windows-tests-$([guid]::NewGuid()).jsonl"
+    try {
+        Invoke-Checked flutter @('test','--no-pub','--reporter','expanded',
+            "--file-reporter=json:$report",'--concurrency=2','test','tool/layout_test.dart')
+    } catch {
+        if ($env:GITHUB_ACTIONS -and (Test-Path $report)) {
+            # Log only failing test events. Keep the JSON file off the artifact.
+            $cases = @{}
+            $displayed = 0
+            foreach ($row in [IO.File]::ReadLines((Resolve-Path $report).Path)) {
+                if ($row -notmatch '"type":"(error|testStart)"') { continue }
+                $event = $row | ConvertFrom-Json -AsHashtable
+                if ($event.type -eq 'testStart') {
+                    $cases[[string]$event.test.id] = $event.test.name
+                } elseif ($event.type -eq 'error' -and $displayed++ -lt 20) {
+                    $detail = "$($cases[[string]$event.testID]) | $($event.error) | $($event.stackTrace)"
+                    $detail = $detail.Replace('%','%25').Replace("`r",'').Replace("`n",'%0A')
+                    Write-Host "::error title=Flutter test::$($detail.Substring(0,[Math]::Min(2600,$detail.Length)))"
+                }
+            }
+        }
+        throw
+    } finally {
+        if (Test-Path $report) { Remove-Item -LiteralPath $report }
     }
 }
 
@@ -75,7 +113,8 @@ function Test-PackedPlayer([string]$Directory) {
     if ($process.ExitCode -ne 0) {
         $checks = @{21='native channel';22='Rust library import';23='audio features, artwork and SQLite';
             24='XL Sense worker';25='Windows credential storage';26='libmpv playback and seek';
-            27='queue restoration';28='Flutter workspace';29='temporary directory cleanup'}
+            27='queue restoration';28='Flutter workspace';29='temporary directory cleanup';
+            30='desktop lyrics and island'}
         $what = $checks[$process.ExitCode]
         throw "Packaged player failed ($($process.ExitCode)) $what"
     }
@@ -121,10 +160,16 @@ try {
                 try { Invoke-Checked dart @('test','--reporter','expanded') } finally { Pop-Location }
             }
             if ($Stage -in 'All','Test') {
-                Invoke-Checked flutter @('test','--no-pub','--reporter','expanded','--concurrency=2','test','tool/layout_test.dart')
+                Test-Application
             }
         } finally { Remove-Item -LiteralPath $unpacked -Recurse -Force }
     }
+} catch {
+    if ($env:GITHUB_ACTIONS) {
+        $reason = $_.Exception.Message.Replace('%','%25').Replace("`r",' ').Replace("`n",' ')
+        Write-Host "::error title=Windows ${Stage}::$reason"
+    }
+    throw
 } finally {
     Pop-Location
     $env:XL_TEST_BUNDLE_DIR = $before

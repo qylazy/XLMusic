@@ -358,6 +358,9 @@ class NativeDeck extends PlaybackDeck {
     final deck = NativeDeck._(output, root: hasDesktopWorkspace ? root : null);
     try {
       await deck.restorePlaybackState();
+      if (systemSession && Platform.isWindows) {
+        deck._mediaSession = SystemMediaSession(deck).._attachWindows();
+      }
       if (systemSession &&
           (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
         await deck._configureSystemSession();
@@ -433,6 +436,61 @@ class SystemMediaSession extends BaseAudioHandler {
   }
 
   final PlaybackDeck deck;
+  static const _windows = MethodChannel(
+    'com.xinglanzhenke.xlmusic/windows-media',
+  );
+  bool _windowsActive = false;
+
+  void _attachWindows() {
+    _windowsActive = true;
+    _windows.setMethodCallHandler((call) async {
+      if (!_windowsActive || call.method != 'event') return;
+      switch (call.arguments) {
+        case 'sleep':
+          await deck.suspendPlayback(sleeping: true);
+        case 'wake':
+          await deck.wakePlayback();
+        case 'play':
+          await play();
+        case 'pause':
+        case 'stop':
+          await pause();
+        case 'next':
+          await skipToNext();
+        case 'previous':
+          await skipToPrevious();
+        case int milliseconds
+            when milliseconds >= 0 &&
+                milliseconds <= deck.duration.inMilliseconds:
+          await seek(Duration(milliseconds: milliseconds));
+      }
+    });
+    _publish();
+  }
+
+  void _publishWindows(LibraryTrack? track) {
+    if (!_windowsActive) return;
+    unawaited(
+      _windows
+          .invokeMethod<void>('update', <String, Object?>{
+            'playing': deck.playing,
+            'position': deck.position.value.inMilliseconds,
+            'duration': deck.duration.inMilliseconds,
+            if (track != null) ...{
+              'title': track.title,
+              'artist': track.artist,
+              'album': track.album,
+              'artUri': _cover?.uri.toString(),
+            },
+          })
+          .onError<Object>((error, _) {
+            debugPrint(
+              'Windows media controls unavailable: ${error.runtimeType}',
+            );
+          }),
+    );
+  }
+
   Future<Uint8List?> Function(LibraryTrack)? _loader;
   LibraryTrack? _coverTrack;
   File? _cover;
@@ -511,6 +569,11 @@ class SystemMediaSession extends BaseAudioHandler {
   void detach() {
     _loader = null;
     _resetCover();
+    if (_windowsActive) {
+      _publishWindows(null);
+      _windowsActive = false;
+      _windows.setMethodCallHandler(null);
+    }
     deck.removeListener(_publish);
     mediaItem.add(null);
     playbackState.add(PlaybackState());
@@ -525,6 +588,7 @@ class SystemMediaSession extends BaseAudioHandler {
         unawaited(_loadCover(track, _revision));
       }
     }
+    _publishWindows(track);
     if (track == null) {
       mediaItem.add(null);
       playbackState.add(PlaybackState());

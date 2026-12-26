@@ -1480,7 +1480,14 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('正在保存登录凭据…'), findsOneWidget);
-      expect(find.text('正在保存登录凭据到 macOS 钥匙串'), findsOneWidget);
+      expect(
+        find.text(
+          Platform.isWindows
+              ? '正在保存登录凭据到 Windows 本机加密存储'
+              : '正在保存登录凭据到 macOS 钥匙串',
+        ),
+        findsOneWidget,
+      );
 
       secretWriteCompleter!.complete();
       await tester.pump();

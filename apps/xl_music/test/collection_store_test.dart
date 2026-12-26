@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/collection_store.dart';
 import 'package:xl_music/src/library.dart';
@@ -349,7 +350,7 @@ void main() {
     'recovers from damaged state and retries a failed atomic write',
     () async {
       final directory = await temp();
-      final file = File('${directory.path}/collections.json');
+      final file = File(p.join(directory.path, 'collections.json'));
       final track = _song(1);
       library.tracks.add(track);
       await file.writeAsString('{"favorites":[');

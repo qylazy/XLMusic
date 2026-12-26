@@ -55,9 +55,25 @@ enum LocalAudioAnalysis {
     let starts = length <= count ? [0] : [0.15, 0.5, 0.85].map {
       min(length - count, max(0, Int(Double(length) * $0) - count/2))
     }
+    var tail: AVAudioPCMBuffer?
     for start in Set(starts).sorted() {
       file.framePosition = Int64(start)
       try file.read(into: buffer, frameCount: AVAudioFrameCount(count))
+      // AVAudioFile may stop at a packet boundary even for PCM. Complete
+      // the same window as the portable decoder before taking percentiles.
+      if buffer.frameLength < buffer.frameCapacity && tail == nil {
+        tail = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192)
+      }
+      while buffer.frameLength < buffer.frameCapacity, let tail {
+        let offset = buffer.frameLength
+        try file.read(into: tail, frameCount: min(tail.frameCapacity, buffer.frameCapacity - offset))
+        guard tail.frameLength > 0, let src = tail.floatChannelData,
+              let dst = buffer.floatChannelData else { break }
+        for channel in 0..<Int(format.channelCount) {
+          (dst[channel] + Int(offset)).update(from: src[channel], count: Int(tail.frameLength))
+        }
+        buffer.frameLength += tail.frameLength
+      }
       guard let channels = buffer.floatChannelData, buffer.frameLength >= n else { continue }
       // Use the louder channel to avoid phase cancellation on stereo files.
       var channel = 0

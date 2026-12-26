@@ -1461,7 +1461,14 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('正在保存登录凭据…'), findsOneWidget);
-      expect(find.text('正在保存登录凭据到 macOS 钥匙串'), findsOneWidget);
+      expect(
+        find.text(
+          Platform.isWindows
+              ? '正在保存登录凭据到 Windows 本机加密存储'
+              : '正在保存登录凭据到 macOS 钥匙串',
+        ),
+        findsOneWidget,
+      );
 
       // Complete secretWrite -> dialog closes & top quick entry + top success banner immediately show loading playlists.
       secretWriteCompleter!.complete();
@@ -1931,7 +1938,14 @@ void main() {
           expect(find.text('需要额外安全验证（未登录）'), findsNothing);
           expect(find.text('扫码登录未完成'), findsOneWidget);
         } else if (scenario == 'verifying_saving') {
-          expect(find.text('正在保存登录凭据到 macOS 钥匙串'), findsOneWidget);
+          expect(
+            find.text(
+              Platform.isWindows
+                  ? '正在保存登录凭据到 Windows 本机加密存储'
+                  : '正在保存登录凭据到 macOS 钥匙串',
+            ),
+            findsOneWidget,
+          );
         }
         expect(tester.takeException(), isNull);
 

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:xl_music/src/accounts.dart';
 import 'package:xl_music/src/accounts/netease_qr.dart';
 import 'package:xl_music/src/accounts/qq_qr.dart';
@@ -345,22 +346,22 @@ Future<void> _expectSettings(
   required bool qqLinked,
   required bool neteaseLinked,
 }) async {
-  final settings = Directory('${root.path}/accounts-v1');
+  final settings = Directory(p.join(root.path, 'accounts-v1'));
   expect(await root.list().map((entity) => entity.path).toList(), [
     settings.path,
   ]);
   expect(
     await settings.list().map((entity) => entity.path).toList(),
     unorderedEquals([
-      '${settings.path}/qq.json',
-      '${settings.path}/netease.json',
+      p.join(settings.path, 'qq.json'),
+      p.join(settings.path, 'netease.json'),
     ]),
   );
   for (final (platform, linked) in [
     ('qq', qqLinked),
     ('netease', neteaseLinked),
   ]) {
-    final file = File('${settings.path}/$platform.json');
+    final file = File(p.join(settings.path, '$platform.json'));
     expect(jsonDecode(await file.readAsString()), {
       'version': 1,
       'installed': true,

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'desktop_platform.dart';
 import 'app_language.dart';
 
 import 'accounts/models.dart' hide AccountPage;
@@ -1027,25 +1028,25 @@ Future<AccountQrConsentChoice> showAccountQrConsentDialog(
                           label: isSoda
                               ? tr(
                                   context,
-                                  '登录凭据保存在 macOS 钥匙串，可随时退出并清除。与本机汽水音乐客户端的登录状态相互独立。',
-                                  'Credentials stay in macOS Keychain. Sign out to remove them. The Soda Music app has a separate session.',
+                                  '登录凭据保存在 $credentialStoreZh，可随时退出并清除。与本机汽水音乐客户端的登录状态相互独立。',
+                                  'Credentials stay in $credentialStoreEn. Sign out to remove them. The Soda Music app has a separate session.',
                                 )
                               : isNetease
                               ? tr(
                                   context,
-                                  '登录凭据保存在 macOS 钥匙串。如需网易易盾验证，可在隔离窗口完成。',
-                                  'Credentials stay in macOS Keychain. Complete any Yidun verification in the isolated window.',
+                                  '登录凭据保存在 $credentialStoreZh。如需网易易盾验证，可在隔离窗口完成。',
+                                  'Credentials stay in $credentialStoreEn. Complete any Yidun verification in the isolated window.',
                                 )
                               : isQq
                               ? tr(
                                   context,
-                                  '登录凭据保存在 macOS 钥匙串，可随时退出并清除。',
-                                  'Credentials stay in macOS Keychain. Sign out to remove them.',
+                                  '登录凭据保存在 $credentialStoreZh，可随时退出并清除。',
+                                  'Credentials stay in $credentialStoreEn. Sign out to remove them.',
                                 )
                               : tr(
                                   context,
-                                  '凭据保存在 macOS 钥匙串，可随时退出或卸载清理',
-                                  'Credentials stay in macOS Keychain until you sign out or uninstall.',
+                                  '凭据保存在 $credentialStoreZh，可随时退出或卸载清理',
+                                  'Credentials stay in $credentialStoreEn until you sign out or uninstall.',
                                 ),
                         ),
                         const SizedBox(height: 4),

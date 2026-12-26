@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -745,8 +746,11 @@ class _AccountQrLoginDialogState extends State<AccountQrLoginDialog> {
       },
       child: CallbackShortcuts(
         bindings: <ShortcutActivator, VoidCallback>{
-          const SingleActivator(LogicalKeyboardKey.keyR, meta: true):
-              _handleRefreshShortcut,
+          SingleActivator(
+            LogicalKeyboardKey.keyR,
+            meta: !Platform.isWindows,
+            control: Platform.isWindows,
+          ): _handleRefreshShortcut,
           const SingleActivator(LogicalKeyboardKey.f5): _handleRefreshShortcut,
         },
         child: Focus(
@@ -2674,8 +2678,8 @@ class _QrActionRow extends StatelessWidget {
           Tooltip(
             message: tr(
               context,
-              '立即检查当前二维码的登录结果，不会刷新二维码（⌘R）',
-              'Check sign-in without refreshing the code (⌘R)',
+              '立即检查当前二维码的登录结果，不会刷新二维码（${Platform.isWindows ? "Ctrl + R" : "⌘R"}）',
+              'Check sign-in without refreshing the code (${Platform.isWindows ? "Ctrl + R" : "⌘R"})',
             ),
             child: TactilePress(
               enabled: canCheck,

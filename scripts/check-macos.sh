@@ -61,7 +61,10 @@ cd "$root/apps/xl_music"
 printf '\n== Local audio analysis, synthetic tones and pulses ==\n'
 xcrun swiftc -O macos/Runner/LocalAudioAnalysis.swift tool/local_audio_test.swift \
   -o "$work/local-audio-test"
-"$work/local-audio-test"
+"$work/local-audio-test" "$work/feature-fixtures"
+cargo build --locked -p xl_core
+FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR="${CARGO_TARGET_DIR:-$root/target}/debug" \
+  dart --packages="$packages" tool/check_desktop_features.dart "$work/feature-fixtures"
 
 if [[ -f tool/mac_audio_fallback_test.dart ]]; then
   printf '\n== AudioToolbox fallback, decode only ==\n'

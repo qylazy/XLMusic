@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:xl_lyrics/xl_lyrics.dart';
 
 const desktopLyricsFrameLimit = 4 * 1024 * 1024;
@@ -118,9 +119,60 @@ Stream<Uint8List> desktopLyricsReplies(Stream<List<int>> input) async* {
   if (line.isNotEmpty) throw const FormatException('Truncated reply');
 }
 
+abstract interface class DesktopLyricsTransport {
+  set onControl(void Function(String action, int? position)? value);
+  Future<void> send(Map<String, Object?> fields);
+  Future<void> close();
+}
+
+/// The Windows runner owns two non-activating layered windows. Reuse the
+/// same timeline and one-message backpressure as the macOS helper.
+final class WindowsLyricsTransport implements DesktopLyricsTransport {
+  WindowsLyricsTransport() {
+    _channel.setMethodCallHandler((call) async {
+      if (_closed || call.method != 'control') return;
+      if (call.arguments case {'action': String action}) {
+        final position = (call.arguments as Map)['positionMs'];
+        if (action == 'seek' &&
+            position is int &&
+            position >= 0 &&
+            position <= desktopLyricsMaxTime) {
+          onControl?.call(action, position);
+        } else if (const {'toggle', 'next', 'previous'}.contains(action)) {
+          onControl?.call(action, null);
+        }
+      }
+    });
+  }
+
+  static const _channel = MethodChannel(
+    'com.xinglanzhenke.xlmusic/desktop-lyrics',
+  );
+  bool _closed = false;
+  @override
+  void Function(String, int?)? onControl;
+
+  @override
+  Future<void> send(Map<String, Object?> fields) async {
+    if (_closed) throw const FormatException('Lyrics host closed');
+    await _channel
+        .invokeMethod<void>(fields['type'] as String, fields)
+        .timeout(desktopLyricsDeadline);
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    onControl = null;
+    _channel.setMethodCallHandler(null);
+    await _channel.invokeMethod<void>('close').timeout(desktopLyricsDeadline);
+  }
+}
+
 /// One request may be outstanding. The helper must acknowledge each complete
 /// frame before it can receive another, so neither pipe can queue old lyrics.
-final class DesktopLyricsPipe {
+final class DesktopLyricsPipe implements DesktopLyricsTransport {
   DesktopLyricsPipe(this.process) {
     unawaited(_readOutput());
     process.stdin.done.ignore();
@@ -131,9 +183,11 @@ final class DesktopLyricsPipe {
   Completer<void>? _pending;
   bool _closed = false;
   Future<void>? _flushing;
+  @override
   void Function(String action, int? position)? onControl;
   int _sequence = 0;
 
+  @override
   Future<void> send(Map<String, Object?> fields) async {
     final seq = _sequence;
     final bytes = utf8.encode(jsonEncode({'v': 1, 'seq': seq, ...fields}));
@@ -203,6 +257,7 @@ final class DesktopLyricsPipe {
     }
   }
 
+  @override
   Future<void> close() async {
     _closed = true;
     onControl = null;

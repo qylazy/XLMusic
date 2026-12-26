@@ -9,6 +9,8 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "desktop_host.cpp"
+  "lyrics_host.cpp"
+  "media_host.cpp"
   "secure_store.cpp"
   "main.cpp"
   "utils.cpp"
@@ -36,7 +38,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE dwmapi crypt32 shell32 advapi32)
+target_link_libraries(${BINARY_NAME} PRIVATE dwmapi crypt32 shell32 advapi32 gdiplus shlwapi windowsapp)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

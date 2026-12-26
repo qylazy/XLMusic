@@ -224,6 +224,46 @@ void main() {
   });
 
   test(
+    'Windows uses only the explicit local HTTPS route and honors bypasses',
+    () {
+      final uri = Uri.parse('https://api.example.com/v1');
+      int? port(String value, [String bypass = '']) =>
+          windowsConnectPort(uri, value, bypass);
+      const local = '127.0.0.1:7890';
+      expect(port(local), 7890);
+      expect(port('http=other:80;https=$local', '<local>;*.example.org'), 7890);
+      for (final bypass in [
+        '*',
+        'localhost;*.example.com',
+        'https://api.*:443',
+        'api.ex*le.com',
+      ]) {
+        expect(port(local, bypass), isNull, reason: bypass);
+      }
+      for (final entry in [
+        'http=$local',
+        'https=$local;https=$local',
+        'localhost:7890',
+        '127.0.0.1:65536',
+        '127.0.0.1:0',
+        '127.0.0.1:80@elsewhere',
+        'proxy:7890',
+        'socks://$local',
+      ]) {
+        expect(port(entry), isNull, reason: entry);
+      }
+      expect(
+        windowsConnectPort(Uri.parse('https://intranet'), local, '<local>'),
+        isNull,
+      );
+      expect(
+        windowsConnectPort(Uri.parse('http://api.example.com'), local, ''),
+        isNull,
+      );
+    },
+  );
+
+  test(
     'system proxy eligibility requires only IPv4 addresses in 198.18/15',
     () {
       const fakeIp = '198.18.0.27';

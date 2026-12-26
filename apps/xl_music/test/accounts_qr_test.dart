@@ -611,7 +611,11 @@ void main() {
       expect(controller.qrLogin(netease)?.phase, QrPhase.failed);
       expect(
         controller.qrLogin(netease)?.message,
-        contains('保存登录凭据到 macOS 钥匙串超时'),
+        contains(
+          Platform.isWindows
+              ? '保存登录凭据到 Windows 本机加密存储超时'
+              : '保存登录凭据到 macOS 钥匙串超时',
+        ),
       );
       expect(controller.state(netease).profile, isNull);
       expect(secrets, isEmpty);

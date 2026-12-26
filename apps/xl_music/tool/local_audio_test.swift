@@ -4,9 +4,11 @@ import AVFoundation
 @main
 enum AudioCheck {
   static func main() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: directory) }
+    let export = CommandLine.arguments.dropFirst().first
+    let directory = export.map { URL(fileURLWithPath: $0, isDirectory: true) } ??
+      FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { if export == nil { try? FileManager.default.removeItem(at: directory) } }
     func sample(_ name: String, _ hz: Double, _ bpm: Double, _ gain: Float,
                 rate: Double = 44100, stereo: Bool = false) throws -> [Double]? {
       let url = directory.appendingPathComponent(name)
@@ -29,7 +31,11 @@ enum AudioCheck {
         let file = try AVAudioFile(forWriting: url, settings: settings)
         try file.write(from: buffer)
       }
-      return try LocalAudioAnalysis.analyze(url)
+      let vector = try LocalAudioAnalysis.analyze(url)
+      if export != nil {
+        try JSONEncoder().encode(vector).write(to: url.appendingPathExtension("json"))
+      }
+      return vector
     }
     let a = try sample("base.wav", 220, 120, 0.8)!
     let b = try sample("soft.aiff", 225, 120, 0.2)!

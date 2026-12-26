@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'desktop_platform.dart';
 import 'app_language.dart';
 
 import 'account_qr_dialog.dart';
@@ -1755,8 +1756,8 @@ class _AccountOverviewHeader extends StatelessWidget {
                 Tooltip(
                   message: tr(
                     context,
-                    'macOS 钥匙串与会话隔离\n$description',
-                    'macOS Keychain and isolated sessions\n$description',
+                    '$credentialStoreZh与会话隔离\n$description',
+                    '$credentialStoreEn and isolated sessions\n$description',
                   ),
                   child: Icon(Icons.shield_outlined, size: 16, color: p.muted),
                 ),

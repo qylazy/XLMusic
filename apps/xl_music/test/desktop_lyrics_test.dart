@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xl_music/src/design.dart';
@@ -106,6 +107,73 @@ Future<void> _until(bool Function() test) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'Windows lyrics share the snapshot protocol and validate controls',
+    () async {
+      const channel = MethodChannel('com.xinglanzhenke.xlmusic/desktop-lyrics');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final transport = WindowsLyricsTransport();
+      addTearDown(transport.close);
+      final controls = <(String, int?)>[];
+      transport.onControl = (action, position) =>
+          controls.add((action, position));
+      Future<void> tap(String action, [Object? time]) async {
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall('control', {'action': action, 'positionMs': time}),
+          ),
+          (_) {},
+        );
+      }
+
+      await transport.send({'type': 'hello'});
+      final snapshot = desktopLyricsSnapshot(
+        title: 'C:\\private\\music\\file.wav',
+        artist: 'Sample',
+        duration: 5000,
+        position: 750,
+        playing: false,
+        synced: true,
+        lines: const [],
+      );
+      await transport.send({
+        ...snapshot.fields,
+        'cover': Uint8List.fromList([1, 2]),
+      });
+      await transport.send({'type': 'clock', 'positionMs': 1000});
+      await tap('next');
+      await tap('seek', 1000);
+      await tap('seek', '-1');
+      await tap('seek', -1);
+      await tap('seek', desktopLyricsMaxTime + 1);
+      await tap('invalid');
+      await transport.close();
+      await tap('toggle');
+      expect(controls, [('next', null), ('seek', 1000)]);
+      expect(calls.map((call) => call.method), [
+        'hello',
+        'snapshot',
+        'clock',
+        'close',
+      ]);
+      expect(calls[1].arguments['title'], isNot(contains('private')));
+      expect(calls[1].arguments['cover'], [1, 2]);
+      await expectLater(
+        transport.send({'type': 'hello'}),
+        throwsFormatException,
+      );
+    },
+  );
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'desktop controls and website fit a small window without launching a browser ($brightness)',
