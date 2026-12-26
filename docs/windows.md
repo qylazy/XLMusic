@@ -5,6 +5,8 @@
 在 [Windows Release](https://github.com/qylazy/XLMusic/actions/workflows/windows-release.yml) 选择通过验证的提交，在页面底部下载 `XLMusic-Windows-x64.zip`。请完整解压到可读写的普通文件夹，再打开 `xl_music.exe`。保留相邻的 `data` 子目录、DLL 和 `xl-source-worker.exe`。这是 x64 便携测试包，未做发行签名或系统安装器。
 
 - 曲库、搜索、播放队列、收藏、历史、账号、插件、设置、歌词和 XL Sense 共用桌面界面。默认遵循系统主题，支持分别切换语言、明暗和强调色。
+- 主窗口按可用桌面面积的约 75% 居中打开。关闭到托盘后，再次运行程序会调出原窗口，避免两个播放器同时写入队列和听歌记录。
+- 同组歌曲的推荐理由相同时，XL Sense 在歌单上方集中说明。点击歌曲右边的调节按钮，仍可以查看原因、调整歌手偏好或跳过这首歌。
 - 解锁桌面歌词后可拖动窗口，拖动右下角可缩放，位置和大小会保留。灵动岛在指针悬停时展开，移开后稍候收起。拖动进度条时预览时间，松手后跳转。显示翻译或罗马音需要歌词源提供相应内容或支持本机转换。
 - XL Sense 可离线扫描曲库和提取特征。联网补选、AI 服务、授权账号分别控制，详见 [XL Sense](sense.md) 和[验证记录](sense-verification.md)。
 - Windows 账号凭据由当前用户的 DPAPI 保护。请在目标电脑重新连接账号。不要直接从 Mac 复制账号文件或依赖绝对路径的队列。
@@ -29,7 +31,7 @@ flutter config --enable-windows-desktop
 2. **Verify** 将 ZIP 解压至含中文和空格的临时目录。运行 `xl_music.exe --verify-package`，用临时数据完成离线验证。检查原生通道、导入、音频特征缓存、封面、插件、XL Sense 选歌及收藏记忆重载、凭据往返、两种歌词窗口、静音播放、暂停、定位、队列恢复和 Flutter 主界面。再用包内库运行桥接和歌词测试。
 3. **Test** 重新解压并运行应用测试及布局测试。即使原生编译失败，CI 仍尝试用调试库运行应用测试以收集失败信息。只有完整流程成功才上传本次 ZIP，保留 14 天。
 
-解码测试直接加载解压目录的播放器，验证多种编码、播放时钟、暂停、定位、连续切换和跳过损坏的文件。模拟 QQ 网页返回两页共 127 首，静音播放第 101 和 127 首，检查注销后的队列和临时文件。测试用的命令行工具不会打进 ZIP。
+解码测试从解压目录直接加载播放器，检查 20 种可直接播放的样本。另有两种样本需要应用的兼容处理，测试会先确认底层库无法单独读取，再通过真实播放队列检查播放时钟、暂停、定位、连续切换和跳过损坏文件。裸 E-AC-3 只对当前文件指定读取方式。[CAF](https://developer.apple.com/library/archive/documentation/MusicAudio/Reference/CAFSpec/CAF_spec/CAF_spec.html) 线性 PCM 按原采样率和位深转换为临时 WAV，关闭后自动清理。兼容读取限制为 512 MiB，保留原始文件。模拟 QQ 网页返回两页共 127 首，静音播放第 101 和 127 首，检查注销后的队列和临时文件。测试用的命令行工具不会打进 ZIP。
 
 本地输出位于 `dist/XLMusic-Windows-x64.zip`。可用 `Get-FileHash .\dist\XLMusic-Windows-x64.zip -Algorithm SHA256` 核对摘要。GitHub 构建的包内 `BUILD.txt` 标明对应提交。测试构建不创建 GitHub Release，也不更新已有安装。
 

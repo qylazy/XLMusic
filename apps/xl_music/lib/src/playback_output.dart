@@ -1,7 +1,10 @@
 part of 'playback.dart';
 
 class _MpvOutput implements PlaybackOutput {
-  static Future<_MpvOutput> create({_MpvOutput? like}) async {
+  static Future<_MpvOutput> create({
+    _MpvOutput? like,
+    DesktopAudioFallback Function()? audioFallback,
+  }) async {
     final output = _MpvOutput(
       Player(
         configuration: const PlayerConfiguration(
@@ -9,6 +12,7 @@ class _MpvOutput implements PlaybackOutput {
           protocolWhitelist: ['file'],
         ),
       ),
+      audioFallback ?? like?._audioFallback ?? _platformFallback,
     );
     try {
       await output.configure();
@@ -31,7 +35,14 @@ class _MpvOutput implements PlaybackOutput {
 
   Future<PlaybackOutput> createTwin() => create(like: this);
 
-  _MpvOutput(this.player) : native = player.platform as NativePlayer {
+  static DesktopAudioFallback? _platformFallback() {
+    if (Platform.isWindows) return WindowsAudioFallback();
+    if (Platform.isMacOS) return MacAudioFallback();
+    return null;
+  }
+
+  _MpvOutput(this.player, this._audioFallback)
+    : native = player.platform as NativePlayer {
     _position = player.stream.position.listen((time) {
       if (_active case final int source) {
         _clock.add((source: source, time: time));
@@ -41,7 +52,8 @@ class _MpvOutput implements PlaybackOutput {
 
   final Player player;
   final NativePlayer native;
-  final _fallback = Platform.isMacOS ? MacAudioFallback() : null;
+  final DesktopAudioFallback? Function() _audioFallback;
+  late final _fallback = _audioFallback();
   final _clock = StreamController<({int source, Duration time})>.broadcast();
   final _endings = StreamController<({int source, bool failed})>.broadcast();
   late final StreamSubscription<Duration> _position;
@@ -104,7 +116,7 @@ class _MpvOutput implements PlaybackOutput {
     bool Function() cancelled,
   ) async {
     final fallback = _fallback;
-    if (fallback == null || !await _needsMacFallback(path) || cancelled()) {
+    if (fallback == null || !await _needsFallback(path) || cancelled()) {
       return null;
     }
     await player.stop();
@@ -112,9 +124,15 @@ class _MpvOutput implements PlaybackOutput {
 
     final String prepared;
     try {
+      if (fallback is WindowsAudioFallback &&
+          p.extension(path).toLowerCase() == '.eac3') {
+        final options = await fallback.eac3Options(path);
+        if (cancelled()) return null;
+        return await _loadPaused(path, cancelled, options: options);
+      }
       prepared = await fallback.prepare(path);
     } on Exception catch (error) {
-      debugPrint('macOS 音频兼容解码失败 · $error');
+      debugPrint('音频兼容解码失败 · $error');
       return null;
     }
     if (prepared == path) return null;
@@ -123,7 +141,7 @@ class _MpvOutput implements PlaybackOutput {
     return _loadPaused(prepared, cancelled);
   }
 
-  Future<bool> _needsMacFallback(String path) async {
+  Future<bool> _needsFallback(String path) async {
     final extension = p.extension(path).toLowerCase();
     if (extension == '.eac3') return true;
     if (extension != '.caf') return false;
@@ -146,10 +164,14 @@ class _MpvOutput implements PlaybackOutput {
     }
   }
 
-  Future<Duration?> _loadPaused(String path, bool Function() cancelled) async {
+  Future<Duration?> _loadPaused(
+    String path,
+    bool Function() cancelled, {
+    String? options,
+  }) async {
     await player.pause();
     if (cancelled()) return null;
-    await native.command(['loadfile', path, 'replace']);
+    await native.command(['loadfile', path, 'replace', ?options]);
 
     final timer = Stopwatch()..start();
     while (!cancelled() && timer.elapsed < const Duration(seconds: 3)) {
@@ -204,7 +226,8 @@ class _MpvOutput implements PlaybackOutput {
       await player.dispose();
     } finally {
       await Future.wait([
-        if (_fallback case final MacAudioFallback fallback) fallback.dispose(),
+        if (_fallback case final DesktopAudioFallback fallback)
+          fallback.dispose(),
         _clock.close(),
         _endings.close(),
       ]);

@@ -266,6 +266,9 @@ std::optional<LRESULT> DesktopHost::Message(UINT message, WPARAM wparam, LPARAM 
     if (!ShowIcon() && !IsWindowVisible(window_)) Reveal();
   }
   switch (message) {
+    case kReopen:
+      if (!exiting_) Reveal();
+      return 0;
     case WM_HOTKEY: {
       auto key = shortcuts_.find(static_cast<int>(wparam));
       if (key == shortcuts_.end()) break;

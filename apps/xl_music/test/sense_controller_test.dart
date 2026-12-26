@@ -1841,7 +1841,21 @@ void main() {
           ],
         }),
       );
-      final prompts = await useModel('{}', retryReply: '{"order":[1,0]}');
+      final prompts = await useModel(
+        '{}',
+        retryReply: jsonEncode({
+          'order': [1, 0],
+          'via': [
+            [1, 7, 0],
+            [1, 0, 77],
+            [1, 0, 0],
+            [1, 1, 0],
+            [0, 1, 0],
+            [4, 1, 0],
+            [2, 0, 'invented title'],
+          ],
+        }),
+      );
       await store.toggleFavorite(library.tracks[2]);
       await sense.journal.confirm([], portrait: '偏好低音提琴');
       await sense.configureDaily(true, 10);
@@ -1857,6 +1871,7 @@ void main() {
       expect(prompt, contains('偏好低音提琴'));
       expect(prompt, contains('"近7天常听":[["曲目 0","歌手 0",1]]'));
       expect(prompt, contains('"收藏示例":[["曲目 2","歌手 2"]]'));
+      expect(prompt, contains('"via"'));
       expect(prompt, isNot(contains(dir.path)));
       expect(prompt, isNot(contains(id)));
       await sense.generate(automatic: true);
@@ -1871,6 +1886,12 @@ void main() {
       expect(sense.results.map((p) => p.row.title), isNot(contains('曲目 2')));
       expect(sense.results.map((p) => p.row.title), isNot(contains('曲目 0')));
       expect(sense.previewRun!.tokens, 307);
+      final explanations = sense.results.map((pick) => pick.reason);
+      expect(explanations, contains('AI 参考了你的收藏《曲目 2》'));
+      expect(explanations, contains('AI 参考了近期点播的《曲目 0》'));
+      expect(explanations.where((s) => s.startsWith('AI 参考了')), hasLength(2));
+      expect(explanations.join(), isNot(contains('invented title')));
+      final originalReasons = explanations.toList();
       final original = sense.results.map((r) => r.id).toList();
       final liked = sense.results.first;
       await store.toggleFavorite(
@@ -1879,6 +1900,7 @@ void main() {
       await sense.retryDailyMix();
       await sense.generate(automatic: true);
       expect(sense.results.map((r) => r.id), original);
+      expect(sense.results.map((r) => r.reason), originalReasons);
       expect(prompts, hasLength(2));
       await sense.refreshDailyMix();
       expect(sense.results.map((r) => r.id), isNot(contains(liked.id)));

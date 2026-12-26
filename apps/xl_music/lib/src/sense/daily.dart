@@ -140,8 +140,10 @@ class DailySettings {
 
 // Interpret only indices. Unknown and repeated candidates cannot introduce
 // arbitrary songs, URLs or account references.
-List<int> dailyOrder(String reply, List<int> groups, int count) {
-  final json = jsonDecode(reply);
+List<int> dailyOrder(String reply, List<int> groups, int count) =>
+    _orderedRows(jsonDecode(reply), groups, count);
+
+List<int> _orderedRows(Object? json, List<int> groups, int count) {
   if (json is! Map || json['order'] is! List) throw const FormatException();
   final ranked = (json['order'] as List)
       .whereType<int>()
@@ -154,6 +156,59 @@ List<int> dailyOrder(String reply, List<int> groups, int count) {
     ...ranked.where((i) => groups[i] >= 2),
     ...ranked.where((i) => groups[i] < 2),
   ].take(count).toList();
+}
+
+// Only accept references into this request. A model cannot supply display
+// text, invent a play, cite a hidden example or explain a local fallback.
+typedef _DailyExamples = ({List<String> favorites, List<String> recent});
+typedef _DailyPrompt = (String, int, _DailyExamples?);
+
+Map<int, String> _dailyReferences(
+  Object? response,
+  _DailyExamples? examples,
+  List<SenseResult> sent,
+  Set<String> lowered,
+  bool english,
+) {
+  if (examples == null ||
+      response is! Map ||
+      response['order'] is! List ||
+      response['via'] is! List) {
+    return const {};
+  }
+  final ranked = (response['order'] as List).whereType<int>().toSet();
+  final reasons = <int, String>{};
+  final seen = <String>{};
+  for (final entry in (response['via'] as List).take(12)) {
+    if (entry case [int row, int kind, int index]) {
+      if (!ranked.contains(row) ||
+          row < 0 ||
+          row >= sent.length ||
+          reasons.containsKey(row) ||
+          lowered.contains(sent[row].id) ||
+          (kind != 0 && kind != 1)) {
+        continue;
+      }
+      final from = kind == 0 ? examples.favorites : examples.recent;
+      if (index < 0 || index >= from.length) continue;
+      final title = from[index];
+      final key = senseWork(title);
+      if (key.isEmpty ||
+          key == senseWork(sent[row].row.title) ||
+          !seen.add(key)) {
+        continue;
+      }
+      reasons[row] = kind == 0
+          ? (english
+                ? 'AI pick based on your favorite “$title”'
+                : 'AI 参考了你的收藏《$title》')
+          : (english
+                ? 'AI pick based on your recent play “$title”'
+                : 'AI 参考了近期点播的《$title》');
+      if (reasons.length == 4) break;
+    }
+  }
+  return reasons;
 }
 
 class _DailyIssue implements Exception {
@@ -380,7 +435,7 @@ extension DailySense on SenseController {
     await daily.save();
   }
 
-  (String, int) _memoryPrompt(
+  _DailyPrompt _memoryPrompt(
     List<SenseResult> picks,
     Map<String, SenseSong> songs,
     Map<String, int> plays,
@@ -456,7 +511,35 @@ extension DailySense on SenseController {
       }
       if (rows.length >= count &&
           (count > 0 || remaining >= 0 && chars <= 32000)) {
-        return ('$prefix[${rows.join(',')}]', rows.length);
+        final text = '$prefix[${rows.join(',')}]';
+        // Preserve the exact candidate pool and examples under a tight budget.
+        // Links are optional, take no extra request and use no additional data.
+        const links =
+            '仅有明确关联时，在同一对象附加"via":[[候选号,类别,示例号]]，'
+            '最多4组，类别0为收藏示例、1为近7天常听，序号都从0开始。只标注order中的候选。';
+        if (rows.isNotEmpty &&
+            (digest.favorites.isNotEmpty || digest.recent.isNotEmpty) &&
+            text.length + links.length <= 32000 &&
+            utf8.encode(text).length +
+                    utf8.encode(links).length +
+                    416 +
+                    extra * 80 +
+                    64 <=
+                _remaining) {
+          List<String> titles(List<SenseSong> items) => [
+            for (final song in items.take(examples))
+              clean(song.title, creditSize) == song.title ? song.title : '',
+          ];
+          return (
+            text.replaceFirst(instruction, '$instruction$links'),
+            rows.length,
+            (
+              favorites: titles(digest.favorites),
+              recent: titles(digest.recent),
+            ),
+          );
+        }
+        return (text, rows.length, null);
       }
     }
     throw StateError('budget');
@@ -782,7 +865,7 @@ extension DailySense on SenseController {
         progress: progress,
       );
     }
-    (String, int) preparePrompt() {
+    _DailyPrompt preparePrompt() {
       try {
         return _memoryPrompt(
           list,
@@ -799,11 +882,12 @@ extension DailySense on SenseController {
       }
     }
 
-    final (prompt, sentCount) = personalized
+    final (prompt, sentCount, examples) = personalized
         ? preparePrompt()
         : (
             '按本地偏好从高到低的候选，每行[匿名歌手,类型,标签编号...]，类型0歌单内2未听3探索。相同标签风格相近。选${daily.count}首，优先发现新作品，避免歌手连续，兼顾偏好与多样性。只返回{"order":[从0开始的行号]}。\n${jsonEncode(candidates)}',
             candidates.length,
+            null,
           );
     if (!valid()) throw AiException.cancelled;
     if (utf8.encode(prompt).length + 416 > _remaining) {
@@ -820,7 +904,7 @@ extension DailySense on SenseController {
       op,
       keepAvailable: _manualReserve,
       purpose: AiPurpose.daily,
-      minimumOutput: 384 + extra * 80,
+      minimumOutput: 384 + extra * 80 + (examples == null ? 0 : 64),
       onText: progress?.receive,
       onConnectionAttempt: progress?.connectionAttempt,
       onAccepted: progress?.accepted,
@@ -835,15 +919,32 @@ extension DailySense on SenseController {
     if (!valid()) throw AiException.cancelled;
     run.model = target.model;
     progress?.step(english ? 'Verifying the playlist' : '校验歌单顺序');
-    final proposed = sentCount == 0
-        ? <SenseResult>[]
-        : dailyOrder(
-            reply,
-            groups.take(sentCount).toList(),
-            sentCount,
-          ).map((i) => list[i]).toList();
+    final response = jsonDecode(reply);
+    final sent = list.take(sentCount).toList();
+    final references = _dailyReferences(
+      response,
+      examples,
+      sent,
+      lowered,
+      english,
+    );
+    final proposed = <SenseResult>[];
+    if (sentCount > 0) {
+      for (final i in _orderedRows(
+        response,
+        groups.take(sentCount).toList(),
+        sentCount,
+      )) {
+        final item = sent[i];
+        proposed.add((
+          id: item.id,
+          row: item.row,
+          reason: references[i] ?? item.reason,
+        ));
+      }
+    }
     var verified = 0;
-    final supplement = extra > 0 ? jsonDecode(reply) : null;
+    final supplement = extra > 0 ? response : null;
     if (supplement case {'more': final List suggestions}) {
       final additions = await _dailyAdditions(
         catalog,

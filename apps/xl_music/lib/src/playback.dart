@@ -14,10 +14,10 @@ import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'accounts/models.dart' show MusicPlatform;
+import 'audio_fallback.dart';
 import 'cloud_track_reference.dart';
 import 'desktop_platform.dart';
 import 'diagnostic_log.dart';
-import 'mac_audio_fallback.dart';
 import 'unified_music.dart';
 
 part 'playback_engine.dart';
@@ -352,9 +352,10 @@ class NativeDeck extends PlaybackDeck {
   static Future<NativeDeck> create({
     bool systemSession = true,
     Directory? root,
+    DesktopAudioFallback Function()? audioFallback,
   }) async {
     MediaKit.ensureInitialized();
-    final output = await _MpvOutput.create();
+    final output = await _MpvOutput.create(audioFallback: audioFallback);
     final deck = NativeDeck._(output, root: hasDesktopWorkspace ? root : null);
     try {
       await deck.restorePlaybackState();

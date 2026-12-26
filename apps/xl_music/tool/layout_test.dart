@@ -151,19 +151,22 @@ void main() {
       'MaterialIcons',
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
-  for (final size in [
-    const Size(1100, 740),
-    const Size(393, 852),
-    const Size(320, 640),
-    const Size(810, 480),
-    const Size(640, 460),
-    const Size(1440, 900),
+  for (final (size, scale) in const [
+    (Size(1100, 740), 1.0),
+    (Size(393, 852), 1.0),
+    (Size(320, 640), 1.0),
+    (Size(810, 480), 1.0),
+    (Size(640, 460), 1.0),
+    (Size(1440, 900), 1.0),
+    // Logical client space after display scaling, taskbar and window borders.
+    (Size(930.4, 460), 1.25),
+    (Size(1092, 542), 1.5),
   ]) {
-    testWidgets('layout ${size.width} at rest and during playback', (
+    testWidgets('layout ${size.width} at rest and during playback · ${scale}x', (
       tester,
     ) async {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size * scale;
+      tester.view.devicePixelRatio = scale;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final originalShadows = debugDisableShadows;

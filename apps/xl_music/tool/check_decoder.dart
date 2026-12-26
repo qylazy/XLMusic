@@ -169,7 +169,7 @@ void verify(MPV mpv, File sample, FormatCase format) {
       throw StateError('Refusing to play without null outputs and mute');
     }
     command(['loadfile', sample.path]);
-    if (Platform.isMacOS && !format.bundledPlayback) {
+    if (!format.bundledPlayback) {
       waitFor('expected unsupported format', () => playbackError != null);
       checkUnsupported(playbackError!, format.filename);
       return;

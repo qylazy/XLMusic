@@ -12,6 +12,8 @@
 #include "web_host.h"
 
 namespace xl {
+inline constexpr UINT kReopen = WM_APP + 47;
+
 class DesktopHost {
  public:
   DesktopHost(HWND window, flutter::BinaryMessenger* messenger, bool verification);

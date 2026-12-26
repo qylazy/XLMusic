@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -1353,11 +1354,25 @@ void main() {
       await c.memory.setPlatformLearning(true);
       await tester.pumpAndSettle();
       final now = DateTime.now();
-      await c.journal.refresh([], [], [], now: now, totals: {
-        for (var i = 1; i <= 3; i++)
-          (DateTime(now.year, now.month, now.day - i).toIso8601String().substring(0, 10),
-              '蓝岸', '通勤', 'chosen'): 1,
-      });
+      await c.journal.refresh(
+        [],
+        [],
+        [],
+        now: now,
+        totals: {
+          for (var i = 1; i <= 3; i++)
+            (
+              DateTime(
+                now.year,
+                now.month,
+                now.day - i,
+              ).toIso8601String().substring(0, 10),
+              '蓝岸',
+              '通勤',
+              'chosen',
+            ): 1,
+        },
+      );
       await _tap(tester, _key('memory-entry'));
       expect(c.journal.entries, isEmpty);
       expect(find.textContaining('有 3 天'), findsOneWidget);
@@ -1673,7 +1688,11 @@ void main() {
             find.byKey(ValueKey(c.results[2].id)),
           ];
           for (final control in controls) {
-            expect(control.hitTestable(), findsOneWidget, reason: platform.name);
+            expect(
+              control.hitTestable(),
+              findsOneWidget,
+              reason: platform.name,
+            );
           }
           return controls.map(tester.getRect).toList();
         }
@@ -1734,6 +1753,12 @@ void main() {
     expect(_key('memory-entry').hitTestable(), findsOneWidget);
     expect(find.text('播放全部').hitTestable(), findsOneWidget);
     await captureReviewFrame(tester, frame, 'sense-desktop-mix');
+    expect(_key('shared-reason').hitTestable(), findsOneWidget);
+    expect(find.text(c.results.first.reason), findsOneWidget);
+    expect(find.text('推荐理由'), findsNothing);
+    await _tap(tester, _key('why-${c.results.first.id}'));
+    expect(find.text('这次不听这首'), findsOneWidget);
+    await _tap(tester, find.text('完成'));
     expect(find.byKey(ValueKey(c.results[2].id)).hitTestable(), findsOneWidget);
     await _tap(tester, _key('memory-entry'));
     await _tap(tester, _key('memory-daily'));

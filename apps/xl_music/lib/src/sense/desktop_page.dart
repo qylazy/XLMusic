@@ -24,7 +24,7 @@ class _DesktopSensePageState extends _SensePageState {
               style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
             ),
           ),
-          _MacMemoryEntryButton(
+          _DesktopMemoryEntryButton(
             active: c.learning || c.journal.entries.isNotEmpty,
             narrow: true,
             onPressed: () => _memoryHub(context, c),
@@ -169,7 +169,7 @@ class _DesktopSensePageState extends _SensePageState {
           if (c.deck.current != null)
             (SenseMode.similar, Icons.waves_rounded, t('相似歌曲', 'Similar')),
         ];
-        final spec = _MacTableSpec.of(
+        final spec = _DesktopTableSpec.of(
           width: box.maxWidth,
           results: selected,
           showReason: c.savedName == null,
@@ -256,7 +256,7 @@ class _DesktopSensePageState extends _SensePageState {
                             ),
                           ),
                         ),
-                        _MacMemoryEntryButton(
+                        _DesktopMemoryEntryButton(
                           active: hasMemory,
                           narrow: narrow,
                           onPressed: c.ready
@@ -279,14 +279,14 @@ class _DesktopSensePageState extends _SensePageState {
                             children: [
                               if (c.store.audio != null &&
                                   c.store.allTracks.isNotEmpty)
-                                _MacQuickSceneChip(
+                                _DesktopQuickSceneChip(
                                   icon: Icons.graphic_eq_rounded,
                                   label: tr(context, '本机选歌', 'Local picks'),
                                   onPressed: () =>
                                       setState(() => c.localOnly = true),
                                 ),
                               for (final (mode, icon, label) in quickModes)
-                                _MacQuickSceneChip(
+                                _DesktopQuickSceneChip(
                                   key: ValueKey('sense-${mode.name}'),
                                   icon: icon,
                                   label: label,
@@ -589,7 +589,7 @@ class _DesktopSensePageState extends _SensePageState {
                             children: [
                               if (c.store.audio != null &&
                                   c.store.allTracks.isNotEmpty)
-                                _MacQuickSceneChip(
+                                _DesktopQuickSceneChip(
                                   compact: true,
                                   icon: Icons.graphic_eq_rounded,
                                   label: tr(context, '本机选歌', 'Local picks'),
@@ -597,7 +597,7 @@ class _DesktopSensePageState extends _SensePageState {
                                       setState(() => c.localOnly = true),
                                 ),
                               for (final (mode, icon, label) in quickModes)
-                                _MacQuickSceneChip(
+                                _DesktopQuickSceneChip(
                                   key: ValueKey('sense-${mode.name}'),
                                   icon: icon,
                                   label: label,
@@ -633,7 +633,7 @@ class _DesktopSensePageState extends _SensePageState {
     );
   }
 
-  Widget _resultsHeader(BoxConstraints box, _MacTableSpec spec) {
+  Widget _resultsHeader(BoxConstraints box, _DesktopTableSpec spec) {
     final p = context.palette;
     final ready = c.ready && !c.busy;
     final selected = c.results;
@@ -644,6 +644,8 @@ class _DesktopSensePageState extends _SensePageState {
     final usage = !c.busy && c.savedName == null && c.previewRun != null
         ? _usage(c.previewRun!)
         : '';
+    final sharedReason = spec.sharedReason;
+    final showUsage = usage.isNotEmpty && c.previewRun!.tokens > 0;
     final infoLines = [
       if (summary.isNotEmpty) summary,
       if (!c.busy && c.savedName == null && impact.isNotEmpty) impact,
@@ -829,7 +831,7 @@ class _DesktopSensePageState extends _SensePageState {
         ],
         if (!c.busy &&
             c.savedName == null &&
-            (usage.isNotEmpty && c.previewRun!.tokens > 0 || impact.isNotEmpty))
+            (showUsage || impact.isNotEmpty || sharedReason != null))
           Padding(
             key: const ValueKey('sense-mix-context'),
             padding: const EdgeInsets.only(top: 4),
@@ -837,10 +839,21 @@ class _DesktopSensePageState extends _SensePageState {
               spacing: 12,
               runSpacing: 3,
               children: [
-                if (usage.isNotEmpty && c.previewRun!.tokens > 0)
-                  Text(usage, style: TextStyle(color: p.muted, fontSize: 12)),
                 if (impact.isNotEmpty)
                   Text(impact, style: TextStyle(color: p.muted, fontSize: 12)),
+                if (sharedReason != null)
+                  Tooltip(
+                    message: sharedReason,
+                    child: Text(
+                      sharedReason,
+                      key: const ValueKey('sense-shared-reason'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ),
+                if (showUsage)
+                  Text(usage, style: TextStyle(color: p.muted, fontSize: 12)),
               ],
             ),
           ),
@@ -866,7 +879,7 @@ class _DesktopSensePageState extends _SensePageState {
     BoxConstraints box,
     List<SenseResult> selected,
     bool ready,
-    _MacTableSpec spec,
+    _DesktopTableSpec spec,
   ) {
     final p = context.palette;
     final narrow = box.maxWidth < 540;
@@ -880,8 +893,8 @@ class _DesktopSensePageState extends _SensePageState {
         final artist = row.artist.trim().isEmpty
             ? t('未知艺术家', 'Unknown artist')
             : row.artist;
-        final album = _macAlbumOf(row).trim();
-        final durationMs = _macDurationMsOf(row);
+        final album = _albumOf(row).trim();
+        final durationMs = _durationMsOf(row);
         return StaggeredEntrance(
           key: ValueKey(item.id),
           index: index,
@@ -938,6 +951,21 @@ class _DesktopSensePageState extends _SensePageState {
                       mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
+                        if (spec.sharedReason != null)
+                          IconButton(
+                            key: ValueKey('sense-why-${item.id}'),
+                            tooltip: t(
+                              '查看推荐理由，调整偏好',
+                              'Why this song? Adjust preferences',
+                            ),
+                            icon: const Icon(Icons.tune_rounded, size: 18),
+                            onPressed: ready
+                                ? () => guard(
+                                    context,
+                                    () => _why(context, c, item),
+                                  )
+                                : null,
+                          ),
                         if (local)
                           IconButton(
                             tooltip: t('编辑标签', 'Edit tags'),
@@ -1061,7 +1089,7 @@ class _DesktopSensePageState extends _SensePageState {
 
                 return Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: _MacTableSpec.edge,
+                    horizontal: _DesktopTableSpec.edge,
                     vertical: 7,
                   ),
                   decoration: musicRowDecoration(
@@ -1073,7 +1101,7 @@ class _DesktopSensePageState extends _SensePageState {
                   child: Row(
                     children: [
                       SizedBox(
-                        width: _MacTableSpec.indexWidth,
+                        width: _DesktopTableSpec.indexWidth,
                         child: Center(
                           child: active
                               ? playingIndicator()
@@ -1095,11 +1123,11 @@ class _DesktopSensePageState extends _SensePageState {
                                 ),
                         ),
                       ),
-                      const SizedBox(width: _MacTableSpec.indexGap),
+                      const SizedBox(width: _DesktopTableSpec.indexGap),
                       artwork,
-                      const SizedBox(width: _MacTableSpec.artGap),
+                      const SizedBox(width: _DesktopTableSpec.artGap),
                       Expanded(flex: spec.songFlex, child: titleRow),
-                      const SizedBox(width: _MacTableSpec.columnGap),
+                      const SizedBox(width: _DesktopTableSpec.columnGap),
                       Expanded(
                         flex: spec.artistFlex,
                         child: Text(
@@ -1110,7 +1138,7 @@ class _DesktopSensePageState extends _SensePageState {
                         ),
                       ),
                       if (spec.showAlbum) ...[
-                        const SizedBox(width: _MacTableSpec.columnGap),
+                        const SizedBox(width: _DesktopTableSpec.columnGap),
                         Expanded(
                           flex: spec.albumFlex,
                           child: Text(
@@ -1122,7 +1150,7 @@ class _DesktopSensePageState extends _SensePageState {
                         ),
                       ],
                       if (spec.showReason) ...[
-                        const SizedBox(width: _MacTableSpec.columnGap),
+                        const SizedBox(width: _DesktopTableSpec.columnGap),
                         Expanded(
                           flex: spec.reasonFlex,
                           child: Align(
@@ -1145,7 +1173,7 @@ class _DesktopSensePageState extends _SensePageState {
                                       ? p.accentInk
                                       : p.muted,
                                   padding: const EdgeInsets.symmetric(
-                                    horizontal: _MacTableSpec.reasonPad,
+                                    horizontal: _DesktopTableSpec.reasonPad,
                                     vertical: 4,
                                   ),
                                   minimumSize: const Size(32, 30),
@@ -1183,9 +1211,9 @@ class _DesktopSensePageState extends _SensePageState {
                         ),
                       ],
                       if (spec.showDuration) ...[
-                        const SizedBox(width: _MacTableSpec.metaGap),
+                        const SizedBox(width: _DesktopTableSpec.metaGap),
                         SizedBox(
-                          width: _MacTableSpec.durationWidth,
+                          width: _DesktopTableSpec.durationWidth,
                           child: Text(
                             durationMs > 0
                                 ? clockText(Duration(milliseconds: durationMs))
@@ -1201,7 +1229,7 @@ class _DesktopSensePageState extends _SensePageState {
                           ),
                         ),
                       ],
-                      const SizedBox(width: _MacTableSpec.actionGap),
+                      const SizedBox(width: _DesktopTableSpec.actionGap),
                       SizedBox(
                         width: spec.actionsWidth,
                         child: Align(
@@ -1221,20 +1249,21 @@ class _DesktopSensePageState extends _SensePageState {
   }
 }
 
-String _macAlbumOf(MusicRow row) => switch (row) {
+String _albumOf(MusicRow row) => switch (row) {
   LocalMusicRow(:final track) => track.album,
   CloudMusicRow(:final item) => item.album,
 };
 
-int _macDurationMsOf(MusicRow row) => switch (row) {
+int _durationMsOf(MusicRow row) => switch (row) {
   LocalMusicRow(:final track) => track.durationMs,
   CloudMusicRow(:final item) => item.durationMs,
 };
 
-class _MacTableSpec {
-  const _MacTableSpec({
+class _DesktopTableSpec {
+  const _DesktopTableSpec({
     required this.table,
     required this.showReason,
+    required this.sharedReason,
     required this.showAlbum,
     required this.showDuration,
     required this.actionsWidth,
@@ -1244,15 +1273,25 @@ class _MacTableSpec {
     required this.reasonFlex,
   });
 
-  factory _MacTableSpec.of({
+  factory _DesktopTableSpec.of({
     required double width,
     required List<SenseResult> results,
     required bool showReason,
   }) {
     final table = width >= _DesktopSensePageState._tableBreakpoint;
+    // A single explanation for the whole mix belongs above the rows.
+    // Keep a focusable feedback action for each track in either layout.
+    final sharedReason =
+        showReason &&
+            results.length >= 3 &&
+            results.first.reason.isNotEmpty &&
+            results.every((e) => e.reason == results.first.reason)
+        ? results.first.reason
+        : null;
+    showReason = showReason && sharedReason == null;
     final hasLocal = results.any((e) => e.row is LocalMusicRow);
-    final hasAlbum = results.any((e) => _macAlbumOf(e.row).trim().isNotEmpty);
-    final hasDuration = results.any((e) => _macDurationMsOf(e.row) > 0);
+    final hasAlbum = results.any((e) => _albumOf(e.row).trim().isNotEmpty);
+    final hasDuration = results.any((e) => _durationMsOf(e.row) > 0);
     final showAlbum =
         table &&
         hasAlbum &&
@@ -1270,12 +1309,13 @@ class _MacTableSpec {
       (true, false) => (5, 3, 3, 0),
       (false, false) => (5, 3, 0, 0),
     };
-    return _MacTableSpec(
+    return _DesktopTableSpec(
       table: table,
       showReason: showReason,
+      sharedReason: sharedReason,
       showAlbum: showAlbum,
       showDuration: showDuration,
-      actionsWidth: hasLocal ? 68.0 : 34.0,
+      actionsWidth: (hasLocal ? 68.0 : 34.0) + (sharedReason == null ? 0 : 34),
       songFlex: songFlex,
       artistFlex: artistFlex,
       albumFlex: albumFlex,
@@ -1296,6 +1336,7 @@ class _MacTableSpec {
 
   final bool table;
   final bool showReason;
+  final String? sharedReason;
   final bool showAlbum;
   final bool showDuration;
   final double actionsWidth;
@@ -1308,7 +1349,7 @@ class _MacTableSpec {
 class _DesktopSenseTableHeader extends StatelessWidget {
   const _DesktopSenseTableHeader({required this.spec});
 
-  final _MacTableSpec spec;
+  final _DesktopTableSpec spec;
 
   @override
   Widget build(BuildContext context) {
@@ -1324,9 +1365,9 @@ class _DesktopSenseTableHeader extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
-            _MacTableSpec.edge + 1,
+            _DesktopTableSpec.edge + 1,
             0,
-            _MacTableSpec.edge + 1,
+            _DesktopTableSpec.edge + 1,
             8,
           ),
           child: DefaultTextStyle.merge(
@@ -1336,42 +1377,44 @@ class _DesktopSenseTableHeader extends StatelessWidget {
             child: Row(
               children: [
                 const SizedBox(
-                  width: _MacTableSpec.indexWidth,
+                  width: _DesktopTableSpec.indexWidth,
                   child: Text('#', textAlign: TextAlign.center),
                 ),
                 const SizedBox(
                   width:
-                      _MacTableSpec.indexGap +
-                      _MacTableSpec.artSize +
-                      _MacTableSpec.artGap,
+                      _DesktopTableSpec.indexGap +
+                      _DesktopTableSpec.artSize +
+                      _DesktopTableSpec.artGap,
                 ),
                 Expanded(flex: spec.songFlex, child: Text(t('歌曲', 'Song'))),
-                const SizedBox(width: _MacTableSpec.columnGap),
+                const SizedBox(width: _DesktopTableSpec.columnGap),
                 Expanded(flex: spec.artistFlex, child: Text(t('歌手', 'Artist'))),
                 if (spec.showAlbum) ...[
-                  const SizedBox(width: _MacTableSpec.columnGap),
+                  const SizedBox(width: _DesktopTableSpec.columnGap),
                   Expanded(flex: spec.albumFlex, child: Text(t('专辑', 'Album'))),
                 ],
                 if (spec.showReason) ...[
-                  const SizedBox(width: _MacTableSpec.columnGap),
+                  const SizedBox(width: _DesktopTableSpec.columnGap),
                   Expanded(
                     flex: spec.reasonFlex,
                     child: Padding(
                       padding: const EdgeInsets.only(
-                        left: _MacTableSpec.reasonPad,
+                        left: _DesktopTableSpec.reasonPad,
                       ),
                       child: Text(t('推荐理由', 'Why this')),
                     ),
                   ),
                 ],
                 if (spec.showDuration) ...[
-                  const SizedBox(width: _MacTableSpec.metaGap),
+                  const SizedBox(width: _DesktopTableSpec.metaGap),
                   SizedBox(
-                    width: _MacTableSpec.durationWidth,
+                    width: _DesktopTableSpec.durationWidth,
                     child: Text(t('时长', 'Time'), textAlign: TextAlign.right),
                   ),
                 ],
-                SizedBox(width: _MacTableSpec.actionGap + spec.actionsWidth),
+                SizedBox(
+                  width: _DesktopTableSpec.actionGap + spec.actionsWidth,
+                ),
               ],
             ),
           ),
@@ -1386,8 +1429,8 @@ final _mixButton = actionButtonStyle.copyWith(
   fixedSize: const WidgetStatePropertyAll(Size.fromHeight(34)),
 );
 
-class _MacMemoryEntryButton extends StatelessWidget {
-  const _MacMemoryEntryButton({
+class _DesktopMemoryEntryButton extends StatelessWidget {
+  const _DesktopMemoryEntryButton({
     required this.active,
     required this.narrow,
     required this.onPressed,
@@ -1438,8 +1481,8 @@ class _MacMemoryEntryButton extends StatelessWidget {
   }
 }
 
-class _MacQuickSceneChip extends StatefulWidget {
-  const _MacQuickSceneChip({
+class _DesktopQuickSceneChip extends StatefulWidget {
+  const _DesktopQuickSceneChip({
     super.key,
     required this.icon,
     required this.label,
@@ -1453,10 +1496,10 @@ class _MacQuickSceneChip extends StatefulWidget {
   final bool compact;
 
   @override
-  State<_MacQuickSceneChip> createState() => _MacQuickSceneChipState();
+  State<_DesktopQuickSceneChip> createState() => _DesktopQuickSceneChipState();
 }
 
-class _MacQuickSceneChipState extends State<_MacQuickSceneChip> {
+class _DesktopQuickSceneChipState extends State<_DesktopQuickSceneChip> {
   bool _hovered = false;
 
   @override

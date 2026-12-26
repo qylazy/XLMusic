@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
+import 'package:xl_music/src/audio_fallback.dart';
 import 'package:xl_music/src/playback.dart';
 
 import 'check_decoder.dart' as decoder;
@@ -17,8 +18,13 @@ Future<void> until(FutureOr<bool> Function() ready, {String? reason}) async {
   fail('Timed out waiting for ${reason ?? 'a native media event'}');
 }
 
-Future<(NativeDeck, NativePlayer)> openSilentDeck() async {
-  final deck = await NativeDeck.create(systemSession: false);
+Future<(NativeDeck, NativePlayer)> openSilentDeck({
+  bool portable = false,
+}) async {
+  final deck = await NativeDeck.create(
+    systemSession: false,
+    audioFallback: portable ? WindowsAudioFallback.new : null,
+  );
   // Both recovery scenarios exercise the optional automatic skip policy.
   deck.skipOnFailure = true;
   addTearDown(() async {
@@ -62,8 +68,12 @@ Future<Map<String, LibraryTrack>> indexSamples(
   expect(await importTracks(dbPath: db, paths: [dir.path]), files.length);
   final tracks = await findTracks(dbPath: db, query: '', limit: 10, offset: 0);
   return files.map((name, file) {
-    final path = file.resolveSymbolicLinksSync();
-    return MapEntry(name, tracks.singleWhere((item) => item.path == path));
+    return MapEntry(
+      name,
+      tracks.singleWhere(
+        (item) => FileSystemEntity.identicalSync(item.path, file.path),
+      ),
+    );
   });
 }
 
@@ -159,113 +169,137 @@ void main() {
     skip: !decoder.nativeDecoderAvailable,
   );
 
-  test(
-    'macOS CAF PCM and bare E-AC-3 keep the original queue and media clock',
-    () async {
-      final temp = await Directory.systemTemp.createTemp('xl-deck-fallback-');
-      addTearDown(() => temp.delete(recursive: true));
-      final (deck, backend) = await openSilentDeck();
-      final dir = Directory('${temp.path}/media')..createSync();
-      final files = generateSamples(dir, {'pcm.caf', 'dolby.eac3', 'pcm.wav'});
-      files['damaged.caf'] = files['pcm.caf']!.copySync(
-        '${dir.path}/damaged.caf',
-      );
-      final tracks = await indexSamples(dir, files);
-      final caf = tracks['pcm.caf']!;
-      final eac3 = tracks['dolby.eac3']!;
-      final damaged = tracks['damaged.caf']!;
-      final wav = tracks['pcm.wav']!;
-      final broken = File(damaged.path).openSync(mode: FileMode.append);
-      try {
-        broken.truncateSync(broken.lengthSync() - 1);
-      } finally {
-        broken.closeSync();
-      }
-      final errors = <String>[];
-      final subscription = deck.errors.stream.listen(errors.add);
-      addTearDown(subscription.cancel);
-
-      Future<File> playingTemporaryWave(LibraryTrack track) async {
-        await until(
-          () =>
-              deck.current == track &&
-              deck.playing &&
-              deck.position.value.inMilliseconds > 120,
-          reason: '${track.title} clock starts',
+  for (final windows in [if (Platform.isMacOS) false, true]) {
+    test(
+      '${windows ? "Windows" : "macOS"} CAF PCM and bare E-AC-3 keep the queue and media clock',
+      () async {
+        final temp = await Directory.systemTemp.createTemp('xl-deck-fallback-');
+        addTearDown(() => temp.delete(recursive: true));
+        final (deck, backend) = await openSilentDeck(
+          portable: windows && !Platform.isWindows,
         );
-        expect(deck.current?.path, track.path);
-        expect(await backend.getProperty('current-ao'), 'null');
+        final dir = Directory('${temp.path}/media')..createSync();
+        final files = generateSamples(dir, {
+          'pcm.caf',
+          'dolby.eac3',
+          'pcm.wav',
+        });
+        files['damaged.caf'] = files['pcm.caf']!.copySync(
+          '${dir.path}/damaged.caf',
+        );
+        final tracks = await indexSamples(dir, files);
+        final caf = tracks['pcm.caf']!;
+        final eac3 = tracks['dolby.eac3']!;
+        final damaged = tracks['damaged.caf']!;
+        final wav = tracks['pcm.wav']!;
+        final broken = File(damaged.path).openSync(mode: FileMode.append);
+        try {
+          broken.truncateSync(broken.lengthSync() - 1);
+        } finally {
+          broken.closeSync();
+        }
+        final errors = <String>[];
+        final subscription = deck.errors.stream.listen(errors.add);
+        addTearDown(subscription.cancel);
+
+        Future<File> playingFile(LibraryTrack track) async {
+          final original = windows && track == eac3;
+          await until(
+            () =>
+                deck.current == track &&
+                deck.playing &&
+                deck.position.value.inMilliseconds > 120,
+            reason: '${track.title} clock starts',
+          );
+          expect(deck.current?.path, track.path);
+          expect(await backend.getProperty('current-ao'), 'null');
+          expect(
+            await backend.getProperty('audio-codec-name'),
+            original ? equals('eac3') : startsWith('pcm_'),
+          );
+          expect(await backend.getProperty('audio-params/samplerate'), '48000');
+          expect(
+            deck.duration.inMilliseconds,
+            closeTo(decoder.sampleSeconds * 1000, 150),
+          );
+          final wave = File(await backend.getProperty('path'));
+          expect(
+            FileSystemEntity.identicalSync(wave.path, track.path),
+            original,
+          );
+          expect(wave.path, endsWith(original ? '.eac3' : '.wav'));
+          expect(await wave.exists(), isTrue);
+          return wave;
+        }
+
+        Future<void> pauseAndSeek(File wave) async {
+          const target = Duration(seconds: 2);
+          await deck.pause();
+          expect(deck.playing, isFalse);
+          expect(await backend.getProperty('pause'), 'yes');
+          await deck.seek(target);
+          expect(deck.position.value, target);
+          await until(() async {
+            final time = double.tryParse(await backend.getProperty('time-pos'));
+            return await backend.getProperty('seeking') == 'no' &&
+                time != null &&
+                (time - target.inSeconds).abs() < 0.3;
+          }, reason: 'native paused seek');
+          expect(await backend.getProperty('path'), wave.path);
+          expect(await wave.exists(), isTrue);
+          await deck.toggle();
+          await until(
+            () => deck.playing && deck.position.value.inMilliseconds > 2120,
+            reason: 'clock resumes from the seek target',
+          );
+        }
+
+        expect(eac3.durationMs, 0);
+        await deck.open([caf, eac3, damaged, wav], 0);
+        final cafWave = await playingFile(caf);
+        await pauseAndSeek(cafWave);
+
+        await deck.jump(1);
+        final eac3File = await playingFile(eac3);
+        expect(await cafWave.exists(), isFalse);
+        await pauseAndSeek(eac3File);
+        expect(errors, isEmpty);
+
+        await deck.step(1);
+        await until(
+          () => deck.current == wav && deck.playing && errors.isNotEmpty,
+        );
+        expect(errors.single, contains('无法解码「${damaged.title}」'));
+        expect(
+          FileSystemEntity.identicalSync(
+            await backend.getProperty('path'),
+            wav.path,
+          ),
+          isTrue,
+        );
+        expect(await eac3File.exists(), windows);
         expect(
           await backend.getProperty('audio-codec-name'),
           startsWith('pcm_'),
         );
-        expect(await backend.getProperty('audio-params/samplerate'), '48000');
-        expect(
-          deck.duration.inMilliseconds,
-          closeTo(decoder.sampleSeconds * 1000, 150),
-        );
-        final wave = File(await backend.getProperty('path'));
-        expect(wave.path, isNot(track.path));
-        expect(wave.path, endsWith('.wav'));
-        expect(await wave.exists(), isTrue);
-        return wave;
-      }
 
-      Future<void> pauseAndSeek(File wave) async {
-        const target = Duration(seconds: 2);
+        await deck.jump(0);
+        final clearedWave = await playingFile(caf);
         await deck.pause();
-        expect(deck.playing, isFalse);
-        expect(await backend.getProperty('pause'), 'yes');
-        await deck.seek(target);
-        expect(deck.position.value, target);
-        await until(() async {
-          final time = double.tryParse(await backend.getProperty('time-pos'));
-          return await backend.getProperty('seeking') == 'no' &&
-              time != null &&
-              (time - target.inSeconds).abs() < 0.3;
-        }, reason: 'native paused seek');
-        expect(await backend.getProperty('path'), wave.path);
-        expect(await wave.exists(), isTrue);
-        await deck.toggle();
-        await until(
-          () => deck.playing && deck.position.value.inMilliseconds > 2120,
-          reason: 'clock resumes from the seek target',
-        );
-      }
+        await deck.clearQueue();
+        expect(deck.current, isNull);
+        expect(deck.position.value, Duration.zero);
+        expect(await clearedWave.exists(), isFalse);
 
-      expect(eac3.durationMs, 0);
-      await deck.open([caf, eac3, damaged, wav], 0);
-      final cafWave = await playingTemporaryWave(caf);
-      await pauseAndSeek(cafWave);
-
-      await deck.jump(1);
-      final eac3Wave = await playingTemporaryWave(eac3);
-      expect(await cafWave.exists(), isFalse);
-      await pauseAndSeek(eac3Wave);
-      expect(errors, isEmpty);
-
-      await deck.step(1);
-      await until(
-        () => deck.current == wav && deck.playing && errors.isNotEmpty,
-      );
-      expect(errors.single, contains('无法解码「${damaged.title}」'));
-      expect(await backend.getProperty('path'), wav.path);
-      expect(await eac3Wave.exists(), isFalse);
-
-      await deck.jump(0);
-      final clearedWave = await playingTemporaryWave(caf);
-      await deck.pause();
-      await deck.clearQueue();
-      expect(deck.current, isNull);
-      expect(deck.position.value, Duration.zero);
-      expect(await clearedWave.exists(), isFalse);
-
-      await deck.open([eac3], 0);
-      final disposedWave = await playingTemporaryWave(eac3);
-      deck.dispose();
-      await deck.closed;
-      expect(await disposedWave.exists(), isFalse);
-    },
-    skip: !Platform.isMacOS,
-  );
+        await deck.open([eac3], 0);
+        final disposedFile = await playingFile(eac3);
+        deck.dispose();
+        await deck.closed;
+        expect(await disposedFile.exists(), windows);
+        expect(File(eac3.path).existsSync(), isTrue);
+        expect(File(caf.path).existsSync(), isTrue);
+      },
+      skip: !decoder.nativeDecoderAvailable,
+    );
+  }
 }

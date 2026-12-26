@@ -107,6 +107,11 @@ function Assert-Bundle([string]$Directory) {
             }
         } finally { $inputFile.Dispose() }
     }
+    # The per-file playback options and the decoder matrix target this pinned audio build.
+    $mpv = Get-FileHash -Algorithm SHA256 -Path (Join-Path $Directory 'libmpv-2.dll')
+    if ($mpv.Hash -ne '0a5a0b476866c91a639a4e511e8153968f8fa23564461b0aa09acdba816164a4') {
+        throw 'Unexpected libmpv-2.dll. Verify the pinned media_kit audio library and supported formats.'
+    }
     foreach ($asset in 'WebView2-LICENSE.txt','WebView2-NOTICE.txt',
              'data/app.so','data/icudtl.dat','data/flutter_assets/assets/plugins/sense.xlplugin',
              'data/flutter_assets/assets/licenses/rustfft.txt','data/flutter_assets/assets/licenses/mpl-2.0.txt',
@@ -127,7 +132,8 @@ function Test-PackedPlayer([string]$Directory) {
         $checks = @{21='native channel';22='Rust library import';23='audio features, artwork and SQLite';
             24='XL Sense worker';25='Windows credential storage';26='libmpv playback and seek';
             27='queue restoration';28='Flutter workspace';29='temporary directory cleanup';
-            30='desktop lyrics and island';31='XL Sense mix and music memory restoration'}
+            30='desktop lyrics and island';31='XL Sense mix and music memory restoration';
+            32='single player relaunch signal'}
         $what = $checks[$process.ExitCode]
         throw "Packaged player failed ($($process.ExitCode)) $what"
     }
@@ -184,8 +190,12 @@ try {
             if ($Stage -in 'All','Verify') {
                 Test-PackedPlayer $unpacked
                 Get-Command ffmpeg,ffprobe -CommandType Application -ErrorAction Stop | Out-Null
+                Invoke-Checked dart @('tool/mac_audio_fallback_test.dart','--windows')
                 Invoke-Checked dart @('tool/check_decoder.dart')
                 Invoke-Checked flutter @('test','--no-pub','-j1','-r','expanded','tool/deck_test.dart','tool/mac_cloud_playback_test.dart')
+                if ($env:GITHUB_STEP_SUMMARY) {
+                    'Verified 20 direct formats, CAF PCM and E-AC-3 via the player, and a simulated 127-track QQ library with null audio output.' >> $env:GITHUB_STEP_SUMMARY
+                }
                 Push-Location (Join-Path $root 'packages/core_bridge')
                 try { Invoke-Checked dart @('test','--reporter','expanded') } finally { Pop-Location }
                 Push-Location (Join-Path $root 'packages/lyrics')
