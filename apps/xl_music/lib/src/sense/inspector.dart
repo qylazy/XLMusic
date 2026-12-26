@@ -424,7 +424,7 @@ class _InspectorState extends State<_Inspector> {
   }
 
   Widget _taste(SenseCatalog catalog, List<SenseSong> songs) {
-    final events = c.memory.events;
+    final events = c.preferenceHistory;
     final profile = senseProfile(songs, events, scene: _scene);
     final dimensions = [
       (t('歌手', 'Artists'), profile.artists),

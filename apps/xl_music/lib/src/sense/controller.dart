@@ -273,6 +273,7 @@ class SenseController extends ChangeNotifier {
     memory.platformLearning,
   );
   late (int, int?, bool, bool) _lastPrivacy;
+  late int _savedRevision;
   List<LibraryTrack>? _indexedTracks;
   Map<String, LibraryTrack>? _trackIndex;
   Map<String, LibraryTrack> get _localTracks => _trackIndex ??= {
@@ -379,6 +380,7 @@ class SenseController extends ChangeNotifier {
       ]);
       if (_disposed) return;
       _lastPrivacy = _privacy;
+      _savedRevision = store.savedRevision;
       _indexedTracks = store.allTracks;
       ready = true;
       memory.onCleared = _writeJournal;
@@ -493,6 +495,22 @@ class SenseController extends ChangeNotifier {
     });
   }
 
+  // A save remains in the activity log even if removed with learning paused.
+  // Only local membership is authoritative here. A loaded platform page may
+  // be incomplete, so never infer an unlike from a missing platform entry.
+  bool _currentEvidence(SenseEvent event) {
+    if (!event.isSave || !event.id.startsWith('local:')) return true;
+    final track = _localTracks[event.id];
+    if (track == null) return false;
+    return event.reason == 'favorite'
+        ? store.isFavorite(track)
+        : store.inAnyPlaylist(track);
+  }
+
+  /// Keep the inspector and the ranking worker on the same live evidence.
+  List<SenseEvent> get preferenceHistory =>
+      memory.events.where(_currentEvidence).toList(growable: false);
+
   Future<void> _writeJournal() {
     _scheduled = false;
     final events = memory.events
@@ -520,12 +538,19 @@ class SenseController extends ChangeNotifier {
       songs,
       events,
       book.rules.map((i) => describeIntent(i)).toList(),
+      isCurrent: _currentEvidence,
       totals: memory.preferenceTotals(isolated),
     );
   }
 
   void _checkPrivacy() {
     if (!ready) return;
+    if (_savedRevision != store.savedRevision) {
+      _savedRevision = store.savedRevision;
+      if (memory.events.any((e) => e.isSave && e.id.startsWith('local:'))) {
+        _scheduleJournal();
+      }
+    }
     if (!identical(_indexedTracks, store.allTracks)) {
       _indexedTracks = store.allTracks;
       _trackIndex = null;
@@ -688,7 +713,7 @@ class SenseController extends ChangeNotifier {
       final notes = _activeNotes(target);
       final plan = _Plan(
         songs,
-        learning ? memory.events : const [],
+        learning ? preferenceHistory : const [],
         notes,
         target,
         book.rules,

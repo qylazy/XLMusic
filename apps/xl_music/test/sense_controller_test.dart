@@ -355,6 +355,59 @@ void main() {
     expect(sense.budget.calls, 0);
   });
 
+  test(
+    'only current playlist membership supports a taste across restarts',
+    () async {
+      await sense.memory.setEnabled(true);
+      final track = library.tracks.first;
+      await store.createPlaylist('First');
+      await store.createPlaylist('Second');
+      final first = store.playlists.first.id;
+      final second = store.playlists.last.id;
+      await store.addToPlaylist(first, track);
+      await store.addToPlaylist(second, track);
+      await store.removeFromPlaylist(first, track);
+      await sense.flush();
+      expect(sense.journal.observing?.artist, track.artist);
+      expect(sense.journal.observing?.support.playlists, isTrue);
+      expect(sense.journal.observing?.support.picks, isFalse);
+      expect(sense.preferenceHistory.single.reason, 'playlist');
+      expect(sense.memory.week.localPicks, 0);
+      await store.deletePlaylist(second);
+      await sense.flush();
+      expect(sense.journal.observing, isNull);
+      expect(sense.memory.events.single.reason, 'playlist');
+      expect(sense.preferenceHistory, isEmpty);
+      sense.dispose();
+      cloud.dispose();
+      await startSense();
+      expect(sense.journal.observing, isNull);
+      await store.addToPlaylist(first, track);
+      await sense.flush();
+      expect(sense.journal.observing?.artist, track.artist);
+      await store.removeFromPlaylist(first, track);
+      await sense.flush();
+      expect(sense.journal.observing, isNull);
+    },
+  );
+
+  test('a favorite removed while learning is off cannot keep voting', () async {
+    await sense.memory.setEnabled(true);
+    final track = library.tracks.first;
+    await store.toggleFavorite(track);
+    await sense.flush();
+    expect(sense.journal.observing?.artist, track.artist);
+    expect(sense.journal.observing?.support.favorites, isTrue);
+    expect(sense.journal.observing?.support.picks, isFalse);
+    await sense.memory.setEnabled(false);
+    await store.toggleFavorite(track);
+    await sense.memory.setEnabled(true);
+    await sense.flush();
+    expect(sense.memory.events.single.reason, 'favorite');
+    expect(sense.preferenceHistory, isEmpty);
+    expect(sense.journal.observing, isNull);
+  });
+
   test('response hints report activity without leaking raw output or changing completed results', () {
     final flow = SenseActivity('', false)
       ..step('选歌')

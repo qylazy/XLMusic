@@ -25,6 +25,22 @@ String _changeText(BuildContext context, String artist, String reason) =>
       ),
     };
 
+// These actions can span the retention window. A saved song on its own
+// should never be presented as one of this week's deliberate plays.
+String _tasteBasis(BuildContext context, TasteSupport support) {
+  String t(String zh, String en) => tr(context, zh, en);
+  final actions = [
+    if (support.picks) t('点播', 'Direct picks'),
+    if (support.favorites) t('收藏', 'Favorites'),
+    if (support.playlists) t('加入歌单', 'Playlist adds'),
+  ].join(t('、', ', '));
+  final days = support.days;
+  return t(
+    '近 90 天 · $actions记录（$days 天）',
+    '$actions on $days ${days == 1 ? "day" : "days"} in the last 90 days',
+  );
+}
+
 class _LearningStatus extends StatelessWidget {
   const _LearningStatus(this.c);
   final SenseController c;
@@ -143,24 +159,26 @@ class _LearningStatus extends StatelessWidget {
                       '${c.memory.week.localPicks} local picks this week.',
                     ),
                   ),
-                if (main != null && support != null)
+                if (main != null && support != null) ...[
+                  Text(_tasteBasis(context, support)),
                   Text(
                     t(
-                      '你在 ${support.days} 天里选择过${support.platform ? "至少 " : ""}${support.works} 首${main.tag ? "“${main.value}”风格的歌" : "${main.value} 的歌"}，会优先推荐。',
-                      'More ${main.value} · ${support.platform ? "at least " : ""}${support.works} tracks chosen across ${support.days} days.',
+                      '其中有${support.platform ? "至少 " : ""}${support.works} 首${main.tag ? "“${main.value}”风格的歌" : "${main.value} 的歌"}，会优先推荐。',
+                      'I’ll recommend more ${main.value} based on ${support.platform ? "at least " : ""}${support.works} tracks.',
                     ),
-                  )
-                else if (observing != null &&
+                  ),
+                ] else if (observing != null &&
                     journal.eligible(TasteNote(observing.artist))) ...[
+                  Text(_tasteBasis(context, observing.support)),
                   Text(
                     observing.support.works < 2
                         ? t(
-                            '有 ${observing.support.days} 天，你主动选过${observing.artist}的歌。还不确定你也喜欢这位歌手的其他作品。',
-                            'You chose music by ${observing.artist} on ${observing.support.days} ${observing.support.days == 1 ? "day" : "days"}. It’s unclear whether you like their other songs too.',
+                            '还不确定你是否也喜欢${observing.artist}的其他歌，暂不记为长期偏好。',
+                            'I’ll wait for more evidence before remembering ${observing.artist} as a long-term favorite.',
                           )
                         : t(
-                            '你已在 ${observing.support.days} 天里主动选过${observing.artist}的多首歌。再多主动点播几天，就能判断是不是长期偏好。',
-                            'You chose different songs by ${observing.artist} on ${observing.support.days} ${observing.support.days == 1 ? "day" : "days"}. More recent picks can turn this into a long-term preference.',
+                            '你选过${observing.artist}的多首歌。再听一段时间，看看是否要长期多推荐这位歌手。',
+                            'You chose several songs by ${observing.artist}. More recent picks can turn this into a long-term preference.',
                           ),
                   ),
                   if (observing.support.days >= 2 &&

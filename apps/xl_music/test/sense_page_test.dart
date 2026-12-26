@@ -1469,6 +1469,8 @@ void main() {
         lessThan(tester.getRect(list).left),
       );
       final input = tester.getTopLeft(_key('preference-input'));
+      expect(find.text('近 90 天 · 收藏记录（1 天）'), findsOneWidget);
+      expect(find.textContaining('点播记录'), findsNothing);
       await captureReviewFrame(tester, frame, 'sense-full-hub');
       expect(find.text('刚刚更新'), findsOneWidget);
       await _tap(tester, find.text('展开全文'));

@@ -25,6 +25,9 @@ typedef TasteSupport = ({
   int works,
   int artists,
   bool platform,
+  bool picks,
+  bool favorites,
+  bool playlists,
   double strength,
 });
 
@@ -34,10 +37,14 @@ class _Support {
   final _points = <(String, String), double>{};
   final _works = <String>{}, _artists = <String>{};
   bool _platform = false;
+  bool _picks = false, _favorites = false, _playlists = false;
   int _cloudMinimum = 0;
-  void add(String day, String work, String artist, double weight) {
+  void add(String day, String work, String artist, SenseEvent event) {
     final key = (day, work);
-    _points[key] = math.max(_points[key] ?? 0, weight);
+    _points[key] = math.max(_points[key] ?? 0, event.weight);
+    _picks |= event.isPlay;
+    _favorites |= event.reason == 'favorite';
+    _playlists |= event.reason == 'playlist';
     _works.add(work);
     _artists.add(artist.toLowerCase());
   }
@@ -59,6 +66,9 @@ class _Support {
       works: math.max(_works.length, _cloudMinimum),
       artists: _artists.length,
       platform: _platform,
+      picks: _picks || _platform,
+      favorites: _favorites,
+      playlists: _playlists,
       strength: days.entries.fold(0.0, (s, d) => s + d.value * decay[d.key]!),
     );
   }
@@ -363,6 +373,7 @@ class SenseJournal extends ChangeNotifier {
     List<SenseEvent> events,
     List<String> rules, {
     DateTime? now,
+    bool Function(SenseEvent)? isCurrent,
     Map<(String, String, String, String), int> totals = const {},
   }) {
     final clock = now ?? DateTime.now();
@@ -398,7 +409,11 @@ class SenseJournal extends ChangeNotifier {
     final week = listeningWeekStart(clock);
     for (final e in preferenceEvents(events, clock)) {
       final song = local[e.id];
-      if (song == null || song.trackOnly || !e.direct || e.weight <= 0) {
+      if (song == null ||
+          song.trackOnly ||
+          !e.direct ||
+          e.weight <= 0 ||
+          isCurrent?.call(e) == false) {
         continue;
       }
       final artist = song.artist.trim();
@@ -414,9 +429,9 @@ class SenseJournal extends ChangeNotifier {
       }
       count(day, e.time, scope);
       for (final scene in ['', scope]) {
-        group(artist, scene).add(day, work, artist, e.weight);
+        group(artist, scene).add(day, work, artist, e);
         for (final tag in song.tags.where(senseTags.contains)) {
-          group(tag, scene, tag: true).add(day, work, artist, e.weight);
+          group(tag, scene, tag: true).add(day, work, artist, e);
         }
       }
     }

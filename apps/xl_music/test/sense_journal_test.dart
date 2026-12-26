@@ -88,6 +88,8 @@ void main() {
     expect(j.entries.single.value, '甲');
     expect(j.entries.single.scene, isEmpty);
     expect(j.supportFor(j.entries.single)!.days, 6);
+    expect(j.supportFor(j.entries.single)!.picks, isTrue);
+    expect(j.supportFor(j.entries.single)!.favorites, isFalse);
     await j.refresh(
       rows(different: true),
       ev,
@@ -213,48 +215,68 @@ void main() {
     expect(await Directory('$root/memories').list().isEmpty, true);
     expect(await File('$root/MEMORY.md').readAsString(), isNot(contains('南岸')));
   });
-  test('a comparison requires two valid chosen days for the same artist', () async {
-    final journal = SenseJournal(null);
-    final active = {
-      for (int i = 18; i <= 20; i++) ('2026-12-$i', '甲', '通勤', 'chosen'): 1,
-      ('2026-12-17', '乙', '通勤', 'chosen'): 1,
-    };
-    for (final gap in [-1, 0, 3, 90]) {
-      await journal.refresh([], [], [], now: now, totals: {
-        ...active,
-        ('2026-12-20', '甲', '', 'differentWork'): gap,
-      });
-      expect(journal.entries, isEmpty);
-      expect(journal.observing!.support.days, 3);
-    }
-    await journal.refresh([], [], [], now: now, totals: {
-      ...active,
-      ('2026-12-20', '甲', '', 'differentWork'): 1,
-    });
-    expect(journal.entries.single.value, '甲');
-    expect(journal.supportFor(journal.entries.single)!.days, 3);
-    journal.dispose();
-  });
+  test(
+    'a comparison requires two valid chosen days for the same artist',
+    () async {
+      final journal = SenseJournal(null);
+      final active = {
+        for (int i = 18; i <= 20; i++) ('2026-12-$i', '甲', '通勤', 'chosen'): 1,
+        ('2026-12-17', '乙', '通勤', 'chosen'): 1,
+      };
+      for (final gap in [-1, 0, 3, 90]) {
+        await journal.refresh(
+          [],
+          [],
+          [],
+          now: now,
+          totals: {...active, ('2026-12-20', '甲', '', 'differentWork'): gap},
+        );
+        expect(journal.entries, isEmpty);
+        expect(journal.observing!.support.days, 3);
+      }
+      await journal.refresh(
+        [],
+        [],
+        [],
+        now: now,
+        totals: {...active, ('2026-12-20', '甲', '', 'differentWork'): 1},
+      );
+      expect(journal.entries.single.value, '甲');
+      expect(journal.supportFor(journal.entries.single)!.days, 3);
+      expect(journal.supportFor(journal.entries.single)!.picks, isTrue);
+      expect(journal.supportFor(journal.entries.single)!.playlists, isFalse);
+      journal.dispose();
+    },
+  );
 
-  test('two different works across scenes help only the overall artist', () async {
-    final journal = SenseJournal(null);
-    final rows = {
-      for (int i = 18; i <= 20; i++) ...{
-        ('2026-12-$i', '北岸', '通勤', 'chosen'): 1,
-        ('2026-12-$i', '北岸', '晚间', 'chosen'): 1,
-      },
-    };
-    await journal.refresh([], [], [], now: now, totals: rows);
-    expect(journal.entries, isEmpty);
-    rows[('2026-12-19','北岸','','breadth')] = 2;
-    await journal.refresh([], [], [], now: now, totals: rows);
-    expect(journal.entries.single.value, '北岸');
-    expect(journal.entries.single.scene, isEmpty);
-    await journal.refresh([], [], [], now: now, totals: {
-      for (int i = 18; i <= 20; i++) ('2026-12-$i','北岸','','breadth'): 2,
-    });
-    expect(journal.entries, isEmpty);
-  });
+  test(
+    'two different works across scenes help only the overall artist',
+    () async {
+      final journal = SenseJournal(null);
+      final rows = {
+        for (int i = 18; i <= 20; i++) ...{
+          ('2026-12-$i', '北岸', '通勤', 'chosen'): 1,
+          ('2026-12-$i', '北岸', '晚间', 'chosen'): 1,
+        },
+      };
+      await journal.refresh([], [], [], now: now, totals: rows);
+      expect(journal.entries, isEmpty);
+      rows[('2026-12-19', '北岸', '', 'breadth')] = 2;
+      await journal.refresh([], [], [], now: now, totals: rows);
+      expect(journal.entries.single.value, '北岸');
+      expect(journal.entries.single.scene, isEmpty);
+      await journal.refresh(
+        [],
+        [],
+        [],
+        now: now,
+        totals: {
+          for (int i = 18; i <= 20; i++) ('2026-12-$i', '北岸', '', 'breadth'): 2,
+        },
+      );
+      expect(journal.entries, isEmpty);
+    },
+  );
 
   test(
     'platform totals transfer only artist preferences to local ranking by time',

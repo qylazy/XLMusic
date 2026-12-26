@@ -65,6 +65,17 @@ final class CollectionStore extends ChangeNotifier {
   // Position, search and history writes must not remap every playlist.
   List<LibraryTrack>? _resolvedFavorites;
   List<LocalPlaylist>? _resolvedPlaylists;
+  int _savedRevision = 0;
+  int get savedRevision => _savedRevision;
+  Set<String>? _playlistPaths;
+
+  // A song can belong to multiple playlists. Rebuild on the first membership
+  // check following an edit, never once per event or playback tick.
+  bool inAnyPlaylist(LibraryTrack track) =>
+      track is! TransientTrack &&
+      (_playlistPaths ??= {
+        for (final list in _data.playlists) ...list.paths,
+      }).contains(track.path);
 
   List<LibraryTrack> get allTracks => _allTracks;
   List<LibraryTrack> get favorites =>
@@ -671,13 +682,17 @@ final class CollectionStore extends ChangeNotifier {
       });
 
   void _replaceData(CollectionData updated) {
-    if (!identical(updated.favorites, _data.favorites)) {
+    final favoritesChanged = !identical(updated.favorites, _data.favorites);
+    final playlistsChanged = !identical(updated.playlists, _data.playlists);
+    if (favoritesChanged || playlistsChanged) _savedRevision++;
+    if (favoritesChanged) {
       _resolvedFavorites = null;
       _indexedFavorites = null;
       _bookmarkIndex.clear();
     }
-    if (!identical(updated.playlists, _data.playlists)) {
+    if (playlistsChanged) {
       _resolvedPlaylists = null;
+      _playlistPaths = null;
     }
     if (!identical(updated.history, _data.history) &&
         _historyIndex.isNotEmpty) {
