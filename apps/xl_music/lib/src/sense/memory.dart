@@ -8,12 +8,13 @@ import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import '../collection_store.dart';
 import '../playback.dart';
+import 'evidence.dart';
 import 'models.dart';
 import 'journal.dart' show validTaste;
-import 'recommend.dart' show senseScenes, sensePeriods, sensePeriod;
+import 'recommend.dart' show senseScenes, sensePeriods, sensePeriod, senseWork;
 import 'storage.dart';
 
-const _retention = Duration(days: 90);
+const _retention = senseRetention;
 const _maxEvents = 8192;
 const _weights = <String, double>{
   'favorite': 8,
@@ -41,8 +42,20 @@ typedef SenseSample = ({
   int advances,
   bool seeked,
   bool recommended,
+  bool automatic,
   bool playing,
   String scene,
+});
+
+/// The two sources retain different units. Platform buckets cannot be
+/// converted into tracks, total plays or listening time.
+typedef ListeningWeek = ({
+  int localPicks,
+  int localAutomatic,
+  int localRecommended,
+  int localUnknown,
+  int localSkipped,
+  Map<String, int> platformDays,
 });
 
 /// Local, opt-in evidence. The controller owns collection callbacks for the
@@ -58,6 +71,8 @@ final class SenseMemory extends ChangeNotifier {
        _now = now ?? DateTime.now,
        _elapsed = elapsed ?? _stopwatch() {
     _collections.onHistoryCleared = clear;
+    _history = _collections.historyGeneration;
+    _collections.addListener(_historyChanged);
     _ends = _deck.ends.listen(_onEnd);
     _deck.addListener(_onState);
     _deck.position.addListener(_onPosition);
@@ -84,36 +99,112 @@ final class SenseMemory extends ChangeNotifier {
   bool get platformLearning => _platformLearning;
   // Only daily artist aggregates survive logout when explicitly enabled.
   final _totals = <(String, String, String, String), int>{};
+  // Only the number 1 or 2 (two or more distinct works that day) can
+  // leave this session. Never persist a cloud song, title or fingerprint.
+  final _firstWork = <(String, String, String), String>{};
+  // Only reverse points actually contributed in this consent period.
+  var _platformPoints = Expando<({int points, String? work})>();
   Map<(String, String, String, String), int> get totals =>
       Map.unmodifiable(_totals);
+
+  /// A later “just this song” answer can withdraw evidence already counted
+  /// during this session. Rebuild only the affected day/artist/scope from
+  /// known, still eligible works. Leave raw observations intact for undo.
+  Map<(String, String, String, String), int> preferenceTotals(
+    Set<String> isolated,
+  ) {
+    if (_totals.isEmpty || !isolated.any((id) => id.startsWith('cloud:'))) {
+      return totals;
+    }
+    final removed = <(String, String, String, String), Set<String>>{};
+    final retained = <(String, String, String, String), Set<String>>{};
+    for (final event in events) {
+      final work = _platformPoints[event]?.work;
+      final artist = _artists[event];
+      if (work == null || artist == null) continue;
+      final day = event.time.toLocal().toIso8601String().substring(0, 10);
+      final key = (day, artist, listeningScope(event), 'chosen');
+      if (!_totals.containsKey(key)) continue;
+      final target = isolated.contains(event.id) ? removed : retained;
+      (target[key] ??= {}).add(work);
+    }
+    if (removed.isEmpty) return totals;
+    final adjusted = Map.of(_totals);
+    for (final entry in removed.entries) {
+      final other = retained[entry.key]?.difference(entry.value).length ?? 0;
+      if (other == 0) {
+        adjusted.remove(entry.key);
+      } else {
+        adjusted[entry.key] = math.min(other, _totals[entry.key]!);
+      }
+    }
+    return Map.unmodifiable(adjusted);
+  }
+
+  // A day is the only readiness metric that a persisted platform summary
+  // can still establish without reconstructing tracks or play durations.
+  Set<String> get platformActiveDates {
+    if (!_platformLearning || _totals.isEmpty) return const {};
+    final now = _now().toLocal();
+    final oldest = DateTime(
+      now.year,
+      now.month,
+      now.day - _retention.inDays + 1,
+    ).toIso8601String().substring(0, 10);
+    final today = now.toIso8601String().substring(0, 10);
+    return {
+      for (final key in _totals.keys)
+        if (key.$4 == 'chosen' &&
+            key.$1.compareTo(oldest) >= 0 &&
+            key.$1.compareTo(today) <= 0)
+          key.$1,
+    };
+  }
+
   Future<void> setPlatformLearning(bool value) async {
     if (!_loaded) await load();
-    if (_disposed) return;
+    if (_disposed || _platformLearning == value) return;
     _platformLearning = value;
+    _weekKey = null;
+    _platformPoints = Expando<({int points, String? work})>();
+    _firstWork.clear();
     if (!value) _totals.clear();
     notifyListeners();
     await Future.wait([_save(), ?onCleared?.call()]);
   }
 
-  void platformFavorite(String id, String artist, bool liked, {String? title}) {
+  void platformFavorite(
+    String id,
+    String artist,
+    bool liked, {
+    String? title,
+    String? owner,
+  }) {
     if (_generation == null) return;
     _touch();
     _record(
       id,
-      _scene,
+      _listen?.id == id ? _scene : '',
       _session,
       liked ? 'favorite' : 'unfavorite',
       artist: artist,
       title: title,
+      owner: owner,
     );
   }
 
   void _trimTotals() {
-    final cutoff = _now()
-        .subtract(_retention)
-        .toIso8601String()
-        .substring(0, 10);
-    _totals.removeWhere((k, _) => k.$1.compareTo(cutoff) < 0);
+    final now = _now().toLocal();
+    final cutoff = DateTime(
+      now.year,
+      now.month,
+      now.day - _retention.inDays,
+    ).toIso8601String().substring(0, 10);
+    final today = now.toIso8601String().substring(0, 10);
+    _totals.removeWhere(
+      (k, _) => k.$1.compareTo(cutoff) <= 0 || k.$1.compareTo(today) > 0,
+    );
+    _firstWork.removeWhere((k, _) => k.$1 != today);
     while (_totals.length > 2048) {
       _totals.remove(_totals.keys.first);
     }
@@ -123,6 +214,8 @@ final class SenseMemory extends ChangeNotifier {
   bool _dirty = false;
   // Session-only display metadata follows the lifetime of each event.
   final _artists = Expando<String>();
+  final _owners = Expando<String>();
+  bool Function(String id)? trackOnly;
   final _songs = Expando<SenseSong>();
   SenseSong? songFor(SenseEvent e) => _songs[e];
   String? artistFor(SenseEvent event) => _artists[event];
@@ -135,13 +228,71 @@ final class SenseMemory extends ChangeNotifier {
   int get count => events.length;
   List<SenseEvent> get events {
     final cutoff = _now().subtract(_retention);
-    if (_events.isEmpty || !_events.first.time.isBefore(cutoff)) return _events;
-    return List.unmodifiable(_events.skipWhile((e) => e.time.isBefore(cutoff)));
+    if (_events.isEmpty || _events.first.time.isAfter(cutoff)) return _events;
+    return List.unmodifiable(_events.skipWhile((e) => !e.time.isAfter(cutoff)));
+  }
+
+  (List<SenseEvent>, int, bool)? _weekKey;
+  late ListeningWeek _week;
+  ListeningWeek get week {
+    final now = _now().toLocal();
+    final key = (_events, listeningDay(now), platformLearning);
+    if (_weekKey == key) return _week;
+    final start = listeningWeekStart(now);
+    var selected = 0, automatic = 0, recommended = 0, unknown = 0, skipped = 0;
+    final sessionDays = <(String, String, String, String), int>{};
+    for (final e in _events.reversed) {
+      if (e.time.isBefore(start)) break;
+      if (e.time.isAfter(now)) continue;
+      if (e.id.startsWith('cloud:')) {
+        if (!platformLearning && e.direct && e.isPlay && _artists[e] != null) {
+          final day = e.time.toLocal().toIso8601String().substring(0, 10);
+          sessionDays[(day, _artists[e]!, '', 'chosen')] = 1;
+        }
+        continue;
+      }
+      if (e.reason == 'skip') skipped++;
+      if (!e.isPlay) continue;
+      if (e.direct) {
+        selected++;
+      } else if (e.recommended) {
+        recommended++;
+      } else if (e.unknownOrigin) {
+        unknown++;
+      } else {
+        automatic++;
+      }
+    }
+    _weekKey = key;
+    return _week = (
+      localPicks: selected,
+      localAutomatic: automatic,
+      localRecommended: recommended,
+      localUnknown: unknown,
+      localSkipped: skipped,
+      platformDays: Map.unmodifiable(
+        recentPlatformArtists(platformLearning ? _totals : sessionDays, now),
+      ),
+    );
   }
 
   final _decisions = <SenseDecision>[];
   List<SenseDecision> get decisions => List.unmodifiable(_decisions);
   bool get sampling => _generation != null;
+
+  // A player can remain open and idle past the retention boundary.
+  void expire() {
+    if (!_loaded || _disposed) return;
+    final now = _now();
+    final kept = _events.where((e) => inLearningWindow(e, now)).toList();
+    final before = _totals.length;
+    _trimTotals();
+    if (kept.length == _events.length && before == _totals.length) return;
+    _events = List.unmodifiable(kept);
+    _saveInBackground();
+    notifyListeners();
+  }
+
   SenseSample? get sample {
     final listen = _listen;
     if (listen == null || listen.generation != _generation) return null;
@@ -151,6 +302,7 @@ final class SenseMemory extends ChangeNotifier {
       advances: listen._advances,
       seeked: listen._seeked,
       recommended: listen.recommended,
+      automatic: listen.automatic,
       playing: listen._running,
       scene: listen.scene,
     );
@@ -175,8 +327,15 @@ final class SenseMemory extends ChangeNotifier {
   String _session = '';
   int? _sessionGeneration;
   DateTime? _lastActive;
-  String _scene = '';
-  Set<String> _recommended = const {};
+  String get _scene {
+    final scene = _deck.recommendationScene;
+    return scene != null && senseScenes.contains(scene) ? scene : '';
+  }
+
+  // Notify the controller only on newly recorded actions. Purges and changes
+  // to a switch must never replay the last surviving event as fresh feedback.
+  void Function(SenseEvent)? onRecorded;
+  bool writeFailed = false;
   static final _random = math.Random.secure();
 
   Future<void> load() => _loading ??= _load();
@@ -199,11 +358,12 @@ final class SenseMemory extends ChangeNotifier {
             int points,
           ]) {
             if (validTaste(artist) &&
-                RegExp(r'^\d{4}-\d\d-\d\d$').hasMatch(day) &&
+                listeningDate(day) != null &&
                 (scene.isEmpty ||
                     senseScenes.contains(scene) ||
                     sensePeriods.contains(scene)) &&
-                _weights.containsKey(reason) &&
+                (_weights.containsKey(reason) ||
+                    reason == 'chosen' && points >= 1 && points <= 2) &&
                 points.abs() <= 12) {
               _totals[(day, artist, scene, reason)] = points;
             }
@@ -263,6 +423,7 @@ final class SenseMemory extends ChangeNotifier {
     _resetSession();
     _updateFeedback();
     _onState();
+    notifyListeners();
   }
 
   Future<void> Function()? onCleared;
@@ -274,46 +435,40 @@ final class SenseMemory extends ChangeNotifier {
     _resetSession();
     _updateFeedback();
     _events = const [];
+    _weekKey = null;
+    _onState();
     _totals.clear();
+    _firstWork.clear();
     _decisions.clear();
     final saving = _save();
     notifyListeners();
     await Future.wait([saving, ?onCleared?.call()]);
   }
 
-  void purgeCloud() {
+  void purgeCloud({Set<String> keepAccounts = const {}}) {
     if (_disposed) return;
-    if (_listen?.track is TransientTrack) _listen = null;
+    _firstWork.clear();
+    if (_listen?.track case final TransientTrack track) {
+      if (!keepAccounts.contains(track.historyAccount) || !_owned(track)) {
+        _listen = null;
+      }
+    }
     _decisions.removeWhere((d) => d.id.startsWith('cloud:'));
-    _recommended = _recommended.where((id) => !id.startsWith('cloud:')).toSet();
-    final kept = _events.where((e) => !e.id.startsWith('cloud:')).toList();
+    final kept = _events
+        .where(
+          (e) =>
+              !e.id.startsWith('cloud:') || keepAccounts.contains(_owners[e]),
+        )
+        .toList();
     if (kept.length == _events.length) return;
     _events = List.unmodifiable(kept);
     notifyListeners();
   }
 
-  void setSession({required String scene, required Set<String> recommended}) {
-    if (_generation == null) return;
-    _sessionGeneration = _generation;
-    _session =
-        _random.nextInt(1 << 32).toRadixString(16) +
-        _random.nextInt(1 << 32).toRadixString(16);
-    _scene = senseScenes.contains(scene) ? scene : '';
-    _recommended = Set.unmodifiable(recommended);
-    _lastActive = _now();
-  }
-
-  void extendSession(Set<String> ids) {
-    if (_generation == null) return;
-    _touch();
-    _recommended = {..._recommended, ...ids};
-  }
-
   void _resetSession() {
     _listen = null;
     _sessionGeneration = null;
-    _session = _scene = '';
-    _recommended = const {};
+    _session = '';
     _lastActive = null;
   }
 
@@ -322,7 +477,10 @@ final class SenseMemory extends ChangeNotifier {
     if (_sessionGeneration != _generation ||
         _lastActive == null ||
         now.difference(_lastActive!) >= const Duration(minutes: 30)) {
-      setSession(scene: '', recommended: const {});
+      _sessionGeneration = _generation;
+      _session =
+          _random.nextInt(1 << 32).toRadixString(16) +
+          _random.nextInt(1 << 32).toRadixString(16);
     }
     _lastActive = now;
   }
@@ -330,6 +488,18 @@ final class SenseMemory extends ChangeNotifier {
   int? get _generation => _enabled && _available && !_disposed
       ? _collections.historyGeneration
       : null;
+
+  int? _history;
+  void _historyChanged() {
+    final next = _collections.historyGeneration;
+    if (_history == next || _disposed) return;
+    _history = next;
+    _resetSession();
+    _decisions.clear();
+    _updateFeedback();
+    _onState();
+    notifyListeners();
+  }
 
   void _updateFeedback() {
     // A fresh callback invalidates pending edits from the previous scope.
@@ -345,7 +515,7 @@ final class SenseMemory extends ChangeNotifier {
     _touch();
     _record(
       id,
-      _scene,
+      _listen?.id == id ? _scene : '',
       _session,
       feedback.name,
       title: track.title,
@@ -386,7 +556,8 @@ final class SenseMemory extends ChangeNotifier {
       id,
       _scene,
       _session,
-      _recommended.contains(id),
+      _deck.recommendationScene != null && _deck.automaticSelection,
+      _deck.automaticSelection,
       _deck.position.value,
       _elapsed(),
       _deck.duration.inMilliseconds,
@@ -409,8 +580,7 @@ final class SenseMemory extends ChangeNotifier {
     if (sample == null || !identical(sample.track, end.track)) return;
     _listen = null;
     if (sample.generation != _generation || !_owned(sample.track)) return;
-    // Opening an unrelated queue ends its predecessor's listening context.
-    // Sense itself sets the new session *before* replacing the old queue.
+    // Queue metadata is still attached to the departing occurrence here.
     if (end.reason == PlaybackEndReason.replaced &&
         sample.session == _session) {
       _resetSession();
@@ -437,6 +607,7 @@ final class SenseMemory extends ChangeNotifier {
     _Listen? sample,
     String? artist,
     String? title,
+    String? owner,
   }) {
     final now = _now();
     final recent = events;
@@ -446,6 +617,11 @@ final class SenseMemory extends ChangeNotifier {
     // should represent the latest choice, never an accumulating vote.
     var matching = 0;
     int? replace;
+    int? passive;
+    final chosen =
+        sample != null &&
+        !sample.automatic &&
+        (reason == 'completed' || reason == 'listen');
     for (var i = recent.length - 1; i >= 0; i--) {
       final other = recent[i];
       if (other.time.isBefore(today)) break;
@@ -456,9 +632,15 @@ final class SenseMemory extends ChangeNotifier {
         break;
       }
       if (other.reason != reason) continue;
+      if (chosen && !other.direct) passive = i;
       if (++matching >= 3 ||
           reason == 'playlist' ||
           (other.session == session && _deck.mode == PlayMode.repeatOne)) {
+        // A saturated queue or a loop should never hide an explicit choice.
+        if (passive != null) {
+          replace = passive;
+          break;
+        }
         _decision(
           id,
           reason,
@@ -485,12 +667,18 @@ final class SenseMemory extends ChangeNotifier {
         reason: reason,
         heardMs: sample?.heardMs ?? 0,
         recommended: sample?.recommended == true,
+        automatic: sample?.automatic == true,
         weight: sample?.recommended == true && reason == 'completed'
             ? 1
             : _weights[reason]!,
       ),
     );
     _events = List.unmodifiable(next);
+    if (sample?.track case final TransientTrack track) {
+      _owners[next.last] = track.historyAccount;
+    } else if (owner != null) {
+      _owners[next.last] = owner;
+    }
     final singer = (artist ?? sample?.track.artist ?? '').trim();
     final name = (title ?? sample?.track.title ?? '').trim();
     if (validTaste(name)) {
@@ -501,36 +689,56 @@ final class SenseMemory extends ChangeNotifier {
       );
     }
     if (validTaste(singer)) _artists[next.last] = singer;
-    if (_platformLearning && id.startsWith('cloud:') && validTaste(singer)) {
-      final day = now.toIso8601String().substring(0, 10);
-      void add(String scope, String kind, int amount) {
+    if (_platformLearning &&
+        id.startsWith('cloud:') &&
+        validTaste(singer) &&
+        (next.last.direct || !next.last.isPlay)) {
+      final day = now.toLocal().toIso8601String().substring(0, 10);
+      int add(String scope, String kind, int amount) {
         final key = (day, singer, scope, kind);
-        final next = ((_totals[key] ?? 0) + amount).clamp(-12, 12);
+        final previous = _totals[key] ?? 0;
+        final next = (previous + amount).clamp(-12, 12);
         if (next == 0) {
           _totals.remove(key);
         } else {
           _totals[key] = next;
         }
+        return next - previous;
       }
 
       if (replace != null) {
         final old = recent[replace];
-        add(
-          old.scene.isEmpty ? sensePeriod(old.time) : old.scene,
-          old.reason,
-          -old.weight.round(),
-        );
+        final points = _platformPoints[old]?.points;
+        if (points != null && points != 0) {
+          add(
+            old.scene.isEmpty ? sensePeriod(old.time) : old.scene,
+            old.reason,
+            -points,
+          );
+        }
       }
-      add(
+      final points = add(
         scene.isEmpty ? sensePeriod(now) : scene,
         reason,
         next.last.weight.round(),
       );
+      final work =
+          next.last.isPlay && validTaste(name) && trackOnly?.call(id) != true
+          ? senseWork(name)
+          : null;
+      _platformPoints[next.last] = (points: points, work: work);
+      if (work != null && work.isNotEmpty) {
+        final scope = scene.isEmpty ? sensePeriod(now) : scene;
+        final first = _firstWork.putIfAbsent((day, singer, scope), () => work);
+        final key = (day, singer, scope, 'chosen');
+        _totals[key] = math.max(_totals[key] ?? 0, first == work ? 1 : 2);
+      }
       _trimTotals();
       _saveInBackground();
     } else if (id.startsWith('local:')) {
       _saveInBackground();
     }
+    onRecorded?.call(next.last);
     _decision(id, reason, replace == null ? 'recorded' : 'updated', sample);
   }
 
@@ -573,13 +781,20 @@ final class SenseMemory extends ChangeNotifier {
                 if (e.heardMs > 0) ...[
                   e.recommended,
                   e.heardMs,
+                  if (!e.unknownOrigin) e.automatic,
                 ] else if (e.recommended)
                   true,
               ],
           ],
         }, limit: 4 * 1024 * 1024);
+        if (writeFailed) {
+          writeFailed = false;
+          if (!_disposed) notifyListeners();
+        }
       } catch (_) {
+        writeFailed = true;
         _dirty = true;
+        if (!_disposed) notifyListeners();
         rethrow;
       }
     });
@@ -595,6 +810,7 @@ final class SenseMemory extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _collections.removeListener(_historyChanged);
     _deck.removeListener(_onState);
     _deck.position.removeListener(_onPosition);
     unawaited(_ends.cancel());
@@ -616,6 +832,7 @@ final class _Listen {
     this.scene,
     this.session,
     this.recommended,
+    this.automatic,
     this._position,
     this._at,
     this._lengthMs,
@@ -624,7 +841,7 @@ final class _Listen {
   final LibraryTrack track;
   final int generation;
   final String id, scene, session;
-  final bool recommended;
+  final bool recommended, automatic;
   int _lengthMs;
   Duration _position, _at;
   bool _running = true;
@@ -720,12 +937,13 @@ _read(Map<String, dynamic>? data, DateTime now) {
     ]) {
       final heard = switch (provenance) {
         [] || [true] => 0,
-        [bool _, int ms] when ms >= 0 && ms <= 86400000 => ms,
+        [bool _, int ms] ||
+        [bool _, int ms, bool _] when ms >= 0 && ms <= 86400000 => ms,
         _ => -1,
       };
       if (heard < 0) continue;
       if (!_localId.hasMatch(id) ||
-          at < cutoff ||
+          at <= cutoff ||
           at > now.millisecondsSinceEpoch ||
           (scene.isNotEmpty && !senseScenes.contains(scene)) ||
           !_sessionId.hasMatch(session) ||
@@ -739,6 +957,16 @@ _read(Map<String, dynamic>? data, DateTime now) {
           time: DateTime.fromMillisecondsSinceEpoch(at),
           scene: scene,
           heardMs: heard,
+          unknownOrigin:
+              (reason == 'completed' || reason == 'listen') &&
+              provenance.length < 3 &&
+              provenance.firstOrNull != true &&
+              !(reason == 'completed' && weight == 1),
+          // Older rows did not distinguish a queue advance from a click.
+          // Keep their playback history without inventing deliberate choices.
+          automatic:
+              (reason == 'completed' || reason == 'listen') &&
+              (provenance.length < 3 || provenance[2] == true),
           recommended:
               provenance.firstOrNull == true ||
               (reason == "completed" && weight == 1),

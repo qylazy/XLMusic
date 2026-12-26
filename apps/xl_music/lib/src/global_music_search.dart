@@ -324,8 +324,9 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
     }
   }
 
-  String _label(CloudSource? source) =>
-      source == null ? '本地音乐' : source.title(_accounts);
+  String _label(CloudSource? source) => source == null
+      ? tr(context, '本地音乐', 'Local music')
+      : source.title(_accounts);
 
   Iterable<AccountItem> _cachedTracks(CloudSource source) =>
       widget.cloud.matchingTracks(source, _search.term.toLowerCase());
@@ -340,7 +341,15 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
       if (name.toLowerCase().contains(term)) {
         yield (
           source: null,
-          item: AccountItem(name, name, '${entry.value.length} 首歌曲'),
+          item: AccountItem(
+            name,
+            name,
+            tr(
+              context,
+              '${entry.value.length} 首歌曲',
+              '${entry.value.length} tracks',
+            ),
+          ),
         );
       }
     }
@@ -442,7 +451,7 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
               ? Icon(Icons.search_rounded, color: p.accentInk)
               : IconButton(
                   tooltip: _search.album == null
-                      ? '返回歌手搜索'
+                      ? tr(context, '返回歌手搜索', 'Back to artist search')
                       : tr(context, '返回专辑', 'Back to albums'),
                   onPressed: _search.album == null
                       ? _back
@@ -453,7 +462,7 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
           suffixIcon: _field.text.isEmpty
               ? null
               : IconButton(
-                  tooltip: '清除搜索',
+                  tooltip: tr(context, '清除搜索', 'Clear search'),
                   icon: const Icon(Icons.close_rounded, size: 18),
                   onPressed: () {
                     _change('');
@@ -772,7 +781,17 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
                 StaggeredEntrance(
                   index: 1,
                   child: Text(
-                    artists ? '输入歌手名，查看歌手和作品' : '输入歌名、歌手或专辑名查找歌曲',
+                    artists
+                        ? tr(
+                            context,
+                            '输入歌手名，查看歌手和作品',
+                            'Search for an artist to see their music',
+                          )
+                        : tr(
+                            context,
+                            '输入歌名、歌手或专辑名查找歌曲',
+                            'Search by song, artist, or album',
+                          ),
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: p.ink,
@@ -902,7 +921,7 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
                             );
                           },
                     icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                    label: const Text('播放全部'),
+                    label: Text(tr(context, '播放全部', 'Play all')),
                   ),
                 ],
               ),
@@ -933,10 +952,10 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
     return Center(
       child: Text(
         busy
-            ? '正在搜索'
+            ? tr(context, '正在搜索', 'Searching…')
             : artists
-            ? '未找到歌手'
-            : '未找到歌曲',
+            ? tr(context, '未找到歌手', 'No artists found')
+            : tr(context, '未找到歌曲', 'No songs found'),
         style: TextStyle(color: context.palette.muted),
         textAlign: TextAlign.center,
       ),
@@ -1019,7 +1038,8 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
               !busy &&
               more.isNotEmpty &&
               available < target &&
-              search.rounds < (albums ? 40 : PlatformCatalog.maxSongContinuations)) {
+              search.rounds <
+                  (albums ? 40 : PlatformCatalog.maxSongContinuations)) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted ||
                   search != _search ||
@@ -1052,14 +1072,18 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${search.errors.map(_label).join('、')}暂未返回结果',
+                        tr(
+                          context,
+                          '${search.errors.map(_label).join('、')}暂未返回结果',
+                          'No results yet from ${search.errors.map(_label).join(", ")}',
+                        ),
                         style: TextStyle(color: p.muted),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     IconButton(
-                      tooltip: '重试搜索',
+                      tooltip: tr(context, '重试搜索', 'Retry search'),
                       onPressed: busy ? null : () => _loadPages(search.errors),
                       icon: const Icon(Icons.refresh_rounded),
                     ),
@@ -1084,17 +1108,22 @@ class _GlobalMusicSearchState extends State<GlobalMusicSearch> {
                                 if (albums) {
                                   search.albumRows += 4;
                                 } else {
-                                  search.songLimit += PlatformCatalog.songBatchSize;
+                                  search.songLimit +=
+                                      PlatformCatalog.songBatchSize;
                                 }
                               }
                             });
                           },
-                    child: const Text('加载更多'),
+                    child: Text(tr(context, '加载更多', 'Load more')),
                   ),
                 ),
               if (search.cachedOnly.isNotEmpty)
                 Text(
-                  '${search.cachedOnly.map(_label).join('、')}仅匹配已加载曲库',
+                  tr(
+                    context,
+                    '${search.cachedOnly.map(_label).join('、')}仅匹配已加载曲库',
+                    'Searching loaded tracks only for ${search.cachedOnly.map(_label).join(", ")}',
+                  ),
                   style: TextStyle(color: p.muted, fontSize: 11),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

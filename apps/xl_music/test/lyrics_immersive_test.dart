@@ -7,6 +7,7 @@ import 'package:xl_lyrics/xl_lyrics.dart';
 import 'package:xl_music/src/accounts/models.dart';
 import 'package:xl_music/src/cloud_collection_art.dart';
 import 'package:xl_music/src/design.dart';
+import 'package:xl_music/src/lyric_readings.dart';
 import 'package:xl_music/src/lyrics_controller.dart';
 import 'package:xl_music/src/lyrics_page.dart';
 import 'package:xl_music/src/playback.dart';
@@ -282,6 +283,14 @@ void main() {
         expect(lyrics.display.translation, isTrue);
         await lyrics.setDisplay(romanization: false);
         await tester.pumpAndSettle();
+        await tester.runAsync(
+          () => missingReadings(lyrics.lines, '', ReadingMode.automatic),
+        );
+        await tap(find.byTooltip('显示罗马音'));
+        expect(lyrics.romanizationFor(lyrics.lines[1]), 'mù sè');
+        expect(find.text('mù sè'), findsOneWidget);
+        await tap(find.byTooltip('隐藏罗马音'));
+        expect(find.text('mù sè'), findsNothing);
         await tap(find.byTooltip('显示罗马音'));
         expect(lyrics.display.romanization, isTrue);
 

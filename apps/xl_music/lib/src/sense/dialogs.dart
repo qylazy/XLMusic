@@ -11,7 +11,7 @@ Future<bool> _confirm(
     await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        constraints: Platform.isMacOS
+        constraints: hasDesktopWorkspace
             ? const BoxConstraints(minWidth: 280, maxWidth: 500)
             : null,
         title: Text(title),
@@ -313,9 +313,77 @@ Future<void> _saved(
   }
 }
 
+const _customBudget = -1;
+const _budgetOptions = [...SenseBudget.limits, _customBudget];
+
+Future<void> _selectBudget(
+  BuildContext context,
+  SenseBudget budget,
+  int choice,
+) async {
+  if (choice == _customBudget) {
+    final form = GlobalKey<FormState>();
+    int? amount;
+    final result = await showDialog<int>(
+      context: context,
+      builder: (ctx) {
+        void save() {
+          if (!form.currentState!.validate()) return;
+          form.currentState!.save();
+          Navigator.pop(ctx, amount);
+        }
+
+        return AlertDialog(
+          title: Text(tr(ctx, '自定义每日额度', 'Custom daily budget')),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              key: const ValueKey('custom-budget-input'),
+              autofocus: true,
+              initialValue: budget.limit < 0 ? '' : budget.limit.toString(),
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: 'Tokens',
+                helperText: tr(ctx, '输入 0 关闭 AI 解析', 'Enter 0 to disable AI'),
+              ),
+              validator: (text) {
+                final value = int.tryParse(text?.trim() ?? '', radix: 10);
+                if (value == null || !SenseBudget.validLimit(value)) {
+                  return tr(
+                    ctx,
+                    '请输入 0 或至少 416 的整数',
+                    'Enter 0 or an integer ≥ 416',
+                  );
+                }
+                return null;
+              },
+              onSaved: (text) => amount = int.parse(text!.trim(), radix: 10),
+              onFieldSubmitted: (_) => save(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(tr(ctx, '取消', 'Cancel')),
+            ),
+            FilledButton(onPressed: save, child: Text(tr(ctx, '保存', 'Save'))),
+          ],
+        );
+      },
+    );
+    if (result == null || !context.mounted) return;
+    choice = result;
+  }
+  await guard(context, () => budget.setLimit(choice));
+}
+
 String _budgetLabel(BuildContext context, int limit) => switch (limit) {
   0 => tr(context, '关闭', 'Off'),
-  SenseBudget.unlimited => tr(context, '不限', 'Unlimited'),
+  SenseBudget.unlimited => tr(context, '不限制', 'Unlimited'),
+  _customBudget => tr(context, '自定义', 'Custom'),
+  1000000 ||
+  5000000 ||
+  10000000 => tr(context, '${limit ~/ 10000} 万', '${limit ~/ 1000000}M'),
   _ => '$limit',
 };
 
@@ -388,10 +456,9 @@ class SenseSettingsCard extends StatelessWidget {
               trailing: SettingChoice<int>(
                 key: const ValueKey('sense-budget'),
                 selection: c.budget.limit,
-                values: SenseBudget.limits,
+                values: _budgetOptions,
                 label: (value) => _budgetLabel(context, value),
-                onSelect: (value) =>
-                    guard(context, () => c.budget.setLimit(value)),
+                onSelect: (value) => _selectBudget(context, c.budget, value),
               ),
             ),
           ],
@@ -509,16 +576,19 @@ Future<void> _memory(BuildContext context, SenseController c) {
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    for (final value in SenseBudget.limits)
+                    for (final value in _budgetOptions)
                       ChoiceChip(
                         label: Text(_budgetLabel(ctx, value)),
-                        selected: budget.limit == value,
+                        selected: value == _customBudget
+                            ? !SenseBudget.limits.contains(budget.limit)
+                            : budget.limit == value,
                         showCheckmark: false,
-                        onSelected: (_) =>
-                            guard(ctx, () => budget.setLimit(value)),
+                        onSelected: (_) => _selectBudget(ctx, budget, value),
                       ),
                   ],
                 ),
+                if (!SenseBudget.limits.contains(budget.limit))
+                  _Note(_budgetLabel(ctx, budget.limit)),
                 if (budget.limit == SenseBudget.unlimited)
                   _Note(
                     t(

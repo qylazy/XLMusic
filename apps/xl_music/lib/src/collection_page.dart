@@ -56,24 +56,33 @@ String formatTotalDuration(Iterable<LibraryTrack> tracks) {
   final hours = totalSec ~/ 3600;
   final minutes = (totalSec % 3600) ~/ 60;
   final seconds = totalSec % 60;
-  if (hours > 0) return '$hours 小时 $minutes 分钟';
-  if (minutes > 0) return '$minutes 分钟';
-  return '$seconds 秒';
+  if (hours > 0) {
+    return appLanguage.value.text(
+      '$hours 小时 $minutes 分钟',
+      '$hours hr $minutes min',
+    );
+  }
+  if (minutes > 0) return appLanguage.value.text('$minutes 分钟', '$minutes min');
+  return appLanguage.value.text('$seconds 秒', '$seconds sec');
 }
 
 String albumDisplayName(List<LibraryTrack> tracks) {
-  if (tracks.isEmpty) return '未知专辑';
+  if (tracks.isEmpty) return appLanguage.value.text('未知专辑', 'Unknown album');
   final name = tracks.first.album.trim();
-  return name.isEmpty ? '未知专辑' : name;
+  return name.isEmpty ? appLanguage.value.text('未知专辑', 'Unknown album') : name;
 }
 
 String albumArtistName(List<LibraryTrack> tracks) {
-  if (tracks.isEmpty) return '未知艺术家';
+  if (tracks.isEmpty) return appLanguage.value.text('未知艺术家', 'Unknown artist');
   final artist = tracks.first.artist.trim();
-  return artist.isEmpty ? '未知艺术家' : artist;
+  return artist.isEmpty
+      ? appLanguage.value.text('未知艺术家', 'Unknown artist')
+      : artist;
 }
 
-String artistDisplayName(String key) => key.trim().isEmpty ? '未知艺术家' : key;
+String artistDisplayName(String key) => key.trim().isEmpty
+    ? appLanguage.value.text('未知艺术家', 'Unknown artist')
+    : key;
 
 /// Opens a dialog to create a new local playlist (optionally adding [initialTrack]).
 Future<String?> showCreatePlaylistDialog(
@@ -84,14 +93,18 @@ Future<String?> showCreatePlaylistDialog(
   final createdName = await showDialog<String>(
     context: context,
     builder: (context) => _PlaylistNameDialog(
-      title: '新建歌单',
+      title: tr(context, '新建歌单', 'New playlist'),
       description: initialTrack == null
-          ? '为本地音乐创建一个新的收藏清单。'
-          : '创建歌单并立即加入「${initialTrack.title}」。',
-      labelText: '歌单名称',
-      hintText: '例如：深夜书房、通勤精选',
-      emptyError: '请输入歌单名称',
-      confirmLabel: '创建',
+          ? tr(context, '为本地音乐创建一个新的收藏清单。', 'Create a playlist for your music.')
+          : tr(
+              context,
+              '创建歌单并立即加入「${initialTrack.title}」。',
+              'Create a playlist and add “${initialTrack.title}”.',
+            ),
+      labelText: tr(context, '歌单名称', 'Playlist name'),
+      hintText: tr(context, '例如：深夜书房、通勤精选', 'Late nights, Morning commute…'),
+      emptyError: tr(context, '请输入歌单名称', 'Enter a playlist name'),
+      confirmLabel: tr(context, '创建', 'Create'),
     ),
   );
   if (createdName == null || !context.mounted) return null;
@@ -115,7 +128,13 @@ Future<String?> showCreatePlaylistDialog(
     if (context.mounted) {
       message(
         context,
-        initialTrack == null ? '已创建歌单「$createdName」' : '已创建「$createdName」并加入歌曲',
+        initialTrack == null
+            ? tr(context, '已创建歌单「$createdName」', 'Created “$createdName”')
+            : tr(
+                context,
+                '已创建「$createdName」并加入歌曲',
+                'Created “$createdName” and added the song',
+              ),
       );
     }
   });
@@ -131,17 +150,22 @@ Future<void> showRenamePlaylistDialog(
   final nextName = await showDialog<String>(
     context: context,
     builder: (context) => _PlaylistNameDialog(
-      title: '重命名歌单',
+      title: tr(context, '重命名歌单', 'Rename playlist'),
       initialValue: playlist.name,
-      labelText: '新的歌单名称',
-      emptyError: '歌单名称不能为空',
-      confirmLabel: '保存',
+      labelText: tr(context, '新的歌单名称', 'New playlist name'),
+      emptyError: tr(context, '歌单名称不能为空', 'Enter a playlist name'),
+      confirmLabel: tr(context, '保存', 'Save'),
     ),
   );
   if (nextName == null || nextName == playlist.name || !context.mounted) return;
   await guard(context, () async {
     await store.renamePlaylist(playlist.id, nextName);
-    if (context.mounted) message(context, '已重命名为「$nextName」');
+    if (context.mounted) {
+      message(
+        context,
+        tr(context, '已重命名为「$nextName」', 'Renamed to “$nextName”'),
+      );
+    }
   });
 }
 
@@ -233,7 +257,7 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
+          child: Text(tr(context, '取消', 'Cancel')),
         ),
         FilledButton(onPressed: _submit, child: Text(widget.confirmLabel)),
       ],
@@ -252,18 +276,24 @@ Future<bool> confirmDeletePlaylist(
     builder: (context) {
       final p = context.palette;
       return AlertDialog(
-        title: Text('删除歌单「${playlist.name}」？'),
+        title: Text(
+          tr(context, '删除歌单「${playlist.name}」？', 'Delete “${playlist.name}”?'),
+        ),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
           child: Text(
-            '仅删除歌单清单，不会移除本地曲库中的歌曲或原文件。',
+            tr(
+              context,
+              '仅删除歌单清单，不会移除本地曲库中的歌曲或原文件。',
+              'The songs will stay in your library and on disk.',
+            ),
             style: TextStyle(color: p.muted, fontSize: 13.5, height: 1.5),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -271,7 +301,7 @@ Future<bool> confirmDeletePlaylist(
               foregroundColor: p.onDanger,
             ),
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('删除歌单'),
+            child: Text(tr(context, '删除歌单', 'Delete playlist')),
           ),
         ],
       );
@@ -280,7 +310,12 @@ Future<bool> confirmDeletePlaylist(
   if (confirmed != true || !context.mounted) return false;
   await guard(context, () async {
     await store.deletePlaylist(playlist.id);
-    if (context.mounted) message(context, '已删除歌单「${playlist.name}」');
+    if (context.mounted) {
+      message(
+        context,
+        tr(context, '已删除歌单「${playlist.name}」', 'Deleted “${playlist.name}”'),
+      );
+    }
   });
   return true;
 }
@@ -297,7 +332,7 @@ Future<void> showAddToPlaylistDialog(
       final p = context.palette;
       final playlists = store.playlists;
       return AlertDialog(
-        title: const Text('添加到歌单'),
+        title: Text(tr(context, '添加到歌单', 'Add to playlist')),
         content: SizedBox(
           width: 380,
           child: Column(
@@ -330,7 +365,9 @@ Future<void> showAddToPlaylistDialog(
                             ),
                           ),
                           Text(
-                            track.artist.isEmpty ? '未知艺术家' : track.artist,
+                            track.artist.isEmpty
+                                ? tr(context, '未知艺术家', 'Unknown artist')
+                                : track.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 12, color: p.muted),
@@ -346,7 +383,11 @@ Future<void> showAddToPlaylistDialog(
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   child: Text(
-                    '还没有本地歌单，点击下方按钮立即创建一个。',
+                    tr(
+                      context,
+                      '还没有本地歌单，点击下方按钮立即创建一个。',
+                      'Create a playlist to add this song.',
+                    ),
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13, color: p.muted),
                   ),
@@ -403,7 +444,11 @@ Future<void> showAddToPlaylistDialog(
                                         ),
                                       ),
                                       Text(
-                                        '${pl.tracks.length} 首歌曲',
+                                        tr(
+                                          context,
+                                          '${pl.tracks.length} 首歌曲',
+                                          '${pl.tracks.length} tracks',
+                                        ),
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           color: p.muted,
@@ -439,11 +484,11 @@ Future<void> showAddToPlaylistDialog(
           TextButton.icon(
             onPressed: () => Navigator.of(context).pop('__create_new__'),
             icon: const Icon(Icons.add_rounded, size: 17),
-            label: const Text('新建歌单并添加'),
+            label: Text(tr(context, '新建歌单并添加', 'Create and add')),
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('关闭'),
+            child: Text(tr(context, '关闭', 'Close')),
           ),
         ],
       );
@@ -457,13 +502,23 @@ Future<void> showAddToPlaylistDialog(
   final target = store.playlists.where((pl) => pl.id == action).firstOrNull;
   if (target == null) return;
   if (target.tracks.any((t) => t.path == track.path)) {
-    message(context, '「${track.title}」已在歌单「${target.name}」中');
+    message(
+      context,
+      tr(
+        context,
+        '「${track.title}」已在歌单「${target.name}」中',
+        '“${track.title}” is already in “${target.name}”',
+      ),
+    );
     return;
   }
   await guard(context, () async {
     await store.addToPlaylist(target.id, track);
     if (context.mounted) {
-      message(context, '已添加到歌单「${target.name}」');
+      message(
+        context,
+        tr(context, '已添加到歌单「${target.name}」', 'Added to “${target.name}”'),
+      );
     }
   });
 }
@@ -500,7 +555,13 @@ Future<void> showAddTracksToPlaylistDialog(
             }).toList();
 
             return AlertDialog(
-              title: Text('添加歌曲到「${latest?.name ?? playlist.name}」'),
+              title: Text(
+                tr(
+                  context,
+                  '添加歌曲到「${latest?.name ?? playlist.name}」',
+                  'Add songs to “${latest?.name ?? playlist.name}”',
+                ),
+              ),
               content: SizedBox(
                 width: 440,
                 height: 360,
@@ -508,9 +569,13 @@ Future<void> showAddTracksToPlaylistDialog(
                   children: [
                     TextField(
                       onChanged: (v) => setDialogState(() => keyword = v),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         prefixIcon: Icon(Icons.search_rounded, size: 19),
-                        hintText: '搜索曲库中的歌曲、歌手或专辑',
+                        hintText: tr(
+                          context,
+                          '搜索曲库中的歌曲、歌手或专辑',
+                          'Search songs, artists, or albums',
+                        ),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -519,8 +584,16 @@ Future<void> showAddTracksToPlaylistDialog(
                           ? Center(
                               child: Text(
                                 store.allTracks.isEmpty
-                                    ? '本地曲库暂无歌曲，请先导入音乐'
-                                    : '没有匹配的歌曲',
+                                    ? tr(
+                                        context,
+                                        '本地曲库暂无歌曲，请先导入音乐',
+                                        'Import some music first',
+                                      )
+                                    : tr(
+                                        context,
+                                        '没有匹配的歌曲',
+                                        'No matching songs',
+                                      ),
                                 style: TextStyle(fontSize: 13, color: p.muted),
                               ),
                             )
@@ -587,7 +660,11 @@ Future<void> showAddTracksToPlaylistDialog(
                                                 ),
                                                 Text(
                                                   track.artist.isEmpty
-                                                      ? '未知艺术家'
+                                                      ? tr(
+                                                          context,
+                                                          '未知艺术家',
+                                                          'Unknown artist',
+                                                        )
                                                       : track.artist,
                                                   maxLines: 1,
                                                   overflow:
@@ -623,7 +700,7 @@ Future<void> showAddTracksToPlaylistDialog(
               actions: [
                 FilledButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('完成'),
+                  child: Text(tr(context, '完成', 'Done')),
                 ),
               ],
             );
@@ -1142,8 +1219,11 @@ class _CollectionPageState extends State<CollectionPage> {
           .name;
       if (snapshot != null && snapshot.state == 'signedIn') {
         if (section == CloudSection.favorites && !snapshot.showsFavorites) {
-          final hint =
-              '「$platformName」官网页已登录，但当前页不是「我喜欢的」曲目列表；请在官网切换到喜欢列表后再点击「手动同步当前页」。';
+          final hint = tr(
+            context,
+            '「$platformName」官网页已登录，但当前页不是「我喜欢的」曲目列表；请在官网切换到喜欢列表后再点击「手动同步当前页」。',
+            'Open Favorites on the $platformName website, then sync the current page.',
+          );
           setState(() {
             _webGuidance = (
               section: section,
@@ -1152,7 +1232,14 @@ class _CollectionPageState extends State<CollectionPage> {
               statusMessage: hint,
             );
           });
-          message(context, '官网页已登录，请切换到喜欢列表后再同步');
+          message(
+            context,
+            tr(
+              context,
+              '官网页已登录，请切换到喜欢列表后再同步',
+              'Open Favorites on the website and sync again.',
+            ),
+          );
           return;
         }
         setState(() {
@@ -1174,14 +1261,30 @@ class _CollectionPageState extends State<CollectionPage> {
 
       final String nonSignedInDetail;
       if (snapshot?.state == 'signedOut') {
-        nonSignedInDetail = '「$platformName」官方隔离窗口尚未登录，请在官网完成登录后再点击「手动同步当前页」。';
+        nonSignedInDetail = tr(
+          context,
+          '「$platformName」官方隔离窗口尚未登录，请在官网完成登录后再点击「手动同步当前页」。',
+          'Sign in to $platformName in the isolated window, then sync the current page.',
+        );
       } else if (snapshot?.state == 'loading') {
-        nonSignedInDetail = '「$platformName」官网页仍在加载中，请待页面完整显示后再点击「手动同步当前页」。';
+        nonSignedInDetail = tr(
+          context,
+          '「$platformName」官网页仍在加载中，请待页面完整显示后再点击「手动同步当前页」。',
+          'Wait for $platformName to finish loading, then sync the current page.',
+        );
       } else {
         final rawMsg = snapshot?.message.trim();
         nonSignedInDetail = (rawMsg != null && rawMsg.isNotEmpty)
-            ? '「$platformName」暂未同步到登录曲库（$rawMsg），请在官网确认页面后重试手动同步。'
-            : '「$platformName」当前官网页未检测到可同步的登录内容，请在官网确认页面后点击「手动同步当前页」。';
+            ? tr(
+                context,
+                '「$platformName」暂未同步到登录曲库（$rawMsg），请在官网确认页面后重试手动同步。',
+                'Could not sync $platformName ($rawMsg). Check the website and try again.',
+              )
+            : tr(
+                context,
+                '「$platformName」当前官网页未检测到可同步的登录内容，请在官网确认页面后点击「手动同步当前页」。',
+                'No library found on this $platformName page. Check the website and sync again.',
+              );
       }
       setState(() {
         _webGuidance = (
@@ -1194,8 +1297,12 @@ class _CollectionPageState extends State<CollectionPage> {
       message(
         context,
         snapshot?.state == 'signedOut'
-            ? '官网页尚未登录，请先在隔离窗口完成登录'
-            : '当前官网页暂未同步到登录曲库',
+            ? tr(
+                context,
+                '官网页尚未登录，请先在隔离窗口完成登录',
+                'Sign in in the isolated window first',
+              )
+            : tr(context, '当前官网页暂未同步到登录曲库', 'Could not sync this page'),
       );
     } catch (error) {
       if (mounted) {
@@ -1209,7 +1316,16 @@ class _CollectionPageState extends State<CollectionPage> {
     if (handler == null) return;
     await guard(context, () async {
       await handler(track);
-      if (mounted) message(context, '已加入下一首播放 · ${track.title}');
+      if (mounted) {
+        message(
+          context,
+          tr(
+            context,
+            '已加入下一首播放 · ${track.title}',
+            'Playing next · ${track.title}',
+          ),
+        );
+      }
     });
   }
 
@@ -1380,29 +1496,41 @@ class _CollectionPageState extends State<CollectionPage> {
         wide: widget.wide,
         busy: source.state(cloud.accounts)?.busy ?? false,
         isAutomaticQq: cloud.isAutomaticQq(source),
-        emptyTitle: '该账号暂无已喜欢歌曲',
-        emptyCaption: '在音乐平台喜欢歌曲后，刷新这里就能看到。',
+        emptyTitle: tr(context, '该账号暂无已喜欢歌曲', 'No favorites on this account'),
+        emptyCaption: tr(
+          context,
+          '在音乐平台喜欢歌曲后，刷新这里就能看到。',
+          'Like a song on the service, then refresh here.',
+        ),
         onRefresh: () =>
             unawaited(cloud.loadAll(section, source, refresh: true)),
         onRetry: () => unawaited(cloud.loadAll(section, source)),
       );
     } else if (loading || errors.isNotEmpty) {
       body = loading
-          ? const Center(child: Text('正在读取账号曲目…'))
+          ? Center(child: Text(tr(context, '正在读取账号曲目…', 'Loading tracks…')))
           : const SizedBox.shrink();
     } else if (query.isNotEmpty) {
-      body = const Center(child: Text('没有匹配的歌曲'));
+      body = Center(child: Text(tr(context, '没有匹配的歌曲', 'No matching songs')));
     } else if (manual.length == 1 && pages.length == 1) {
-      body = const _CollectionEmptyCard(
+      body = _CollectionEmptyCard(
         icon: Icons.language_rounded,
-        title: '当前官网页暂未同步到喜欢歌曲',
-        caption: '在官网打开喜欢列表后，点击同步图标。',
+        title: tr(context, '当前官网页暂未同步到喜欢歌曲', 'Favorites have not synced yet'),
+        caption: tr(
+          context,
+          '在官网打开喜欢列表后，点击同步图标。',
+          'Open Favorites on the website and click Sync.',
+        ),
       );
     } else {
-      body = const _CollectionEmptyCard(
+      body = _CollectionEmptyCard(
         icon: Icons.favorite_border_rounded,
-        title: '还没有收藏的歌曲',
-        caption: '点击歌曲旁的红心即可收藏',
+        title: tr(context, '还没有收藏的歌曲', 'No favorites yet'),
+        caption: tr(
+          context,
+          '点击歌曲旁的红心即可收藏',
+          'Click the heart next to a song to save it',
+        ),
       );
     }
 
@@ -1414,7 +1542,11 @@ class _CollectionPageState extends State<CollectionPage> {
           title: tr(context, '我喜欢的', 'Favorites'),
           countLabel: rows.isEmpty
               ? null
-              : '${rows.length}${more ? "+" : ""} 首',
+              : tr(
+                  context,
+                  '${rows.length}${more ? "+" : ""} 首',
+                  '${rows.length}${more ? "+" : ""} tracks',
+                ),
           wide: widget.wide,
           lowHeight: widget.lowHeight,
           actions: [
@@ -1467,7 +1599,7 @@ class _CollectionPageState extends State<CollectionPage> {
                     alignment: Alignment.centerRight,
                     child: _InlineFilterField(
                       controller: _filterController,
-                      hint: '筛选喜欢的歌曲',
+                      hint: tr(context, '筛选喜欢的歌曲', 'Filter favorites'),
                       onChanged: (value) => setState(() => _filter = value),
                     ),
                   ),
@@ -1842,8 +1974,12 @@ class _CollectionPageState extends State<CollectionPage> {
           busy: busy && !playsInApp,
           isAutomaticQq: cloud.isAutomaticQq(source),
           loadOriginalCovers: widget.loadOriginalCovers,
-          emptyTitle: '今天还没有推荐歌曲',
-          emptyCaption: '稍后刷新，查看平台为你推荐的歌曲。',
+          emptyTitle: tr(context, '今天还没有推荐歌曲', 'No recommendations yet today'),
+          emptyCaption: tr(
+            context,
+            '稍后刷新，查看平台为你推荐的歌曲。',
+            'Refresh later to see new recommendations.',
+          ),
           onRefresh: () => refresh(source),
           onRetry: () => retry(source),
           bufferingId: _bufferingId(source),
@@ -1906,7 +2042,9 @@ class _CollectionPageState extends State<CollectionPage> {
           children: [
             CloudSourceErrors(pages: pages, label: cloud.label, onRetry: retry),
             if (loading && rows.isNotEmpty)
-              const InlineBusyIndicator(label: '正在载入每日推荐'),
+              InlineBusyIndicator(
+                label: tr(context, '正在载入每日推荐', 'Loading daily picks'),
+              ),
             if (rows.isNotEmpty)
               Expanded(
                 child: UnifiedTrackList(
@@ -1930,9 +2068,19 @@ class _CollectionPageState extends State<CollectionPage> {
                 ),
               )
             else if (loading)
-              const Expanded(child: Center(child: Text('正在读取每日推荐…')))
+              Expanded(
+                child: Center(
+                  child: Text(tr(context, '正在读取每日推荐…', 'Loading daily picks…')),
+                ),
+              )
             else if (!failed)
-              const Expanded(child: Center(child: Text('今天还没有推荐歌曲'))),
+              Expanded(
+                child: Center(
+                  child: Text(
+                    tr(context, '今天还没有推荐歌曲', 'No recommendations yet today'),
+                  ),
+                ),
+              ),
           ],
         );
       } else if (personal) {
@@ -1982,10 +2130,16 @@ class _CollectionPageState extends State<CollectionPage> {
       children: [
         _SectionHeader(
           headerBuilder: widget.headerBuilder,
-          title: isDaily ? '每日推荐' : '歌单',
+          title: isDaily
+              ? tr(context, '每日推荐', 'Daily picks')
+              : tr(context, '歌单', 'Playlists'),
           countLabel: visibleIds.isEmpty
               ? null
-              : '${partial ? "已载入 " : ""}${visibleIds.length} ${isDaily ? "首" : "个"}',
+              : tr(
+                  context,
+                  '${partial ? "已载入 " : ""}${visibleIds.length} ${isDaily ? "首" : "个"}',
+                  '${partial ? "Loaded " : ""}${visibleIds.length} ${isDaily ? "tracks" : "playlists"}',
+                ),
           wide: widget.wide,
           lowHeight: widget.lowHeight,
           actions: [
@@ -2044,7 +2198,11 @@ class _CollectionPageState extends State<CollectionPage> {
       style: actionButtonStyle,
       onPressed: () => showCreatePlaylistDialog(context, widget.store),
       icon: const Icon(Icons.add_rounded, size: 18),
-      label: Text(widget.wide ? '新建歌单' : '新建'),
+      label: Text(
+        widget.wide
+            ? tr(context, '新建歌单', 'New playlist')
+            : tr(context, '新建', 'New'),
+      ),
     ),
   );
 
@@ -2060,8 +2218,12 @@ class _CollectionPageState extends State<CollectionPage> {
         _SectionHeader(
           headerBuilder: widget.headerBuilder,
           title: tr(context, '歌单', 'Playlists'),
-          countLabel: playlists.isEmpty ? null : '${playlists.length} 个',
-          subtitle: widget.wide && playlists.length > 1 ? '长按歌单可拖动排序' : null,
+          countLabel: playlists.isEmpty
+              ? null
+              : tr(context, '${playlists.length} 个', '${playlists.length}'),
+          subtitle: widget.wide && playlists.length > 1
+              ? tr(context, '长按歌单可拖动排序', 'Hold and drag to reorder playlists')
+              : null,
           wide: widget.wide,
           lowHeight: widget.lowHeight,
           actions: [_createPlaylistButton(context), ?widget.senseButton],
@@ -2085,10 +2247,14 @@ class _CollectionPageState extends State<CollectionPage> {
     List<LocalPlaylist> playlists,
   ) {
     if (playlists.isEmpty) {
-      return const _CollectionEmptyCard(
+      return _CollectionEmptyCard(
         icon: Icons.queue_music_rounded,
-        title: '还没有本地歌单',
-        caption: '新建歌单来整理收藏，删除歌单不会影响原文件',
+        title: tr(context, '还没有本地歌单', 'No local playlists yet'),
+        caption: tr(
+          context,
+          '新建歌单来整理收藏，删除歌单不会影响原文件',
+          'Create a playlist to organize your music. Deleting it keeps your files.',
+        ),
       );
     }
     final order = PlaylistOrder('local-playlists', const [], (from, to) {
@@ -2143,18 +2309,28 @@ class _CollectionPageState extends State<CollectionPage> {
     }
 
     final options = [
-      if (list.tracks.isNotEmpty) ('play', '播放全部', Icons.play_arrow_rounded),
-      ('rename', '重命名', Icons.edit_outlined),
-      if (reorderable && i > 0) ('up', '上移', Icons.arrow_upward_rounded),
+      if (list.tracks.isNotEmpty)
+        ('play', tr(context, '播放全部', 'Play all'), Icons.play_arrow_rounded),
+      ('rename', tr(context, '重命名', 'Rename'), Icons.edit_outlined),
+      if (reorderable && i > 0)
+        ('up', tr(context, '上移', 'Move up'), Icons.arrow_upward_rounded),
       if (reorderable && i < playlists.length - 1)
-        ('down', '下移', Icons.arrow_downward_rounded),
-      ('delete', '删除歌单', Icons.delete_outline_rounded),
+        ('down', tr(context, '下移', 'Move down'), Icons.arrow_downward_rounded),
+      (
+        'delete',
+        tr(context, '删除歌单', 'Delete playlist'),
+        Icons.delete_outline_rounded,
+      ),
     ];
     return PlaylistCoverTile(
       key: ValueKey('pl_${list.id}'),
       title: list.name,
       subtitle: [
-        '${list.tracks.length} 首歌曲',
+        tr(
+          context,
+          '${list.tracks.length} 首歌曲',
+          '${list.tracks.length} tracks',
+        ),
         if (duration.isNotEmpty) duration,
       ].join(' · '),
       onOpen: () => setState(() => _selectedPlaylistId = list.id),
@@ -2165,7 +2341,7 @@ class _CollectionPageState extends State<CollectionPage> {
         elevated: hovered,
       ),
       action: PlaybackPopover(
-        label: '歌单选项',
+        label: tr(context, '歌单选项', 'Playlist options'),
         tooltip: true,
         icon: Icons.more_horiz_rounded,
         size: 32,
@@ -2203,11 +2379,11 @@ class _CollectionPageState extends State<CollectionPage> {
       children: [
         _placeDetailHeader(
           _DetailBreadcrumbBar(
-            backLabel: '返回歌单',
+            backLabel: tr(context, '返回歌单', 'Back to playlists'),
             onBack: () => setState(() => _selectedPlaylistId = null),
             trailing: [
               Tooltip(
-                message: '重命名歌单',
+                message: tr(context, '重命名歌单', 'Rename playlist'),
                 child: IconButton(
                   visualDensity: VisualDensity.compact,
                   onPressed: () =>
@@ -2216,7 +2392,7 @@ class _CollectionPageState extends State<CollectionPage> {
                 ),
               ),
               Tooltip(
-                message: '删除歌单',
+                message: tr(context, '删除歌单', 'Delete playlist'),
                 child: IconButton(
                   visualDensity: VisualDensity.compact,
                   onPressed: () async {
@@ -2247,9 +2423,12 @@ class _CollectionPageState extends State<CollectionPage> {
             size: compactHeader ? 62 : 104,
             elevated: true,
           ),
-          eyebrow: '本地歌单',
+          eyebrow: tr(context, '本地歌单', 'Local playlist'),
           title: playlist.name,
-          meta: ['${tracks.length} 首歌曲', if (dur.isNotEmpty) dur].join('  ·  '),
+          meta: [
+            tr(context, '${tracks.length} 首歌曲', '${tracks.length} tracks'),
+            if (dur.isNotEmpty) dur,
+          ].join('  ·  '),
           compact: compactHeader,
           actions: [
             if (tracks.isNotEmpty)
@@ -2274,7 +2453,10 @@ class _CollectionPageState extends State<CollectionPage> {
                   playlist,
                 ),
                 icon: Icon(Icons.add_rounded, size: 17, color: p.accent),
-                label: const Text('添加歌曲', style: TextStyle(fontSize: 13)),
+                label: Text(
+                  tr(context, '添加歌曲', 'Add songs'),
+                  style: TextStyle(fontSize: 13),
+                ),
               ),
             ),
           ],
@@ -2289,8 +2471,12 @@ class _CollectionPageState extends State<CollectionPage> {
           child: tracks.isEmpty
               ? _CollectionEmptyCard(
                   icon: Icons.music_note_rounded,
-                  title: '歌单里还没有歌曲',
-                  caption: '从本地曲库挑选歌曲加入「${playlist.name}」，支持拖动调整播放顺序',
+                  title: tr(context, '歌单里还没有歌曲', 'This playlist is empty'),
+                  caption: tr(
+                    context,
+                    '从本地曲库挑选歌曲加入「${playlist.name}」，支持拖动调整播放顺序',
+                    'Add songs from your library to “${playlist.name}”. Drag to reorder.',
+                  ),
                   action: TactilePress(
                     pressedScale: 0.96,
                     child: FilledButton.icon(
@@ -2300,7 +2486,7 @@ class _CollectionPageState extends State<CollectionPage> {
                         playlist,
                       ),
                       icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('添加歌曲'),
+                      label: Text(tr(context, '添加歌曲', 'Add songs')),
                     ),
                   ),
                 )
@@ -2368,8 +2554,12 @@ class _CollectionPageState extends State<CollectionPage> {
                                   widget.store.moveTrack(playlist.id, i, i + 1),
                             )
                           : null,
-                      removeLabel: '从歌单移除',
-                      removeTooltip: '从歌单移除',
+                      removeLabel: tr(context, '从歌单移除', 'Remove from playlist'),
+                      removeTooltip: tr(
+                        context,
+                        '从歌单移除',
+                        'Remove from playlist',
+                      ),
                       onRemove: () => guard(
                         context,
                         () =>
@@ -2410,14 +2600,16 @@ class _CollectionPageState extends State<CollectionPage> {
         _SectionHeader(
           headerBuilder: widget.headerBuilder,
           title: tr(context, '专辑', 'Albums'),
-          countLabel: albums.isEmpty ? null : '${albums.length} 张',
+          countLabel: albums.isEmpty
+              ? null
+              : tr(context, '${albums.length} 张', '${albums.length}'),
           wide: widget.wide,
           lowHeight: widget.lowHeight,
           actions: [
             if (widget.wide && albums.length > 6)
               _InlineFilterField(
                 controller: _filterController,
-                hint: '筛选专辑或歌手',
+                hint: tr(context, '筛选专辑或歌手', 'Filter by album or artist'),
                 onChanged: (v) => setState(() => _filter = v),
               ),
           ],
@@ -2425,16 +2617,24 @@ class _CollectionPageState extends State<CollectionPage> {
         SizedBox(height: widget.lowHeight ? 8 : 14),
         Expanded(
           child: albums.isEmpty
-              ? const _CollectionEmptyCard(
+              ? _CollectionEmptyCard(
                   icon: Icons.album_outlined,
-                  title: '曲库中还没有专辑',
-                  caption: '导入本地音乐后，将按专辑自动整理并优先展示真实内嵌封面',
+                  title: tr(context, '曲库中还没有专辑', 'No albums in your library'),
+                  caption: tr(
+                    context,
+                    '导入本地音乐后，将按专辑自动整理并优先展示真实内嵌封面',
+                    'Import music to see albums and embedded artwork.',
+                  ),
                 )
               : entries.isEmpty
-              ? const _CollectionEmptyCard(
+              ? _CollectionEmptyCard(
                   icon: Icons.search_off_rounded,
-                  title: '没有匹配的专辑',
-                  caption: '试试更换专辑名或歌手关键词',
+                  title: tr(context, '没有匹配的专辑', 'No matching albums'),
+                  caption: tr(
+                    context,
+                    '试试更换专辑名或歌手关键词',
+                    'Try a different album or artist',
+                  ),
                 )
               : GridView.builder(
                   key: const ValueKey('albums_grid'),
@@ -2450,8 +2650,11 @@ class _CollectionPageState extends State<CollectionPage> {
                     final entry = entries[i];
                     return _LibraryGridTile(
                       title: albumDisplayName(entry.value),
-                      subtitle:
-                          '${albumArtistName(entry.value)} · ${entry.value.length} 首',
+                      subtitle: tr(
+                        context,
+                        '${albumArtistName(entry.value)} · ${entry.value.length} 首',
+                        '${albumArtistName(entry.value)} · ${entry.value.length} tracks',
+                      ),
                       key: ValueKey('alb_${entry.key}'),
                       tracks: entry.value,
                       onOpen: () =>
@@ -2484,7 +2687,7 @@ class _CollectionPageState extends State<CollectionPage> {
       children: [
         _placeDetailHeader(
           _DetailBreadcrumbBar(
-            backLabel: '返回专辑',
+            backLabel: tr(context, '返回专辑', 'Back to albums'),
             onBack: () => setState(() => _selectedAlbumKey = null),
           ),
         ),
@@ -2495,11 +2698,11 @@ class _CollectionPageState extends State<CollectionPage> {
             size: compactHeader ? 64 : 112,
             elevated: true,
           ),
-          eyebrow: '专辑',
+          eyebrow: tr(context, '专辑', 'Albums'),
           title: title,
           meta: [
             artist,
-            '${tracks.length} 首歌曲',
+            tr(context, '${tracks.length} 首歌曲', '${tracks.length} tracks'),
             if (dur.isNotEmpty) dur,
           ].join('  ·  '),
           compact: compactHeader,
@@ -2578,14 +2781,16 @@ class _CollectionPageState extends State<CollectionPage> {
         _SectionHeader(
           headerBuilder: widget.headerBuilder,
           title: tr(context, '歌手', 'Artists'),
-          countLabel: artists.isEmpty ? null : '${artists.length} 位',
+          countLabel: artists.isEmpty
+              ? null
+              : tr(context, '${artists.length} 位', '${artists.length}'),
           wide: widget.wide,
           lowHeight: widget.lowHeight,
           actions: [
             if (widget.wide && artists.length > 6)
               _InlineFilterField(
                 controller: _filterController,
-                hint: '筛选歌手名称',
+                hint: tr(context, '筛选歌手名称', 'Filter artists'),
                 onChanged: (v) => setState(() => _filter = v),
               ),
           ],
@@ -2593,16 +2798,24 @@ class _CollectionPageState extends State<CollectionPage> {
         SizedBox(height: widget.lowHeight ? 8 : 14),
         Expanded(
           child: artists.isEmpty
-              ? const _CollectionEmptyCard(
+              ? _CollectionEmptyCard(
                   icon: Icons.person_outline_rounded,
-                  title: '曲库中还没有歌手',
-                  caption: '导入本地歌曲后，可按歌手快速浏览TA的全部作品与专辑',
+                  title: tr(context, '曲库中还没有歌手', 'No artists in your library'),
+                  caption: tr(
+                    context,
+                    '导入本地歌曲后，可按歌手快速浏览TA的全部作品与专辑',
+                    'Import music to browse songs and albums by artist.',
+                  ),
                 )
               : entries.isEmpty
-              ? const _CollectionEmptyCard(
+              ? _CollectionEmptyCard(
                   icon: Icons.search_off_rounded,
-                  title: '没有匹配的歌手',
-                  caption: '试试更换歌手名称关键词',
+                  title: tr(context, '没有匹配的歌手', 'No matching artists'),
+                  caption: tr(
+                    context,
+                    '试试更换歌手名称关键词',
+                    'Try another artist name',
+                  ),
                 )
               : GridView.builder(
                   key: const ValueKey('artists_grid'),
@@ -2624,7 +2837,11 @@ class _CollectionPageState extends State<CollectionPage> {
                       key: ValueKey('art_${entry.key}'),
                       title: artistDisplayName(entry.key),
                       tracks: entry.value,
-                      subtitle: '${entry.value.length} 首 · $albumCount 张专辑',
+                      subtitle: tr(
+                        context,
+                        '${entry.value.length} 首 · $albumCount 张专辑',
+                        '${entry.value.length} tracks · $albumCount albums',
+                      ),
                       onOpen: () =>
                           setState(() => _selectedArtistKey = entry.key),
                       onPlay: () => guard(
@@ -2656,7 +2873,7 @@ class _CollectionPageState extends State<CollectionPage> {
       children: [
         _placeDetailHeader(
           _DetailBreadcrumbBar(
-            backLabel: '返回歌手',
+            backLabel: tr(context, '返回歌手', 'Back to artists'),
             onBack: () => setState(() => _selectedArtistKey = null),
           ),
         ),
@@ -2668,11 +2885,11 @@ class _CollectionPageState extends State<CollectionPage> {
             circular: true,
             elevated: true,
           ),
-          eyebrow: '歌手',
+          eyebrow: tr(context, '歌手', 'Artists'),
           title: name,
           meta: [
-            '${tracks.length} 首歌曲',
-            '$albumCount 张专辑',
+            tr(context, '${tracks.length} 首歌曲', '${tracks.length} tracks'),
+            tr(context, '$albumCount 张专辑', '$albumCount albums'),
             if (dur.isNotEmpty) dur,
           ].join('  ·  '),
           compact: compactHeader,
@@ -2740,7 +2957,9 @@ class _CollectionPageState extends State<CollectionPage> {
         _SectionHeader(
           headerBuilder: widget.headerBuilder,
           title: tr(context, '最近播放', 'Recently played'),
-          countLabel: history.isEmpty ? null : '${history.length} 首',
+          countLabel: history.isEmpty
+              ? null
+              : tr(context, '${history.length} 首', '${history.length} tracks'),
           wide: widget.wide,
           lowHeight: widget.lowHeight,
           actions: [
@@ -2752,7 +2971,12 @@ class _CollectionPageState extends State<CollectionPage> {
                   style: actionButtonStyle,
                   onPressed: () => guard(context, () async {
                     await widget.store.clearHistory();
-                    if (context.mounted) message(context, '已清空最近播放记录');
+                    if (context.mounted) {
+                      message(
+                        context,
+                        tr(context, '已清空最近播放记录', 'Listening history cleared'),
+                      );
+                    }
                   }),
                   icon: Icon(
                     Icons.delete_sweep_outlined,
@@ -2760,7 +2984,9 @@ class _CollectionPageState extends State<CollectionPage> {
                     color: p.muted,
                   ),
                   label: Text(
-                    widget.wide ? '清空记录' : '清空',
+                    widget.wide
+                        ? tr(context, '清空记录', 'Clear history')
+                        : tr(context, '清空', 'Clear'),
                     style: TextStyle(fontSize: 13, color: p.ink),
                   ),
                 ),
@@ -2788,7 +3014,11 @@ class _CollectionPageState extends State<CollectionPage> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '已暂停记录播放历史，新播放的歌曲不会写入此处，原有记录仍可管理。',
+                    tr(
+                      context,
+                      '已暂停记录播放历史，新播放的歌曲不会写入此处，原有记录仍可管理。',
+                      'History is paused. You can still manage earlier entries.',
+                    ),
                     style: TextStyle(fontSize: 12.5, color: p.ink),
                   ),
                 ),
@@ -2801,10 +3031,20 @@ class _CollectionPageState extends State<CollectionPage> {
           child: history.isEmpty
               ? _CollectionEmptyCard(
                   icon: Icons.history_rounded,
-                  title: enabled ? '暂无最近播放记录' : '已关闭播放历史记录',
+                  title: enabled
+                      ? tr(context, '暂无最近播放记录', 'No recent plays')
+                      : tr(context, '已关闭播放历史记录', 'Listening history is off'),
                   caption: enabled
-                      ? '听过的歌曲会保存在本机，随时回溯或删除单条记录'
-                      : '在设置中打开「记录播放历史」即可继续记录',
+                      ? tr(
+                          context,
+                          '听过的歌曲会保存在本机，随时回溯或删除单条记录',
+                          'Songs you play appear here. You can remove individual entries.',
+                        )
+                      : tr(
+                          context,
+                          '在设置中打开「记录播放历史」即可继续记录',
+                          'Turn on listening history in Settings to resume recording.',
+                        ),
                 )
               : UnifiedTrackList(
                   listKey: const ValueKey('history_list'),
@@ -2843,7 +3083,14 @@ Future<void> _playRows(
 }) async {
   final skipped = rows.where((row) => !_canQueue(row, playback)).length;
   if (skipped > 0) {
-    message(context, '已跳过 $skipped 首无法在应用内播放的歌曲');
+    message(
+      context,
+      tr(
+        context,
+        '已跳过 $skipped 首无法在应用内播放的歌曲',
+        'Skipped $skipped unavailable tracks',
+      ),
+    );
   }
   if (playback != null) {
     await playback.playRows(rows, index, repeatAll: repeatAll);
@@ -3035,7 +3282,13 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
     } catch (error) {
       if (mounted) {
         if (_pending?.token == token) setState(_resetHistoryMotion);
-        message(context, sanitizeCloudActionError(error, fallback: '播放失败，请重试'));
+        message(
+          context,
+          sanitizeCloudActionError(
+            error,
+            fallback: tr(context, '播放失败，请重试', 'Playback failed. Try again.'),
+          ),
+        );
       }
     } finally {
       if (mounted && _pending?.token == token) setState(() => _pending = null);
@@ -3091,8 +3344,8 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
         onAddToPlaylist: () =>
             showAddToPlaylistDialog(context, widget.store, track),
         onRemove: remove,
-        removeTooltip: '删除此条记录',
-        removeLabel: '删除此条记录',
+        removeTooltip: tr(context, '删除此条记录', 'Remove from history'),
+        removeLabel: tr(context, '删除此条记录', 'Remove from history'),
       );
     }
 
@@ -3173,7 +3426,7 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
             ? () => guard(context, () => playback.playNextRow(row))
             : null,
         onRemove: remove,
-        removeTooltip: '删除此条记录',
+        removeTooltip: tr(context, '删除此条记录', 'Remove from history'),
         showPlayButton: true,
         alignActions: true,
         playLast: widget.playLast,
@@ -3255,11 +3508,13 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
                     child: Text('#', textAlign: TextAlign.center, style: style),
                   ),
                   const SizedBox(width: 62),
-                  Expanded(child: Text('歌曲', style: style)),
+                  Expanded(
+                    child: Text(tr(context, '歌曲', 'Songs'), style: style),
+                  ),
                   SizedBox(
                     width: widget.playLast ? 36 : null,
                     child: Text(
-                      '操作',
+                      tr(context, '操作', 'Actions'),
                       textAlign: TextAlign.center,
                       style: style,
                     ),
@@ -3553,7 +3808,7 @@ class _PlayAllButton extends StatelessWidget {
         onPressed: onPressed,
         icon: Icon(Icons.play_arrow_rounded, size: 18, color: p.onAccent),
         label: Text(
-          compact ? '播放' : '播放全部',
+          compact ? tr(context, '播放', 'Play') : tr(context, '播放全部', 'Play all'),
           style: const TextStyle(fontSize: 13),
         ),
       ),
@@ -3595,7 +3850,7 @@ class _InlineFilterField extends StatelessWidget {
           suffixIcon: controller.text.isEmpty
               ? null
               : IconButton(
-                  tooltip: '清空筛选',
+                  tooltip: tr(context, '清空筛选', 'Clear filter'),
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(minWidth: 30),
                   icon: Icon(Icons.close_rounded, size: 15, color: p.muted),
@@ -3819,15 +4074,18 @@ class TrackTableColumns extends StatelessWidget {
               child: Text('#', textAlign: TextAlign.center),
             ),
             const SizedBox(width: 10 + 40 + _trackGap),
-            const Expanded(flex: 5, child: Text('标题')),
+            Expanded(flex: 5, child: Text(tr(context, '标题', 'Title'))),
             const SizedBox(width: _albumGap),
-            const Expanded(flex: 3, child: Text('专辑')),
+            Expanded(flex: 3, child: Text(tr(context, '专辑', 'Albums'))),
             const SizedBox(
               width: _trackGap + _action * 3 + _firstActionGap + _clockGap,
             ),
-            const SizedBox(
+            SizedBox(
               width: _clock,
-              child: Text('时长', textAlign: TextAlign.right),
+              child: Text(
+                tr(context, '时长', 'Duration'),
+                textAlign: TextAlign.right,
+              ),
             ),
             SizedBox(width: _action * (removable ? 2 : 1)),
           ],
@@ -3900,8 +4158,9 @@ class CollectionTrackRow extends StatelessWidget {
     this.onTogglePlayback,
     this.onPlayNext,
     this.onAddToPlaylist,
+    this.onSimilar,
     this.onRemove,
-    this.removeLabel = '移除',
+    this.removeLabel,
     this.removeTooltip,
     this.dragIndex,
     this.onMoveUp,
@@ -3931,8 +4190,9 @@ class CollectionTrackRow extends StatelessWidget {
   final VoidCallback? onTogglePlayback;
   final VoidCallback? onPlayNext;
   final VoidCallback? onAddToPlaylist;
+  final VoidCallback? onSimilar;
   final VoidCallback? onRemove;
-  final String removeLabel;
+  final String? removeLabel;
   final String? removeTooltip;
   final int? dragIndex;
   final VoidCallback? onMoveUp;
@@ -3991,33 +4251,39 @@ class CollectionTrackRow extends StatelessWidget {
         builtins: {
           if (next != null && !wide)
             'playNext': (
-              label: '下一首播放',
+              label: tr(context, '下一首播放', 'Play next'),
               icon: Icons.queue_play_next_rounded,
               action: next,
             ),
           if (onAddToPlaylist case final action?)
             'addToPlaylist': (
-              label: '添加到歌单',
+              label: tr(context, '添加到歌单', 'Add to playlist'),
               icon: Icons.playlist_add_rounded,
               action: action,
             ),
           if (onMoveUp case final action?)
             'moveUp': (
-              label: '上移一位',
+              label: tr(context, '上移一位', 'Move up'),
               icon: Icons.arrow_upward_rounded,
               action: action,
             ),
           if (onMoveDown case final action?)
             'moveDown': (
-              label: '下移一位',
+              label: tr(context, '下移一位', 'Move down'),
               icon: Icons.arrow_downward_rounded,
               action: action,
             ),
         },
       ),
+      if (onSimilar case final action?)
+        (
+          label: tr(context, '找相似的歌', 'Find similar'),
+          icon: Icons.graphic_eq_rounded,
+          action: action,
+        ),
       if (onRemove case final action? when removeTooltip == null)
         (
-          label: removeLabel,
+          label: removeLabel ?? tr(context, '移除', 'Remove'),
           icon: Icons.remove_circle_outline_rounded,
           action: action,
         ),
@@ -4028,7 +4294,9 @@ class CollectionTrackRow extends StatelessWidget {
     final durationLabel = durationMs > 0
         ? clockText(Duration(milliseconds: durationMs))
         : '–:––';
-    final artistText = item.artist.isEmpty ? '未知艺术家' : item.artist;
+    final artistText = item.artist.isEmpty
+        ? tr(context, '未知艺术家', 'Unknown artist')
+        : item.artist;
     final heartColor = favorite
         ? (p.isDark ? const Color(0xfff47892) : const Color(0xffde4a6b))
         : (hovered || active ? p.muted : p.subtle);
@@ -4042,7 +4310,7 @@ class CollectionTrackRow extends StatelessWidget {
                       Icons.hourglass_top_rounded,
                       color: p.accentInk,
                       size: 18,
-                      semanticLabel: '正在缓冲',
+                      semanticLabel: tr(context, '正在缓冲', 'Buffering'),
                     )
                   : const SizedBox.square(
                       dimension: 16,
@@ -4051,7 +4319,11 @@ class CollectionTrackRow extends StatelessWidget {
             )
           : active || showPlayButton
           ? IconButton(
-              tooltip: '${playing ? '暂停' : '播放'}「${item.title}」',
+              tooltip: tr(
+                context,
+                '${playing ? '暂停' : '播放'}「${item.title}」',
+                '${playing ? "Pause" : "Play"} “${item.title}”',
+              ),
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
               onPressed: active ? onTogglePlayback : onTap,
@@ -4079,7 +4351,7 @@ class CollectionTrackRow extends StatelessWidget {
         children: [
           if (dragIndex != null) ...[
             Tooltip(
-              message: '拖动排序',
+              message: tr(context, '拖动排序', 'Drag to reorder'),
               child: ReorderableDragStartListener(
                 index: dragIndex!,
                 child: Padding(
@@ -4218,18 +4490,16 @@ class CollectionTrackRow extends StatelessWidget {
             SizedBox(
               width: actionSize,
               height: actionSize,
-              child: Tooltip(
-                message: favorite ? '取消收藏' : '收藏',
-                positionDelegate: favoriteTooltipPosition,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onToggleFavorite,
-                  icon: FavoriteGlyph(
-                    selected: favorite,
-                    size: 20,
-                    color: heartColor,
-                  ),
+              child: MusicRowAction(
+                favorite: true,
+                tooltip: favorite
+                    ? tr(context, '取消收藏', 'Remove from favorites')
+                    : tr(context, '收藏', 'Add to favorites'),
+                onPressed: onToggleFavorite,
+                icon: FavoriteGlyph(
+                  selected: favorite,
+                  size: 20,
+                  color: heartColor,
                 ),
               ),
             ),
@@ -4241,10 +4511,8 @@ class CollectionTrackRow extends StatelessWidget {
             SizedBox(
               width: actionSize,
               height: actionSize,
-              child: IconButton(
-                tooltip: nextEntry.label ?? '下一首播放',
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
+              child: MusicRowAction(
+                tooltip: nextEntry.label ?? tr(context, '下一首播放', 'Play next'),
                 onPressed: onPlayNext,
                 icon: Icon(
                   pluginFeatureIcon(
@@ -4275,10 +4543,8 @@ class CollectionTrackRow extends StatelessWidget {
             SizedBox(
               width: actionSize,
               height: actionSize,
-              child: IconButton(
-                tooltip: removeTooltip,
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
+              child: MusicRowAction(
+                tooltip: removeTooltip!,
                 onPressed: onRemove,
                 icon: Icon(
                   Icons.close_rounded,
@@ -4336,7 +4602,9 @@ class _LibraryGridTileState extends State<_LibraryGridTile> {
     };
     final showPlay = active || !desktop;
     final move = !Motion.reduced(context);
-    final label = artist ? '播放歌手全部歌曲' : '播放专辑';
+    final label = artist
+        ? tr(context, '播放歌手全部歌曲', 'Play all songs by artist')
+        : tr(context, '播放专辑', 'Play album');
     final button = DecoratedBox(
       decoration: BoxDecoration(
         shape: BoxShape.circle,

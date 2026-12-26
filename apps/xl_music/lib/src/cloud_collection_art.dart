@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app_language.dart';
+
 import 'account_ui.dart';
 import 'accounts.dart' hide AccountPage;
 import 'accounts/cloud_cover_url.dart';
@@ -61,7 +63,7 @@ class _CloudCoverToggleButtonState extends State<CloudCoverToggleButton> {
         excludeSemantics: true,
         button: true,
         toggled: active,
-        label: '原始封面',
+        label: tr(context, '原始封面', 'Original artwork'),
         hint: tip,
         onTap: widget.onToggle,
         child: TactilePress(
@@ -100,7 +102,9 @@ class _CloudCoverToggleButtonState extends State<CloudCoverToggleButton> {
                 if (!widget.compact) ...[
                   const SizedBox(width: 5),
                   Text(
-                    active ? '关闭原始封面' : '显示原始封面',
+                    active
+                        ? tr(context, '关闭原始封面', 'Close original artwork')
+                        : tr(context, '显示原始封面', 'Show original artwork'),
                     style: TextStyle(
                       fontSize: 11.8,
                       fontWeight: active ? FontWeight.w600 : FontWeight.w500,
@@ -226,10 +230,7 @@ class CloudPlaylistArt extends StatefulWidget {
     return hit;
   }
 
-  static Future<Uint8List?> coverBytes(
-    AccountPlatform platform,
-    Uri url,
-  ) async {
+  static Future<Uint8List?> coverBytes(MusicPlatform platform, Uri url) async {
     final key = (platform: platform, url: url, highResolution: false);
     final bytes = _peekCache(key);
     if (bytes != null) return bytes;

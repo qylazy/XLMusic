@@ -13,15 +13,18 @@ const _modes = [
 ];
 
 String appearanceLabel(ThemeMode mode) => switch (mode) {
-  ThemeMode.light => '白天',
-  ThemeMode.dark => '夜间',
-  ThemeMode.system => '跟随系统',
+  ThemeMode.light => appLanguage.value.text('白天', 'Light'),
+  ThemeMode.dark => appLanguage.value.text('夜间', 'Dark'),
+  ThemeMode.system => appLanguage.value.text('跟随系统', 'System'),
 };
 
 String appearanceDescription(ThemeMode mode) => switch (mode) {
-  ThemeMode.light => '当前为清爽明亮的白天模式',
-  ThemeMode.dark => '当前为柔和护眼的夜间模式',
-  ThemeMode.system => '跟随系统外观自动切换白天与夜间',
+  ThemeMode.light => appLanguage.value.text('当前为清爽明亮的白天模式', 'Light appearance'),
+  ThemeMode.dark => appLanguage.value.text('当前为柔和护眼的夜间模式', 'Dark appearance'),
+  ThemeMode.system => appLanguage.value.text(
+    '跟随系统外观自动切换白天与夜间',
+    'Follow system appearance',
+  ),
 };
 
 IconData appearanceIcon(ThemeMode mode) => switch (mode) {
@@ -249,7 +252,7 @@ class _AppearanceMenuButtonState extends State<AppearanceMenuButton> {
           pressedScale: 0.94,
           onHoverChanged: (v) => setState(() => _hovered = v),
           child: PlaybackPopover(
-            label: '切换外观主题',
+            label: tr(context, '切换外观主题', 'Change theme'),
             icon: icon,
             width: 166,
             tooltip: true,
@@ -257,9 +260,9 @@ class _AppearanceMenuButtonState extends State<AppearanceMenuButton> {
             openOnHover: false,
             builder: (_, dismiss) => MusicMenuList(
               items: [
-                for (final (mode, name, modeIcon, _) in _modes)
+                for (final (mode, _, modeIcon, _) in _modes)
                   (
-                    label: name,
+                    label: appearanceLabel(mode),
                     icon: modeIcon,
                     selected: current == mode,
                     action: () {

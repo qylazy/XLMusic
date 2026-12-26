@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_language.dart';
+
 import 'account_ui.dart';
 import 'accounts.dart' hide AccountPage;
 import 'design.dart';
@@ -95,7 +97,11 @@ Future<AccountQrConsentChoice> showQqSignInConsentDialog(
           vertical: tight ? 12 : 24,
         ),
         title: Text(
-          '启用「${caps.name}」并打开官方 QQ 扫码？',
+          tr(
+            context,
+            '启用「${caps.name}」并打开官方 QQ 扫码？',
+            'Enable ${caps.name} and open QQ sign-in?',
+          ),
           style: TextStyle(
             fontFamily: 'PingFang SC',
             fontFamilyFallback: musicFontFallback,
@@ -125,23 +131,34 @@ Future<AccountQrConsentChoice> showQqSignInConsentDialog(
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: p.line),
                     ),
-                    child: const Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _ConsentScopeLine(
                           supported: true,
-                          label:
-                              '打开官方 QQ 互联扫码窗口，用手机 QQ 扫码确认（不支持 QQ 音乐 App 直接扫）',
+                          label: tr(
+                            context,
+                            '打开官方 QQ 互联扫码窗口，用手机 QQ 扫码确认（不支持 QQ 音乐 App 直接扫）',
+                            'Use QQ to scan the code in the QQ Connect window. The QQ Music scanner is unsupported.',
+                          ),
                         ),
                         SizedBox(height: 5),
                         _ConsentScopeLine(
                           supported: true,
-                          label: '确认后自动读取昵称、喜欢歌曲、个人歌单和每日推荐。可按账号权限点播。',
+                          label: tr(
+                            context,
+                            '确认后自动读取昵称、喜欢歌曲、个人歌单和每日推荐。可按账号权限点播。',
+                            'Loads your name, favorites, playlists, and daily picks after confirmation. Playback depends on access.',
+                          ),
                         ),
                         SizedBox(height: 5),
                         _ConsentScopeLine(
                           supported: true,
-                          label: '仅建立网页会话，不采集 Cookie 或密码。默认匿名加载封面缩略图。',
+                          label: tr(
+                            context,
+                            '仅建立网页会话，不采集 Cookie 或密码。默认匿名加载封面缩略图。',
+                            'Web session only. No cookie or password collection. Thumbnails load anonymously by default.',
+                          ),
                         ),
                       ],
                     ),
@@ -149,7 +166,11 @@ Future<AccountQrConsentChoice> showQqSignInConsentDialog(
                   if (hosts.isNotEmpty) ...[
                     SizedBox(height: tight ? 9 : 11),
                     Text(
-                      '允许访问的官方域名（${hosts.length}）',
+                      tr(
+                        context,
+                        '允许访问的官方域名（${hosts.length}）',
+                        'Allowed service domains (${hosts.length})',
+                      ),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -179,13 +200,13 @@ Future<AccountQrConsentChoice> showQqSignInConsentDialog(
           TextButton(
             onPressed: () =>
                 Navigator.of(dialogContext).pop(AccountQrConsentChoice.cancel),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           TextButton(
             onPressed: () =>
                 Navigator.of(dialogContext)
                     .pop(AccountQrConsentChoice.installOnly),
-            child: const Text('仅安装'),
+            child: Text(tr(context, '仅安装', 'Install only')),
           ),
           FilledButton.icon(
             key: const ValueKey('account-qr-consent-confirm'),
@@ -193,7 +214,7 @@ Future<AccountQrConsentChoice> showQqSignInConsentDialog(
                 Navigator.of(dialogContext)
                     .pop(AccountQrConsentChoice.installEnableAndScan),
             icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
-            label: const Text('同意并打开 QQ 扫码'),
+            label: Text(tr(context, '同意并打开 QQ 扫码', 'Agree and open QQ')),
           ),
         ],
       );
@@ -407,7 +428,11 @@ class _QqSignInWindowDialogState extends State<QqSignInWindowDialog> {
       _ownsSession = false;
       setState(() {
         _phase = _QqSignInPhase.failed;
-        _errorDetail = '官方窗口未返回已确认的 QQ 音乐本人曲库状态，请重试。';
+        _errorDetail = tr(
+          context,
+          '官方窗口未返回已确认的 QQ 音乐本人曲库状态，请重试。',
+          'Could not confirm your QQ Music library. Try again.',
+        );
       });
     } on AccountException catch (error) {
       if (!mounted || _dismissed || _attempt != attempt) return;
@@ -418,15 +443,27 @@ class _QqSignInWindowDialogState extends State<QqSignInWindowDialog> {
             _phase = _QqSignInPhase.closed;
             final closedMsg = _sanitizeQqSignInMessage(
               error.message,
-              fallback: '官方 QQ 扫码窗口已关闭，本次等待已停止。',
+              fallback: tr(
+                context,
+                '官方 QQ 扫码窗口已关闭，本次等待已停止。',
+                'QQ window closed. Stopped waiting.',
+              ),
             );
             _errorDetail = closedMsg.contains('同步')
-                ? '官方 QQ 扫码窗口已关闭，本次等待已停止。'
+                ? tr(
+                    context,
+                    '官方 QQ 扫码窗口已关闭，本次等待已停止。',
+                    'QQ window closed. Stopped waiting.',
+                  )
                 : closedMsg;
           case AccountErrorCode.timeout:
             final detail = _sanitizeQqSignInMessage(
               error.message,
-              fallback: '等待官方窗口响应超时，请重试。',
+              fallback: tr(
+                context,
+                '等待官方窗口响应超时，请重试。',
+                'Window timed out. Try again.',
+              ),
             );
             _phase = detail.contains('已返回 QQ 音乐') || detail.contains('本人资料')
                 ? _QqSignInPhase.profileTimeout
@@ -436,13 +473,17 @@ class _QqSignInWindowDialogState extends State<QqSignInWindowDialog> {
             _phase = _QqSignInPhase.cancelled;
             _errorDetail = _sanitizeQqSignInMessage(
               error.message,
-              fallback: '本次手机 QQ 扫码登录已取消。',
+              fallback: tr(context, '本次手机 QQ 扫码登录已取消。', 'QQ sign-in canceled.'),
             );
           default:
             _phase = _QqSignInPhase.failed;
             _errorDetail = _sanitizeQqSignInMessage(
               error.message,
-              fallback: '手机 QQ 登录未完成，请重试。',
+              fallback: tr(
+                context,
+                '手机 QQ 登录未完成，请重试。',
+                'QQ sign-in incomplete. Try again.',
+              ),
             );
         }
       });
@@ -451,7 +492,11 @@ class _QqSignInWindowDialogState extends State<QqSignInWindowDialog> {
       _ownsSession = false;
       setState(() {
         _phase = _QqSignInPhase.failed;
-        _errorDetail = '手机 QQ 登录出现异常，请重试。';
+        _errorDetail = tr(
+          context,
+          '手机 QQ 登录出现异常，请重试。',
+          'QQ sign-in failed. Try again.',
+        );
       });
     }
   }
@@ -577,7 +622,7 @@ class _QqSignInWindowDialogState extends State<QqSignInWindowDialog> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '手机 QQ 官方扫码登录',
+                                    tr(context, '手机 QQ 官方扫码登录', 'QQ sign-in'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -588,7 +633,11 @@ class _QqSignInWindowDialogState extends State<QqSignInWindowDialog> {
                                     ),
                                   ),
                                   Text(
-                                    '官方 QQ 互联窗口 · 独立网页会话',
+                                    tr(
+                                      context,
+                                      '官方 QQ 互联窗口 · 独立网页会话',
+                                      'QQ Connect · Separate web session',
+                                    ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -602,7 +651,13 @@ class _QqSignInWindowDialogState extends State<QqSignInWindowDialog> {
                             ),
                             IconButton(
                               key: const ValueKey('qq-signin-close-button'),
-                              tooltip: _completed ? '完成并关闭' : '关闭并取消扫码（Esc）',
+                              tooltip: _completed
+                                  ? tr(context, '完成并关闭', 'Done')
+                                  : tr(
+                                      context,
+                                      '关闭并取消扫码（Esc）',
+                                      'Cancel scan (Esc)',
+                                    ),
                               visualDensity: VisualDensity.compact,
                               onPressed: () => _completed
                                   ? _tryCompletePop()
@@ -686,86 +741,175 @@ final class _QqSignInCopy {
   final String? privacyNote;
 }
 
-_QqSignInCopy _describePhase(_QqSignInPhase phase, String? errorDetail) =>
-    switch (phase) {
-      _QqSignInPhase.waiting => const _QqSignInCopy(
-        badgeLabel: '官方窗口已打开 · 等待手机 QQ 扫码',
-        badgeIcon: Icons.qr_code_scanner_rounded,
-        badgeTone: AccountBadgeTone.secondary,
-        headline: '请在官方窗口用手机 QQ 扫码并确认',
-        subtitle: '手机确认后等待 QQ 音乐返回本人资料，曲库会自动加载。',
-        tone: AccountBadgeTone.neutral,
-        windowTip: '可从程序坞切回窗口。重新扫码后旧码将失效，关闭窗口即可停止等待。',
-        privacyNote: '网页会话与应用内授权独立，不采集 Cookie 或密码。',
-      ),
-      _QqSignInPhase.succeeded => const _QqSignInCopy(
-        badgeLabel: 'QQ 音乐已连接 · 网页会话',
-        badgeIcon: Icons.check_circle_rounded,
-        badgeTone: AccountBadgeTone.secondary,
-        headline: '登录成功，已自动读取曲库',
-        subtitle: '正在返回账号页…',
-        tone: AccountBadgeTone.secondary,
-      ),
-      _QqSignInPhase.closed => _QqSignInCopy(
-        badgeLabel: '官方窗口已关闭 · 未登录',
-        badgeIcon: Icons.tab_unselected_rounded,
-        badgeTone: AccountBadgeTone.warm,
-        headline: '官方 QQ 扫码窗口已关闭',
-        subtitle: errorDetail ?? '官方窗口已关闭，本次等待已停止。',
-        tone: AccountBadgeTone.warm,
-        windowTip: '关闭窗口后不会在后台等待；点「重新打开 QQ 扫码」可重新开始。',
-      ),
-      _QqSignInPhase.timeout => _QqSignInCopy(
-        badgeLabel: '等待超时 · 未登录',
-        badgeIcon: Icons.timer_off_rounded,
-        badgeTone: AccountBadgeTone.warm,
-        headline: errorDetail?.contains('手机 QQ') == true
-            ? '等待手机 QQ 确认超时'
-            : '官方窗口响应超时',
-        subtitle: errorDetail ?? '未在时限内完成登录，请重新扫码。',
-        tone: AccountBadgeTone.warm,
-        windowTip: '如窗口曾被最小化或二维码已过期，点「重新扫码」将打开新码。',
-      ),
-      _QqSignInPhase.profileTimeout => _profileFailure(errorDetail),
-      _QqSignInPhase.cancelled => _QqSignInCopy(
-        badgeLabel: '已取消 · 未登录',
-        badgeIcon: Icons.cancel_outlined,
-        badgeTone: AccountBadgeTone.neutral,
-        headline: '手机 QQ 扫码已取消',
-        subtitle: errorDetail ?? '本次扫码已停止，未建立登录状态。',
-        tone: AccountBadgeTone.neutral,
-        windowTip: '不在后台继续等待；可重新扫码，或改用微信扫码 / 应用内扫码。',
-      ),
-      _QqSignInPhase.failed => _QqSignInCopy(
-        badgeLabel: '登录未完成 · 未登录',
-        badgeIcon: Icons.error_outline_rounded,
-        badgeTone: AccountBadgeTone.danger,
-        headline: '手机 QQ 登录未完成',
-        subtitle: errorDetail ?? '官方扫码未能完成，请重试。',
-        tone: AccountBadgeTone.danger,
-        windowTip: '可点「重试」重新打开官方扫码窗口，或改用微信扫码 / 应用内扫码。',
-      ),
-    };
+_QqSignInCopy _describePhase(
+  _QqSignInPhase phase,
+  String? errorDetail,
+) => switch (phase) {
+  _QqSignInPhase.waiting => _QqSignInCopy(
+    badgeLabel: appLanguage.value.text(
+      '官方窗口已打开 · 等待手机 QQ 扫码',
+      'Waiting for QQ scan',
+    ),
+    badgeIcon: Icons.qr_code_scanner_rounded,
+    badgeTone: AccountBadgeTone.secondary,
+    headline: appLanguage.value.text(
+      '请在官方窗口用手机 QQ 扫码并确认',
+      'Scan and confirm with QQ in the browser',
+    ),
+    subtitle: appLanguage.value.text(
+      '手机确认后等待 QQ 音乐返回本人资料，曲库会自动加载。',
+      'Your library loads after QQ Music returns your profile.',
+    ),
+    tone: AccountBadgeTone.neutral,
+    windowTip: appLanguage.value.text(
+      '可从程序坞切回窗口。重新扫码后旧码将失效，关闭窗口即可停止等待。',
+      'Return via the Dock. Scanning again invalidates the previous code. Close the window to cancel.',
+    ),
+    privacyNote: appLanguage.value.text(
+      '网页会话与应用内授权独立，不采集 Cookie 或密码。',
+      'Separate web session. No cookie or password collection.',
+    ),
+  ),
+  _QqSignInPhase.succeeded => _QqSignInCopy(
+    badgeLabel: appLanguage.value.text(
+      'QQ 音乐已连接 · 网页会话',
+      'QQ Music connected · Web',
+    ),
+    badgeIcon: Icons.check_circle_rounded,
+    badgeTone: AccountBadgeTone.secondary,
+    headline: appLanguage.value.text('登录成功，已自动读取曲库', 'Signed in and synced'),
+    subtitle: appLanguage.value.text('正在返回账号页…', 'Returning to accounts…'),
+    tone: AccountBadgeTone.secondary,
+  ),
+  _QqSignInPhase.closed => _QqSignInCopy(
+    badgeLabel: appLanguage.value.text('官方窗口已关闭 · 未登录', 'Closed · Signed out'),
+    badgeIcon: Icons.tab_unselected_rounded,
+    badgeTone: AccountBadgeTone.warm,
+    headline: appLanguage.value.text(
+      '官方 QQ 扫码窗口已关闭',
+      'QQ sign-in window closed',
+    ),
+    subtitle:
+        errorDetail ??
+        appLanguage.value.text(
+          '官方窗口已关闭，本次等待已停止。',
+          'Window closed. Stopped waiting.',
+        ),
+    tone: AccountBadgeTone.warm,
+    windowTip: appLanguage.value.text(
+      '关闭窗口后不会在后台等待；点「重新打开 QQ 扫码」可重新开始。',
+      'Reopen QQ sign-in to try again.',
+    ),
+  ),
+  _QqSignInPhase.timeout => _QqSignInCopy(
+    badgeLabel: appLanguage.value.text('等待超时 · 未登录', 'Timeout · Signed out'),
+    badgeIcon: Icons.timer_off_rounded,
+    badgeTone: AccountBadgeTone.warm,
+    headline: errorDetail?.contains('手机 QQ') == true
+        ? appLanguage.value.text('等待手机 QQ 确认超时', 'QQ confirmation timed out')
+        : appLanguage.value.text('官方窗口响应超时', 'Browser timed out'),
+    subtitle:
+        errorDetail ??
+        appLanguage.value.text(
+          '未在时限内完成登录，请重新扫码。',
+          'Sign-in timed out. Scan again.',
+        ),
+    tone: AccountBadgeTone.warm,
+    windowTip: appLanguage.value.text(
+      '如窗口曾被最小化或二维码已过期，点「重新扫码」将打开新码。',
+      'Scan again if the code expired.',
+    ),
+  ),
+  _QqSignInPhase.profileTimeout => _profileFailure(errorDetail),
+  _QqSignInPhase.cancelled => _QqSignInCopy(
+    badgeLabel: appLanguage.value.text('已取消 · 未登录', 'Canceled · Signed out'),
+    badgeIcon: Icons.cancel_outlined,
+    badgeTone: AccountBadgeTone.neutral,
+    headline: appLanguage.value.text('手机 QQ 扫码已取消', 'Scan canceled'),
+    subtitle:
+        errorDetail ??
+        appLanguage.value.text('本次扫码已停止，未建立登录状态。', 'No session created.'),
+    tone: AccountBadgeTone.neutral,
+    windowTip: appLanguage.value.text(
+      '不在后台继续等待；可重新扫码，或改用微信扫码 / 应用内扫码。',
+      'Scan again or use WeChat or in-app sign-in.',
+    ),
+  ),
+  _QqSignInPhase.failed => _QqSignInCopy(
+    badgeLabel: appLanguage.value.text(
+      '登录未完成 · 未登录',
+      'Incomplete · Signed out',
+    ),
+    badgeIcon: Icons.error_outline_rounded,
+    badgeTone: AccountBadgeTone.danger,
+    headline: appLanguage.value.text('手机 QQ 登录未完成', 'QQ sign-in incomplete'),
+    subtitle:
+        errorDetail ??
+        appLanguage.value.text(
+          '官方扫码未能完成，请重试。',
+          'Could not sign in. Try again.',
+        ),
+    tone: AccountBadgeTone.danger,
+    windowTip: appLanguage.value.text(
+      '可点「重试」重新打开官方扫码窗口，或改用微信扫码 / 应用内扫码。',
+      'Retry or use WeChat or in-app sign-in.',
+    ),
+  ),
+};
 
 _QqSignInCopy _profileFailure(String? detail) {
   final (headline, explanation) = switch (detail) {
-    '已返回 QQ 音乐，官网会话已失效' => ('QQ 音乐登录已失效', '请重新登录 QQ 音乐，确认手机和授权窗口使用同一个 QQ 账号。'),
+    '已返回 QQ 音乐，官网会话已失效' => (
+      appLanguage.value.text('QQ 音乐登录已失效', 'QQ Music session expired'),
+      appLanguage.value.text(
+        '请重新登录 QQ 音乐，确认手机和授权窗口使用同一个 QQ 账号。',
+        'Sign in again with the same QQ account on both devices.',
+      ),
+    ),
     '已返回 QQ 音乐，官网拒绝读取本人资料' => (
-      'QQ 音乐未允许读取账号资料',
-      '请先在 QQ 音乐确认账号状态和授权设置。当前无法读取个人曲库。',
+      appLanguage.value.text('QQ 音乐未允许读取账号资料', 'Profile access denied'),
+      appLanguage.value.text(
+        '请先在 QQ 音乐确认账号状态和授权设置。当前无法读取个人曲库。',
+        'Check your QQ Music account and permissions to access your library.',
+      ),
     ),
     '已返回 QQ 音乐，官网本人资料缺少核验字段' => (
-      'QQ 音乐账号资料不完整',
-      '官网返回的资料不足以确认账号归属。为避免显示其他人的收藏，已停止读取。',
+      appLanguage.value.text('QQ 音乐账号资料不完整', 'Incomplete profile'),
+      appLanguage.value.text(
+        '官网返回的资料不足以确认账号归属。为避免显示其他人的收藏，已停止读取。',
+        'Could not verify account ownership. Stopped loading to protect your data.',
+      ),
     ),
-    '已返回 QQ 音乐，官网本人资料接口未响应' => ('QQ 音乐未响应', '已自动重试，仍未收到账号资料。请检查网络连接，稍后再试。'),
+    '已返回 QQ 音乐，官网本人资料接口未响应' => (
+      appLanguage.value.text('QQ 音乐未响应', 'QQ Music did not respond'),
+      appLanguage.value.text(
+        '已自动重试，仍未收到账号资料。请检查网络连接，稍后再试。',
+        'Profile unavailable after retry. Check your connection.',
+      ),
+    ),
     '已返回 QQ 音乐，官网账号核验组件尚未就绪' ||
     '已返回 QQ 音乐，官网会话尚未就绪' ||
-    '已返回 QQ 音乐，官网本人资料尚未就绪' => ('QQ 音乐个人页尚未就绪', '已自动重试，仍无法核验账号。请稍后重新打开官方窗口。'),
-    _ => ('QQ 音乐账号核验未完成', detail ?? '本人资料加载超时，请重试。'),
+    '已返回 QQ 音乐，官网本人资料尚未就绪' => (
+      appLanguage.value.text('QQ 音乐个人页尚未就绪', 'QQ Music profile not ready'),
+      appLanguage.value.text(
+        '已自动重试，仍无法核验账号。请稍后重新打开官方窗口。',
+        'Could not verify your account. Reopen the browser later.',
+      ),
+    ),
+    _ => (
+      appLanguage.value.text('QQ 音乐账号核验未完成', 'Account verification incomplete'),
+      detail ??
+          appLanguage.value.text(
+            '本人资料加载超时，请重试。',
+            'Profile timed out. Try again.',
+          ),
+    ),
   };
   return _QqSignInCopy(
-    badgeLabel: '已返回 QQ 音乐 · 曲库未连接',
+    badgeLabel: appLanguage.value.text(
+      '已返回 QQ 音乐 · 曲库未连接',
+      'QQ Music · Library disconnected',
+    ),
     badgeIcon: Icons.account_circle_outlined,
     badgeTone: AccountBadgeTone.warm,
     headline: headline,
@@ -798,44 +942,44 @@ class _QqWindowVisualCard extends StatelessWidget {
       _QqSignInPhase.waiting => (
         p.accentSecondary,
         Icons.open_in_new_rounded,
-        '官方 QQ 互联窗口',
-        '手机 QQ 扫一扫 · 确认后自动返回',
+        tr(context, '官方 QQ 互联窗口', 'QQ Connect'),
+        tr(context, '手机 QQ 扫一扫 · 确认后自动返回', 'Scan with QQ to return'),
       ),
       _QqSignInPhase.succeeded => (
         brandTint,
         Icons.check_circle_rounded,
-        '已确认本人登录',
-        '正在展示昵称与曲库',
+        tr(context, '已确认本人登录', 'Account verified'),
+        tr(context, '正在展示昵称与曲库', 'Loading profile and library'),
       ),
       _QqSignInPhase.closed => (
         p.accentWarm,
         Icons.tab_unselected_rounded,
-        '窗口已关闭',
-        '已停止等待，未登录',
+        tr(context, '窗口已关闭', 'Window closed'),
+        tr(context, '已停止等待，未登录', 'Stopped · Signed out'),
       ),
       _QqSignInPhase.timeout => (
         p.accentWarm,
         Icons.timer_off_rounded,
-        '等待已超时',
-        '请重新打开官方窗口',
+        tr(context, '等待已超时', 'Timed out'),
+        tr(context, '请重新打开官方窗口', 'Reopen browser'),
       ),
       _QqSignInPhase.profileTimeout => (
         p.accentWarm,
         Icons.person_search_outlined,
         '已返回 QQ 音乐',
-        '未能核验本人资料',
+        tr(context, '未能核验本人资料', 'Could not verify profile'),
       ),
       _QqSignInPhase.cancelled => (
         p.muted,
         Icons.cancel_outlined,
-        '已取消等待',
-        '未建立登录会话',
+        tr(context, '已取消等待', 'Canceled'),
+        tr(context, '未建立登录会话', 'No session'),
       ),
       _QqSignInPhase.failed => (
         p.danger,
         Icons.error_outline_rounded,
-        '未能完成登录',
-        '可重试或切换其他方式',
+        tr(context, '未能完成登录', 'Sign-in failed'),
+        tr(context, '可重试或切换其他方式', 'Retry or choose another method'),
       ),
     };
 
@@ -1143,10 +1287,11 @@ class _QqSignInActionRow extends StatelessWidget {
     final isWaiting = phase == _QqSignInPhase.waiting;
     final isSucceeded = phase == _QqSignInPhase.succeeded;
     final retryLabel = switch (phase) {
-      _QqSignInPhase.closed || _QqSignInPhase.cancelled => '重新打开 QQ 扫码',
-      _QqSignInPhase.timeout => '重新扫码',
-      _QqSignInPhase.profileTimeout => '重开官方窗口',
-      _ => '重试',
+      _QqSignInPhase.closed ||
+      _QqSignInPhase.cancelled => tr(context, '重新打开 QQ 扫码', 'Reopen QQ'),
+      _QqSignInPhase.timeout => tr(context, '重新扫码', 'Scan again'),
+      _QqSignInPhase.profileTimeout => tr(context, '重开官方窗口', 'Reopen window'),
+      _ => tr(context, '重试', 'Retry'),
     };
 
     return Wrap(
@@ -1156,7 +1301,11 @@ class _QqSignInActionRow extends StatelessWidget {
       children: [
         if (isWaiting) ...[
           Tooltip(
-            message: '中止当前等待并重新打开官方扫码窗口，旧二维码将失效',
+            message: tr(
+              context,
+              '中止当前等待并重新打开官方扫码窗口，旧二维码将失效',
+              'Restart QQ sign-in and invalidate the previous code',
+            ),
             child: TactilePress(
               pressedScale: 0.96,
               child: OutlinedButton.icon(
@@ -1168,7 +1317,7 @@ class _QqSignInActionRow extends StatelessWidget {
                 ),
                 onPressed: onReopen,
                 icon: const Icon(Icons.refresh_rounded, size: 15),
-                label: const Text('重新扫码（旧码失效）'),
+                label: Text(tr(context, '重新扫码（旧码失效）', 'Get a new code')),
               ),
             ),
           ),
@@ -1184,7 +1333,7 @@ class _QqSignInActionRow extends StatelessWidget {
               ),
               onPressed: onDone,
               icon: const Icon(Icons.check_rounded, size: 16),
-              label: const Text('完成'),
+              label: Text(tr(context, '完成', 'Done')),
             ),
           ),
         ] else ...[
@@ -1213,7 +1362,7 @@ class _QqSignInActionRow extends StatelessWidget {
             ),
             onPressed: onSwitchWechat,
             icon: const Icon(Icons.qr_code_2_rounded, size: 15),
-            label: const Text('改用微信扫码'),
+            label: Text(tr(context, '改用微信扫码', 'Use WeChat')),
           ),
         if (!isSucceeded && showDirectOption)
           TextButton.icon(
@@ -1226,7 +1375,7 @@ class _QqSignInActionRow extends StatelessWidget {
             ),
             onPressed: onSwitchDirect,
             icon: const Icon(Icons.qr_code_scanner_rounded, size: 14.5),
-            label: const Text('应用内扫码'),
+            label: Text(tr(context, '应用内扫码', 'In-app QR')),
           ),
         if (!isSucceeded)
           TextButton(
@@ -1237,7 +1386,11 @@ class _QqSignInActionRow extends StatelessWidget {
               textStyle: primaryText,
             ),
             onPressed: onCancel,
-            child: Text(isWaiting ? '取消登录' : '关闭'),
+            child: Text(
+              isWaiting
+                  ? tr(context, '取消登录', 'Cancel sign-in')
+                  : tr(context, '关闭', 'Close'),
+            ),
           ),
       ],
     );
@@ -1279,16 +1432,31 @@ class QqWindowSignInSuccessBanner extends StatelessWidget {
     final extraPlaylists = playlistCount - previewPlaylists.length;
 
     final title = hasNickname
-        ? 'QQ 音乐已连接（官方 QQ 扫码）· $nickname'
-        : 'QQ 音乐已连接（官方 QQ 扫码）';
+        ? tr(
+            context,
+            'QQ 音乐已连接（官方 QQ 扫码）· $nickname',
+            'QQ Music connected · $nickname',
+          )
+        : tr(context, 'QQ 音乐已连接（官方 QQ 扫码）', 'QQ Music connected');
     final scopeSummary = [
-      if (playlistCount > 0) '$playlistCount 个歌单',
+      if (playlistCount > 0)
+        tr(context, '$playlistCount 个歌单', '$playlistCount playlists'),
       if (trackCount > 0)
-        snapshot.showsFavorites ? '$trackCount 首喜欢歌曲' : '$trackCount 首可见曲目',
+        snapshot.showsFavorites
+            ? tr(context, '$trackCount 首喜欢歌曲', '$trackCount liked songs')
+            : tr(context, '$trackCount 首可见曲目', '$trackCount visible tracks'),
     ].join(' · ');
     final detail = scopeSummary.isNotEmpty
-        ? '已自动读取 $scopeSummary。前往「我喜欢的」或「歌单」查看完整曲库。'
-        : '曲库已连接，前往「我喜欢的」或「歌单」查看。';
+        ? tr(
+            context,
+            '已自动读取 $scopeSummary。前往「我喜欢的」或「歌单」查看完整曲库。',
+            'Synced $scopeSummary. See Favorites or Playlists for more.',
+          )
+        : tr(
+            context,
+            '曲库已连接，前往「我喜欢的」或「歌单」查看。',
+            'Library connected. See Favorites or Playlists.',
+          );
 
     return AnimatedContainer(
       duration: Motion.duration(context, Motion.fast),
@@ -1334,8 +1502,12 @@ class QqWindowSignInSuccessBanner extends StatelessWidget {
                             height: 1.35,
                           ),
                         ),
-                        const AccountStatusPill(
-                          label: '官方 QQ 扫码 · 网页会话（非 API）',
+                        AccountStatusPill(
+                          label: tr(
+                            context,
+                            '官方 QQ 扫码 · 网页会话（非 API）',
+                            'QQ QR · Web session only',
+                          ),
                           tone: AccountBadgeTone.secondary,
                           icon: Icons.layers_outlined,
                           compact: true,
@@ -1356,7 +1528,7 @@ class QqWindowSignInSuccessBanner extends StatelessWidget {
               ),
               const SizedBox(width: 4),
               IconButton(
-                tooltip: '关闭提示',
+                tooltip: tr(context, '关闭提示', 'Dismiss'),
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints.tightFor(
@@ -1422,7 +1594,11 @@ class QqWindowSignInSuccessBanner extends StatelessWidget {
                   ),
                 if (extraPlaylists > 0)
                   Text(
-                    '等 $playlistCount 个歌单',
+                    tr(
+                      context,
+                      '等 $playlistCount 个歌单',
+                      '$playlistCount playlists',
+                    ),
                     style: TextStyle(fontSize: 11.4, color: p.muted),
                   ),
               ],
@@ -1448,7 +1624,7 @@ class QqWindowSignInSuccessBanner extends StatelessWidget {
                   ),
                   onPressed: onOpenFavorites,
                   icon: const Icon(Icons.favorite_outline_rounded, size: 14.5),
-                  label: const Text('打开我喜欢的'),
+                  label: Text(tr(context, '打开我喜欢的', 'Open favorites')),
                 ),
               if (onOpenPlaylists != null)
                 OutlinedButton.icon(
@@ -1465,7 +1641,7 @@ class QqWindowSignInSuccessBanner extends StatelessWidget {
                   ),
                   onPressed: onOpenPlaylists,
                   icon: const Icon(Icons.playlist_play_rounded, size: 15),
-                  label: const Text('打开歌单'),
+                  label: Text(tr(context, '打开歌单', 'Open playlists')),
                 ),
               OutlinedButton.icon(
                 key: const ValueKey('qq-banner-jump-library'),
@@ -1483,8 +1659,8 @@ class QqWindowSignInSuccessBanner extends StatelessWidget {
                 icon: const Icon(Icons.library_music_outlined, size: 14.5),
                 label: Text(
                   onOpenFavorites == null && onOpenPlaylists == null
-                      ? '查看我喜欢的与歌单'
-                      : '查看本轮网页曲库',
+                      ? tr(context, '查看我喜欢的与歌单', 'View favorites and playlists')
+                      : tr(context, '查看本轮网页曲库', 'View web library'),
                 ),
               ),
             ],

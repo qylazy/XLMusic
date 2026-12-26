@@ -42,6 +42,63 @@ List<String> _ids(
 ).map((p) => p.id).toList();
 
 void main() {
+  test(
+    'a recently heard platform work also excludes another service’s edition',
+    () {
+      final picks = recommendSense(
+        songs: const [
+          SenseSong(
+            id: 'cloud:a',
+            title: 'Night Drive (Live)',
+            artist: 'First',
+          ),
+          SenseSong(id: 'local:b', title: 'Night Drive', artist: 'Cover'),
+          SenseSong(
+            id: 'cloud:c',
+            title: 'Night Drive (Part II)',
+            artist: 'First',
+          ),
+        ],
+        events: const [],
+        intent: const SenseIntent(mode: SenseMode.discover),
+        excludedWorks: const {'Night Drive'},
+      );
+      expect(picks.single.id, 'cloud:c');
+    },
+  );
+  test(
+    'a single stated preference has one subject and an explicit direction',
+    () {
+      for (final (input, tag, less) in [
+        ('最近少听摇滚', '摇滚', true),
+        ('我不太喜欢说唱', '嘻哈', true),
+        ('以后想多听粤语歌', '粤语', false),
+        ('我喜欢轻快的音乐', '轻快', false),
+        ('prefer jazz', '爵士', false),
+        ('less rock', '摇滚', true),
+        ('喜欢不插电', '不插电', false),
+      ]) {
+        final result = sensePreference(input, allowArtist: true)!;
+        expect(result.tag, isTrue, reason: input);
+        expect(result.value, tag, reason: input);
+        expect(result.less, less, reason: input);
+      }
+      final artist = sensePreference('我不喜欢南岸乐队的歌', allowArtist: true)!;
+      expect(artist.tag, isFalse);
+      expect(artist.value, '南岸乐队');
+      expect(artist.less, isTrue);
+      for (final text in [
+        '不要现场版',
+        '不喜欢摇滚但喜欢电子',
+        '不是不喜欢流行',
+        '少听爵士，多听民谣',
+        '粤语或英语',
+      ]) {
+        expect(sensePreference(text, allowArtist: true), isNull, reason: text);
+      }
+      expect(sensePreference('爵士', requireVerb: true), isNull);
+    },
+  );
   test('reasons cite an actual related favorite, never a skipped song', () {
     const songs = [
       SenseSong(id: '1', title: '雨天', artist: '甲', favorite: true),
@@ -81,7 +138,8 @@ void main() {
     ).single;
     expect(pick.songWeight, 4 * snapshot.tracks['A']!);
     expect(pick.artistWeight, 3 * snapshot.artists.values.single);
-    expect(pick.tagWeight, 2 * snapshot.tags['爵士']!);
+    expect(snapshot.tags, isEmpty, reason: 'one work cannot establish a style');
+    expect(pick.tagWeight, 0);
     expect(stats.history, snapshot.matched);
     expect(stats.eligible, 1);
   });

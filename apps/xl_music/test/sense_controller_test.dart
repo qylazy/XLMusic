@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
+import 'package:xl_music/src/desktop_platform.dart';
 import 'package:xl_music/src/accounts.dart';
 import 'package:xl_music/src/ai/ai_connections.dart';
 import 'package:xl_music/src/cloud_library.dart';
@@ -66,11 +67,29 @@ final class _Output extends Fake implements PlaybackOutput {
 }
 
 final class _Platform extends Fake
-    implements QrAccountProvider, QrStreamProvider, QrSearchProvider {
+    implements
+        QrAccountProvider,
+        QrStreamProvider,
+        QrSearchProvider,
+        QrDailyProvider {
   final pages = <String?>[];
+  final feedOffsets = <int>[];
+  AccountPage Function(int offset)? feed;
+  @override
+  Future<AccountPage> daily(
+    String credential,
+    int offset,
+    int limit,
+    AccountOperation op,
+  ) async {
+    feedOffsets.add(offset);
+    return feed?.call(offset) ?? AccountPage([], null);
+  }
+
   final searches = <String>[];
   final offsets = <int>[];
   bool paged = false;
+  bool searchFails = false;
   String account = 'first';
   @override
   final methods = const {'app': 'App'};
@@ -117,6 +136,7 @@ final class _Platform extends Fake
     AccountOperation op,
   ) async {
     searches.add(query);
+    if (searchFails) throw TimeoutException('fixture search');
     if (paged) {
       offsets.add(offset);
       return AccountPage([
@@ -131,6 +151,7 @@ final class _Platform extends Fake
     }
     return AccountPage([
       if (query == '艾热 星球坠落') ...[
+        const AccountItem('500', '星球坠落', '艾热', versionUnavailable: true),
         const AccountItem('501', '星球坠落', '其他人'),
         const AccountItem('502', '星球坠落 (Live)', '艾热'),
         const AccountItem('503', '星球坠落 (伴奏)', '艾热'),
@@ -357,6 +378,7 @@ void main() {
             sense.pendingQuestion!,
             -1,
             written: '复核期间回答',
+            scope: LearningScope.permanent,
           );
         }
       },
@@ -366,7 +388,12 @@ void main() {
     await sense.configureInteractions(LearningFrequency.deep);
     await sense.budget.setLimit(SenseBudget.unlimited);
     sense.askNow();
-    await sense.answerLearning(sense.pendingQuestion!, -1, written: '原有回答');
+    await sense.answerLearning(
+      sense.pendingQuestion!,
+      -1,
+      written: '原有回答',
+      scope: LearningScope.permanent,
+    );
     final snapshot = sense.captureProfile();
     final sample = portraitSample([
       for (var i = 0; i < 1155; i++)
@@ -419,7 +446,12 @@ void main() {
     await connect();
     await sense.memory.setEnabled(true);
     sense.askNow();
-    await sense.answerLearning(sense.pendingQuestion!, -1, written: '原有回答');
+    await sense.answerLearning(
+      sense.pendingQuestion!,
+      -1,
+      written: '原有回答',
+      scope: LearningScope.permanent,
+    );
     var snapshot = sense.captureProfile();
     await sense.reviseAnswer(
       sense.interactions.current.first,
@@ -652,49 +684,60 @@ void main() {
     },
   );
 
-  test(
-    'a weekly observation needs distinct songs and ignores skips and favorites',
-    () async {
-      final now = DateTime.now();
-      final ids = library.tracks.map(senseTrackId).toList();
-      await File(p.join(dir.path, 'sense-memory.json')).writeAsString(
-        jsonEncode({
-          'version': 1,
-          'enabled': true,
-          'events': [
+  test('weekly prompts use deliberate tracks and ignore skips, favorites and unknown origins', () async {
+    final now = DateTime.now();
+    final ids = library.tracks.map(senseTrackId).toList();
+    await File(p.join(dir.path, 'sense-memory.json')).writeAsString(
+      jsonEncode({
+        'version': 1,
+        'enabled': true,
+        'events': [
+          [
+            ids[0],
+            now.subtract(const Duration(days: 8)).millisecondsSinceEpoch,
+            '',
+            1,
+            'aa',
+            'listen',
+          ],
+          for (final i in [0, 6, 12])
             [
-              ids[0],
-              now.subtract(const Duration(days: 8)).millisecondsSinceEpoch,
+              ids[i],
+              now.millisecondsSinceEpoch,
               '',
               1,
-              'aa',
+              'ab',
               'listen',
+              false,
+              45000,
+              false,
             ],
-            for (final i in [0, 6, 12])
-              [ids[i], now.millisecondsSinceEpoch, '', 1, 'ab', 'listen'],
-            [ids[0], now.millisecondsSinceEpoch, '', -2, 'ab', 'skip'],
-            [ids[6], now.millisecondsSinceEpoch, '', 6, 'ab', 'favorite'],
-          ],
-        }),
-      );
-      await useModel('{}');
-      final observation = sense.question!;
-      expect(observation.plays, 3);
-      expect(observation.tracks, 3);
-      expect(observation.previous, 1);
-      expect(sense.pulse.value, isNull);
-      await sense.answerTrend(observation, remember: false);
-      expect(sense.question, isNull);
-      expect(sense.journal.entries, isEmpty);
-      await sense.generate(template: const SenseIntent());
-      expect(sense.previewRun!.influenced, isNotEmpty);
-      await sense.memory.clear();
-      expect(sense.trends, isEmpty);
-      expect(sense.pulse.value, isNull);
-      await sense.generate(template: const SenseIntent());
-      expect(sense.previewRun!.influenced, isEmpty);
-    },
-  );
+          for (final i in [1, 7, 13, 7])
+            [ids[i], now.millisecondsSinceEpoch, '', 1, 'ab', 'listen'],
+          [ids[0], now.millisecondsSinceEpoch, '', -2, 'ab', 'skip'],
+          [ids[6], now.millisecondsSinceEpoch, '', 6, 'ab', 'favorite'],
+        ],
+      }),
+    );
+    await useModel('{}');
+    final observation = sense.question!;
+    expect(observation.plays, 3);
+    expect(observation.tracks, 3);
+    expect(observation.previous, 0);
+    expect(sense.trends.first.plays, 4);
+    expect(sense.trends.first.artist, isNot(observation.artist));
+    expect(sense.pulse.value, isNull);
+    await sense.answerTrend(observation, remember: false);
+    expect(sense.question, isNull);
+    expect(sense.journal.entries, isEmpty);
+    await sense.generate(template: const SenseIntent());
+    expect(sense.previewRun!.influenced, isNotEmpty);
+    await sense.memory.clear();
+    expect(sense.trends, isEmpty);
+    expect(sense.pulse.value, isNull);
+    await sense.generate(template: const SenseIntent());
+    expect(sense.previewRun!.influenced, isEmpty);
+  });
 
   test(
     'quick mixes send scoped music memory, honor mode and validate indices',
@@ -711,6 +754,9 @@ void main() {
               1,
               'ab',
               'listen',
+              false,
+              45000,
+              false,
             ],
           ],
         }),
@@ -775,7 +821,7 @@ void main() {
     expect(prompts.last, contains('补充不同作品'));
     expect(sense.previewRun!.tokens, 614);
     expect(sense.activity!.matchedCount, 2);
-  }, skip: !Platform.isMacOS);
+  }, skip: !hasDesktopWorkspace);
 
   test(
     'offline AI similarity accepts a different genre label without searching',
@@ -791,7 +837,7 @@ void main() {
       expect(platform.searches, isEmpty);
       expect(sense.results.single.row.title, '曲目 1');
     },
-    skip: !Platform.isMacOS,
+    skip: !hasDesktopWorkspace,
   );
 
   test(
@@ -831,10 +877,25 @@ void main() {
     expect(sense.pendingQuestion, same(q));
     sense.resumeQuestion();
     await sense.answerLearning(q, 0);
-    expect(sense.pendingQuestion!.options, contains('旋律抓耳'));
-    await sense.answerLearning(sense.pendingQuestion!, 1);
-    expect(sense.interactions.current.first.tag, '旋律抓耳');
+    expect(sense.pendingQuestion, isNull);
+    final first = sense.interactions.current.single;
+    expect(first.onlySong, isTrue);
+    expect(first.scope, LearningScope.permanent);
+    expect(
+      sense
+          .inspectionCatalog()
+          .songs()
+          .firstWhere((song) => song.id == first.votes.keys.single)
+          .trackOnly,
+      isTrue,
+    );
     await sense.answerLearning(q, 0);
+    expect(sense.interactions.current.length, 1);
+    sense.askNow();
+    expect(sense.pendingQuestion!.topic, LearningTopic.explore);
+    await sense.answerLearning(sense.pendingQuestion!, 1);
+    expect(sense.interactions.current.first.tag, '轻快');
+    expect(sense.interactions.current.first.scope, LearningScope.week);
     expect(sense.interactions.current.length, 2);
     sense.askNow();
     await sense.answerLearning(
@@ -880,7 +941,6 @@ void main() {
   }
 
   Future<void> settleInteraction() async {
-    await seedListenedTrack();
     for (var i = 0; i < 300 && sense.askingAI; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
@@ -890,12 +950,13 @@ void main() {
   test('AI interactions use recent answers and the actual favorite, record only chosen tags', () async {
     await seedListenedTrack();
     final prompts = await useModel(
-      '{"question":"《曲目 0》里哪种声音让你记住了它？","options":[{"text":"喜欢爵士小号","tag":"爵士","less":false},{"text":"只是喜欢歌词"}]}',
+      '{"question":"《曲目 0》里你更喜欢小号还是歌词？","options":[{"text":"喜欢爵士小号","tag":"爵士","less":false},{"text":"只是喜欢歌词"}]}',
     );
     await sense.memory.setEnabled(true);
     await sense.configureInteractions(LearningFrequency.deep);
-    sense.askNow();
-    await sense.answerLearning(sense.pendingQuestion!, -1, written: '上次很喜欢爵士');
+    sense.interactions.answers.add(
+      LearningAnswer('上次很喜欢爵士', LearningScope.permanent),
+    );
     expect(prompts, isEmpty);
     await sense.setAiInteractions(senseTarget(sense.ai!));
     await store.toggleFavorite(library.tracks.first);
@@ -917,6 +978,178 @@ void main() {
     sense.askNow();
     expect(sense.pendingQuestion!.generated, isFalse);
     expect(prompts, hasLength(1));
+  });
+
+  test(
+    'anchored AI prompts honor local scope and avoid requesting another vote',
+    () async {
+      await seedListenedTrack();
+      final prompts = await useModel(
+        '{"focus":"replay","question":"《曲目 0》值得再听一遍吗？","scope":"permanent"}',
+        retryReply: '{"skip":true}',
+      );
+      await sense.setAiInteractions(senseTarget(sense.ai!));
+      sense.askNow();
+      await settleInteraction();
+      expect(prompts.single, contains('"choices"'));
+      final prompt = sense.pendingQuestion!;
+      expect(prompt.generated, isTrue);
+      expect(prompt.options, contains('最近先少听'));
+      await sense.answerLearning(prompt, prompt.options.indexOf('最近先少听'));
+      final answer = sense.interactions.current.single;
+      expect(answer.scope, LearningScope.week);
+      expect(answer.votes.values.single, -1);
+      expect(sense.profileAnswers, isEmpty);
+      expect(sense.pendingQuestion, isNull);
+      sense.askNow();
+      await settleInteraction();
+      expect(prompts, hasLength(1));
+      final cold = sense.pendingQuestion!;
+      expect(cold.generated, isFalse);
+      expect(cold.topic, LearningTopic.explore);
+      expect(cold.songs, isEmpty);
+      expect(sense.interactions.current.single, same(answer));
+      await sense.answerLearning(cold, 0);
+      sense.askNow();
+      expect(sense.pendingQuestion!.text, isNot(cold.text));
+      expect(prompts, hasLength(1));
+    },
+  );
+
+  test('AI can skip a redundant follow-up without replacing a recommendation notice', () async {
+    await seedListenedTrack();
+    final prompts = await useModel('{"skip":true}');
+    await sense.setAiInteractions(senseTarget(sense.ai!));
+    sense.askNow();
+    await settleInteraction();
+    final q = sense.pendingQuestion!;
+    expect(q.topic, LearningTopic.explore);
+    await sense.answerLearning(q, 0);
+    final before = sense.notice;
+    final status = await sense.askFollowUp(
+      senseTarget(sense.ai!),
+      sense.interactions.current.single,
+    );
+    expect(status, contains('先不追问'));
+    expect(sense.pendingQuestion, isNull);
+    expect(sense.notice, before);
+    expect(prompts, hasLength(2));
+  });
+
+  test(
+    'difficult AI prompts and hidden labels do not become preferences',
+    () async {
+      await seedListenedTrack();
+      await useModel(
+        '{"focus":"replay","question":"请分析《曲目 0》的和弦再回答愿不愿再听？"}',
+        retryReply: '{"question":"《曲目 0》让你放松吗？","options":[{"text":"有一点","tag":"摇滚","less":true},"没有"]}',
+      );
+      await sense.setAiInteractions(senseTarget(sense.ai!));
+      sense.askNow();
+      await settleInteraction();
+      expect(sense.pendingQuestion!.generated, isFalse);
+      expect(sense.pendingQuestion!.text, isNot(contains('和弦')));
+      sense.dismissQuestion();
+      sense.askNow();
+      await settleInteraction();
+      expect(sense.pendingQuestion!.generated, isTrue);
+      await sense.answerLearning(sense.pendingQuestion!, 0);
+      expect(sense.interactions.current.single.tag, isEmpty);
+      expect(sense.interactions.current.single.less, isFalse);
+    },
+  );
+
+  test(
+    'only heard tracks in the same listening session can be compared',
+    () async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await File(p.join(dir.path, 'sense-memory.json')).writeAsString(
+        jsonEncode({
+          'version': 1,
+          'enabled': true,
+          'events': [
+            for (var i = 0; i < 3; i++)
+              [
+                senseTrackId(library.tracks[i]),
+                now - 1000 + i,
+                '',
+                2,
+                i == 0 ? 'aa' : 'ab',
+                'completed',
+                false,
+                180000,
+                false,
+              ],
+          ],
+        }),
+      );
+      sense.dispose();
+      cloud.dispose();
+      await startSense();
+      await deck.open([library.tracks[5]], 0);
+      sense.askNow();
+      final q = sense.pendingQuestion!;
+      expect(q.topic, LearningTopic.compare);
+      expect(q.options.take(2), ['曲目 2', '曲目 1']);
+      await sense.answerLearning(q, 1);
+      expect(sense.interactions.current.single.votes, {
+        senseTrackId(library.tracks[1]): 1,
+      });
+      expect(sense.interactions.current.single.scope, LearningScope.week);
+      expect(sense.pendingQuestion, isNull);
+    },
+  );
+
+  test('a mixed statement never becomes an arbitrary label and only the latest answer wins', () async {
+    await sense.memory.setEnabled(true);
+    Future<void> say(String text) async {
+      sense.askNow();
+      await sense.answerLearning(
+        sense.pendingQuestion!,
+        -1,
+        written: text,
+        scope: LearningScope.permanent,
+      );
+    }
+
+    await say('喜欢爵士，但不喜欢电子');
+    expect(sense.interactions.current.single.tag, isEmpty);
+    await say('我不喜欢歌手 0 的歌');
+    expect(sense.interactions.current.first.artist, '歌手 0');
+    expect(sense.interactions.current.first.less, isTrue);
+    await sense.forgetAnswer(sense.interactions.current.first);
+    await say('喜欢爵士');
+    final earlier = sense.interactions.current.first;
+    await say('不喜欢爵士');
+    final latest = sense.interactions.current.first;
+    expect(sense.activeAnswers, isNot(contains(earlier)));
+    expect(sense.activeAnswers, contains(latest));
+    expect(latest.tag, '爵士');
+    expect(latest.less, isTrue);
+    expect(
+      sense.profileAnswers.where((a) => a.containsKey('tags')).single['less'],
+      isTrue,
+    );
+    await sense.forgetAnswer(latest);
+    expect(sense.activeAnswers, contains(earlier));
+    expect(
+      sense.profileAnswers.where((a) => a.containsKey('tags')).single['less'],
+      isNull,
+    );
+    await sense.book.remember(
+      const SenseIntent(excludedTags: ['爵士'], scene: '专注'),
+    );
+    expect(sense.activeAnswers, contains(earlier));
+    await sense.book.remember(const SenseIntent(excludedTags: ['爵士']));
+    expect(sense.excludedAnswer(earlier), isTrue);
+    expect(sense.activeAnswers, isNot(contains(earlier)));
+    expect(sense.profileAnswers.where((a) => a.containsKey('tags')), isEmpty);
+    await sense.book.forgetRule(sense.book.rules.last);
+    expect(sense.activeAnswers, contains(earlier));
+    await sense.journal.confirm([
+      const TasteNote('爵士', locked: true, less: true, tag: true),
+    ]);
+    expect(sense.activeAnswers, isNot(contains(earlier)));
   });
 
   test('AI interactions fall back locally on malformed answers', () async {
@@ -1008,7 +1241,11 @@ void main() {
       expect(q.generated, isFalse);
       expect(q.text, contains('曲目 0'));
       expect(q.options, isNot(contains('再来首周深')));
-      await sense.answerLearning(q, 0);
+      if (i == 0) {
+        sense.dismissQuestion();
+      } else {
+        await sense.answerLearning(q, 0);
+      }
       expect(deck.tracks, queue);
       expect(deck.index, 0);
     }
@@ -1053,7 +1290,7 @@ void main() {
     expect(sense.showingDaily, isTrue, reason: sense.notice);
     expect(prompts.last, contains('想探索爵士小号'));
     expect(prompts.last, isNot(contains('偏爱老式合成器')));
-  }, skip: !Platform.isMacOS);
+  }, skip: !hasDesktopWorkspace);
 
   test('interactive song vote changes only that song, not the artist', () {
     const songs = [
@@ -1119,7 +1356,7 @@ void main() {
     await sense.generate(automatic: true);
     expect(sense.showingDaily, isTrue);
     expect(calls, 2);
-    if (Platform.isMacOS) {
+    if (hasDesktopWorkspace) {
       // Simulate the grant written by a previous build before the model loaded.
       sense.daily.recipient = sha256
           .convert(
@@ -1135,6 +1372,249 @@ void main() {
       expect(sense.daily.attempt, isEmpty);
     }
   });
+
+  test(
+    'only opted-in deliberate platform choices reach the AI after restart',
+    () async {
+      final today = DateTime.now().toIso8601String().substring(0, 10);
+      await File(p.join(dir.path, 'sense-memory.json')).writeAsString(
+        jsonEncode({
+          'version': 1,
+          'enabled': true,
+          'platformLearning': true,
+          'events': [],
+          'totals': [
+            [today, '最近主动听过', '上午', 'chosen', 1],
+            [today, '最近主动听过', '通勤', 'chosen', 1],
+            [today, '早期被动收听', '通勤', 'completed', 12],
+            [today, '已屏蔽歌手', '通勤', 'chosen', 1],
+            [today, '已移除歌手', '通勤', 'chosen', 1],
+          ],
+        }),
+      );
+      final prompts = await useModel('{"order":[0,1,2]}');
+      await sense.budget.setLimit(SenseBudget.unlimited);
+      await sense.journal.confirm([], portrait: '已确认');
+      const suppressed = TasteNote('已移除歌手', locked: true);
+      await sense.journal.edit(null, suppressed);
+      await sense.journal.edit(suppressed, null);
+      await sense.book.remember(const SenseIntent(excludedArtist: '已屏蔽歌手'));
+      await sense.configureDaily(true, 10);
+      await sense.generate(automatic: true);
+      expect(prompts.last, contains('最近主动听过 · 1天'));
+      expect(prompts.last, isNot(contains('早期被动收听')));
+      expect(prompts.last, isNot(contains('已屏蔽歌手')));
+      expect(prompts.last, isNot(contains('已移除歌手')));
+      expect(sense.journal.entries, isEmpty);
+      expect(sense.progress.days, 1);
+      expect(sense.progress.distinct, 0);
+      expect(sense.progress.ms, 0);
+      await sense.memory.setPlatformLearning(false);
+      expect(sense.progress.days, 0);
+      await sense.refreshDailyMix();
+      expect(prompts, hasLength(2));
+      expect(prompts.last, isNot(contains('最近主动听过')));
+    },
+  );
+
+  test(
+    'daily reaches beyond a familiar feed page and refreshes on demand',
+    () async {
+      library.tracks.addAll([for (var i = 18; i < 157; i++) song(i)]);
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      await File(p.join(dir.path, 'sense-memory.json')).writeAsString(
+        jsonEncode({
+          'version': 1,
+          'enabled': true,
+          'events': [
+            for (final track in library.tracks.take(128))
+              [
+                senseTrackId(track),
+                timestamp,
+                '',
+                2,
+                'ab',
+                'completed',
+                false,
+                170000,
+                true,
+              ],
+          ],
+        }),
+      );
+      final prompts = await useModel('{"order":[0,1,2]}');
+      await connect();
+      await sense.budget.setLimit(SenseBudget.unlimited);
+      await sense.journal.confirm([], portrait: '已确认');
+      await sense.configureDaily(true, 30);
+      var edition = 0;
+      platform.feed = (offset) => AccountPage(
+        [
+          for (var i = 0; i < 15; i++)
+            AccountItem(
+              '${100 + offset + i}',
+              offset == 0 ? '曲目 $i' : '平台新作 $edition $i',
+              '平台歌手 $i',
+              durationMs: 180000,
+            ),
+        ],
+        offset == 0 ? 15 : null,
+        personalized: true,
+      );
+      await sense.generate(automatic: true);
+      expect(sense.showingDaily, isTrue, reason: sense.notice);
+      expect(platform.feedOffsets, [0, 15]);
+      expect(sense.daily.sources?.received, 30);
+      expect(sense.daily.sources?.eligible, 15);
+      expect(sense.daily.sources?.sent, 15);
+      final saved = DailySettings(dir);
+      await saved.load();
+      expect(saved.sources?.toJson(), sense.daily.sources?.toJson());
+      expect(sense.results, hasLength(30));
+      expect(
+        sense.results.where((e) => e.row is CloudMusicRow).length,
+        greaterThanOrEqualTo(10),
+      );
+      expect(sense.results.any((e) => e.row.title == '曲目 0'), isFalse);
+      expect(prompts.last, contains('平台新作 0'));
+      final first = sense.results.map((e) => e.id).toList();
+      await sense.generate(automatic: true);
+      expect(sense.results.map((e) => e.id), first);
+      expect(platform.feedOffsets, [0, 15]);
+      expect(prompts, hasLength(1));
+      edition++;
+      await sense.refreshDailyMix();
+      expect(platform.feedOffsets, [0, 15, 0, 15]);
+      expect(prompts.last, contains('平台新作 1'));
+      expect(prompts.last, isNot(contains('平台新作 0')));
+      expect(platform.searches, isEmpty);
+    },
+  );
+
+  test(
+    'daily supplements require a separate grant and reuse one AI reply',
+    () async {
+      final prompts = await useModel(
+        '{"order":[0,1],"more":[["星球坠落","艾热","旋律"],'
+        '["星球坠落","错误歌手","重复"],["目不转睛","王以太","律动"],'
+        '["https://invalid","艺人","无效"],["曲目 0","歌手 0","听过"]]}',
+      );
+      await connect();
+      await sense.memory.setEnabled(true);
+      await sense.memory.setAlwaysAllowSearch(true);
+      await sense.budget.setLimit(SenseBudget.unlimited);
+      await sense.journal.confirm([], portrait: '已确认');
+      await sense.configureDaily(true, 10);
+      await sense.generate(automatic: true);
+      expect(platform.searches, isEmpty);
+      expect(prompts, hasLength(1));
+      expect(prompts.last, isNot(contains('"more"')));
+      expect(sense.results.every((e) => e.row is LocalMusicRow), isTrue);
+      await sense.setDailySearch(true);
+      await sense.refreshDailyMix();
+      expect(prompts, hasLength(2));
+      expect(prompts.last, contains('"more"'));
+      expect(platform.searches, ['艾热 星球坠落', '王以太 目不转睛']);
+      expect(sense.results, hasLength(10));
+      expect(
+        sense.results
+            .map((e) => e.row)
+            .whereType<CloudMusicRow>()
+            .map((r) => r.item.id),
+        unorderedEquals(['504', '505']),
+      );
+      expect(sense.daily.sources?.verified, 2);
+      expect(sense.daily.sources?.searched, 2);
+      expect(sense.results[2].row, isA<CloudMusicRow>());
+      expect(sense.results[5].row, isA<CloudMusicRow>());
+      final ordered = sense.results.map((r) => r.id).toList();
+      await sense.generate(automatic: true);
+      expect(sense.results.map((r) => r.id), ordered);
+      expect(platform.searches, hasLength(2));
+      expect(prompts, hasLength(2));
+      await sense.setDailySearch(false);
+      await sense.refreshDailyMix();
+      expect(prompts, hasLength(3));
+      expect(platform.searches, hasLength(2));
+    },
+  );
+
+  test(
+    'empty library still gets verified daily picks with explicit consent',
+    () async {
+      final prompts = await useModel(
+        '{"order":[],"more":[["目不转睛","王以太","律动"]]}',
+      );
+      await connect();
+      library.tracks.clear();
+      await store.refresh();
+      await sense.memory.setEnabled(true);
+      await sense.budget.setLimit(SenseBudget.unlimited);
+      await sense.journal.confirm([], portrait: '已确认');
+      await sense.configureDaily(true, 10, searchMissing: true);
+      await sense.generate(automatic: true);
+      expect(sense.showingDaily, isTrue, reason: sense.notice);
+      expect(prompts, hasLength(1));
+      expect(sense.results.single.row.title, '目不转睛');
+      expect(sense.daily.sources?.total, 0);
+      expect(sense.daily.sources?.verified, 1);
+    },
+  );
+
+  test(
+    'daily distinguishes failed searches from no matches and keeps a good mix',
+    () async {
+      await useModel('{"order":[0],"more":[["目不转睛","王以太","律动"]]}');
+      await connect();
+      await sense.memory.setEnabled(true);
+      await sense.budget.setLimit(SenseBudget.unlimited);
+      await sense.journal.confirm([], portrait: '已确认');
+      await sense.configureDaily(true, 10, searchMissing: true);
+      platform.searchFails = true;
+      await sense.generate(automatic: true);
+      expect(sense.showingDaily, isTrue, reason: sense.notice);
+      expect(sense.daily.sources?.searched, 1);
+      expect(sense.daily.sources?.unanswered, 1);
+      expect(sense.daily.sources?.verified, 0);
+      final saved = DailySettings(dir);
+      await saved.load();
+      expect(saved.sources?.unanswered, 1);
+      platform.searchFails = false;
+      await sense.refreshDailyMix();
+      expect(sense.daily.sources?.verified, 1);
+      expect(sense.daily.sources?.unanswered, 0);
+      final mixed = List.of(sense.daily.ids);
+      expect(mixed.where((id) => id.startsWith('cloud:')), hasLength(1));
+      platform.searchFails = true;
+      await sense.refreshDailyMix();
+      expect(sense.dailyFailed, isTrue);
+      expect(sense.showingDaily, isTrue);
+      expect(sense.results.map((r) => r.id), mixed);
+      expect(sense.daily.sources?.verified, 1);
+      expect(sense.notice, contains('已保留今日歌单'));
+    },
+  );
+
+  test(
+    'online discovery asks for works and verifies the exact artist and version',
+    () async {
+      final prompts = await useModel('{"songs":[["星球坠落","艾热","旋律说唱"]]}');
+      await connect();
+      await sense.memory.setEnabled(true);
+      await sense.journal.confirm([], portrait: '清亮人声');
+      await sense.generate(
+        template: const SenseIntent(mode: SenseMode.discover),
+        mixTarget: senseTarget(sense.ai!),
+        limit: 1,
+        search: (terms, _) async => true,
+      );
+      expect(sense.activity?.discoverShortcut, isTrue);
+      expect(prompts.single, contains('清亮人声'));
+      expect(prompts.single, contains('发现没听过的歌'));
+      expect(platform.searches, ['艾热 星球坠落']);
+      expect((sense.results.single.row as CloudMusicRow).item.id, '504');
+    },
+  );
 
   test('daily changes only once on the next local day', () async {
     final prompts = await useModel('{"order":[1,0]}');
@@ -1186,28 +1666,59 @@ void main() {
     expect(sense.results.map((r) => (r.id, r.reason)), original);
   });
 
-  test('legacy daily IDs recover saved tracks and summarize unknown titles', () async {
-    final prompts = await useModel('{"order":[1,0]}');
-    await connect();
+  test('today cache respects new exclusions without another model call or a fake missing file', () async {
+    final prompts = await useModel('{"order":[0,1,2]}');
     await sense.memory.setEnabled(true);
     await sense.budget.setLimit(SenseBudget.unlimited);
     await sense.journal.confirm([], portrait: '已确认');
     await sense.configureDaily(true, 10);
     await sense.generate(automatic: true);
-    const row = CloudMusicRow((
-      platform: AccountPlatform.qq,
-      web: false,
-    ), AccountItem('991', '找回的歌', '歌手'));
-    final id = senseCloudId(row, player.historyAccount(row.source)!);
-    await sense.book.saveMix('已保存', [MixRef.fromRow(id, row)]);
-    sense.daily.ids = [id, 'local:unknown1', 'local:unknown2'];
-    sense.daily.refs = {};
+    final original = sense.results;
+    expect(original, hasLength(10));
+    final excluded = original.first.row.artist;
+    final remaining = original
+        .where((r) => r.row.artist != excluded)
+        .map((r) => r.id)
+        .toList();
+    expect(remaining, isNotEmpty);
+    await sense.book.remember(SenseIntent(excludedArtist: excluded));
     await sense.generate(automatic: true);
-    expect(sense.results.single.row.title, '找回的歌');
-    expect(sense.daily.refs[id]?.remote, '991');
-    expect(sense.missingSummary, '今日推荐已恢复 1 首，另有 2 首未能恢复');
+    expect(sense.showingDaily, isTrue);
+    expect(sense.results.map((r) => r.id), remaining);
+    expect(sense.notice, contains('排除条件'));
+    expect(sense.missing, isEmpty);
+    expect(prompts, hasLength(1));
+    await sense.book.forgetRule(sense.book.rules.single);
+    await sense.generate(automatic: true);
+    expect(sense.results.map((r) => r.id), original.map((r) => r.id));
     expect(prompts, hasLength(1));
   });
+
+  test(
+    'legacy daily IDs recover saved tracks and summarize unknown titles',
+    () async {
+      final prompts = await useModel('{"order":[1,0]}');
+      await connect();
+      await sense.memory.setEnabled(true);
+      await sense.budget.setLimit(SenseBudget.unlimited);
+      await sense.journal.confirm([], portrait: '已确认');
+      await sense.configureDaily(true, 10);
+      await sense.generate(automatic: true);
+      const row = CloudMusicRow((
+        platform: AccountPlatform.qq,
+        web: false,
+      ), AccountItem('991', '找回的歌', '歌手'));
+      final id = senseCloudId(row, player.historyAccount(row.source)!);
+      await sense.book.saveMix('已保存', [MixRef.fromRow(id, row)]);
+      sense.daily.ids = [id, 'local:unknown1', 'local:unknown2'];
+      sense.daily.refs = {};
+      await sense.generate(automatic: true);
+      expect(sense.results.single.row.title, '找回的歌');
+      expect(sense.daily.refs[id]?.remote, '991');
+      expect(sense.missingSummary, '今日推荐已恢复 1 首，另有 2 首未能恢复');
+      expect(prompts, hasLength(1));
+    },
+  );
 
   test('daily restores platform tracks without a feed and never fills unavailable slots', () async {
     final prompts = await useModel('{"order":[1,0]}');
@@ -1260,7 +1771,7 @@ void main() {
     expect(sense.results, hasLength(10));
     expect(
       prompts.single,
-      Platform.isMacOS ? contains('已确认') : isNot(contains('歌手 0')),
+      hasDesktopWorkspace ? contains('已确认') : isNot(contains('歌手 0')),
     );
     expect(prompts.single, isNot(contains(dir.path)));
     expect(deck.current, isNull);
@@ -1308,7 +1819,17 @@ void main() {
           'version': 1,
           'enabled': true,
           'events': [
-            [id, DateTime.now().millisecondsSinceEpoch, '', 1, 'ab', 'listen'],
+            [
+              id,
+              DateTime.now().millisecondsSinceEpoch,
+              '',
+              1,
+              'ab',
+              'listen',
+              false,
+              45000,
+              false,
+            ],
             [
               id,
               DateTime.now().millisecondsSinceEpoch,
@@ -1367,7 +1888,7 @@ void main() {
       expect(prompts, hasLength(3));
       expect(sense.results, isNotEmpty);
     },
-    skip: !Platform.isMacOS,
+    skip: !hasDesktopWorkspace,
   );
 
   test('legacy daily consent stays local until confirmed', () async {
@@ -1386,7 +1907,7 @@ void main() {
     await sense.generate(automatic: true);
     expect(prompts.single, contains('喜欢打击乐'));
     expect(sense.needsDailyConsent, isFalse);
-  }, skip: !Platform.isMacOS);
+  }, skip: !hasDesktopWorkspace);
 
   test('low allowance keeps room for a manual request', () async {
     final prompts = await useModel('{"tags":["爵士"]}');
@@ -1455,6 +1976,15 @@ void main() {
     expect(p.days, 5);
     expect(p.fraction, 1);
     expect(ListeningProgress([], 10, 20).fraction, lessThan(1));
+    final combined = ListeningProgress(
+      events,
+      0,
+      0,
+      platformDates: {'2026-01-05', '2026-01-06', '2026-01-07'},
+    );
+    expect(combined.days, 7);
+    expect(combined.ms, p.ms);
+    expect(combined.distinct, p.distinct);
   });
 
   test('an explicit AI request sends just the intent, templates and budget fallback stay local', () async {
@@ -1537,7 +2067,7 @@ void main() {
       );
       expect(platform.searches, ['艾热 星球坠落', '甲 找不到', '王以太 目不转睛']);
     },
-    skip: !Platform.isMacOS,
+    skip: !hasDesktopWorkspace,
   );
 
   test(
@@ -1557,7 +2087,7 @@ void main() {
       expect(sense.previewRun!.tokens, 307);
       expect(sense.notice, contains('本地选歌'));
     },
-    skip: !Platform.isMacOS,
+    skip: !hasDesktopWorkspace,
   );
 
   test(
@@ -1587,7 +2117,7 @@ void main() {
       expect(platform.offsets, [0]);
       expect(sense.results, hasLength(7));
     },
-    skip: !Platform.isMacOS,
+    skip: !hasDesktopWorkspace,
   );
 
   test('unknown names can leave the playlists only by approved catalog search; remix reuses verified results', () async {
@@ -1604,7 +2134,7 @@ void main() {
       },
     );
     expect(platform.searches, ['薛之谦']);
-    if (Platform.isMacOS) expect(sense.notice, contains('找到 8 首'));
+    if (hasDesktopWorkspace) expect(sense.notice, contains('找到 8 首'));
     expect(sense.results, hasLength(8));
     expect(
       sense.results.every(
@@ -1651,7 +2181,7 @@ void main() {
     expect(sense.results, hasLength(9), reason: sense.notice);
     expect(sense.results.map((p) => p.row.artist).toSet(), {'薛之谦', '林宥嘉'});
     expect(describeIntent(sense.intent), contains('参考薛之谦的风格'));
-    if (Platform.isMacOS) {
+    if (hasDesktopWorkspace) {
       expect(sense.notice, contains('找到 9 首'));
     } else {
       expect(sense.notice, isNull);

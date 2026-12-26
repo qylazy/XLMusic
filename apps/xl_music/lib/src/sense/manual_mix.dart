@@ -17,15 +17,16 @@ extension _ManualMix on SenseController {
         hasModel &&
         senseTarget(ai!) == target &&
         budget.enabled &&
-        portraitGuard == guard &&
+        _mixGuard == guard &&
         (run.intent.mode != SenseMode.similar || deck.current == anchor);
     if (!valid()) throw AiException.cancelled;
     final songs = {for (final song in catalog.songs()) song.id: song};
     final plays = <String, int>{};
     final recent = <SenseEvent>[];
     if (learning) {
-      for (final e in memory.events) {
-        if (e.weight <= 0 ||
+      for (final e in preferenceEvents(memory.events, DateTime.now())) {
+        if ((!e.direct && run.intent.mode != SenseMode.resume) ||
+            e.weight <= 0 ||
             !songs.containsKey(e.id) ||
             (e.reason != 'listen' && e.reason != 'completed')) {
           continue;
@@ -62,7 +63,7 @@ extension _ManualMix on SenseController {
             : _answerContext.take(2).toList(),
       if (digest.profile.isNotEmpty) '曲库提炼': digest.profile,
       '画像': clean(
-        journal.portrait,
+        journal.currentSummary,
         budget.limit == SenseBudget.unlimited ? 1400 : 320,
       ),
       '偏好': [
@@ -132,6 +133,9 @@ extension _ManualMix on SenseController {
         .toSet();
     if (indices.isEmpty) throw const FormatException();
     indices.addAll(Iterable.generate(rows.length));
-    return [for (final i in indices.take(count)) picks[i]];
+    return run
+        .respectChoices([for (final i in indices) picks[i]])
+        .take(count)
+        .toList();
   }
 }

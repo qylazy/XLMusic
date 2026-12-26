@@ -180,6 +180,15 @@ class FavoriteGlyph extends StatelessWidget {
       ),
       curve: selected ? Curves.easeOutCubic : Motion.easeOut,
       builder: (context, value, _) {
+        if (value == 0 || value == 1 || reduced) {
+          return Icon(
+            (reduced ? selected : value == 1)
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            size: size,
+            color: color,
+          );
+        }
         final fillLevel = selected
             ? (value * 1.45).clamp(0.0, 1.0)
             : value.clamp(0.0, 1.0);
@@ -1084,7 +1093,7 @@ void message(BuildContext context, Object text, {VoidCallback? onRetry}) {
         action: onRetry == null
             ? null
             : SnackBarAction(
-                label: '重试',
+                label: tr(context, '重试', 'Retry'),
                 textColor: context.palette.accentInk,
                 onPressed: onRetry,
               ),
@@ -1350,3 +1359,11 @@ class _SleevePrint extends CustomPainter {
 
 // Use one contour for the image, its placeholder and the sleeve shadow.
 BorderRadius albumCoverRadius(double side) => BorderRadius.circular(side * .2);
+
+double pageSidePadding(double width) => width >= 1360
+    ? 32
+    : width >= 800
+    ? 24
+    : width < 360
+    ? 10
+    : 16;

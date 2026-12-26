@@ -30,6 +30,7 @@ void main() {
     int age,
     int j, {
     String reason = 'completed',
+    bool automatic = false,
     int hour = 22,
   }) => SenseEvent(
     id: 'local:$i',
@@ -38,6 +39,7 @@ void main() {
     weight: 1,
     session: 's$j',
     reason: reason,
+    automatic: automatic,
   );
   final songs = [
     song(1),
@@ -101,7 +103,7 @@ void main() {
           for (int i = 0; i < 500; i++) song(i, favorite: false),
           song(1, source: 'cloud', favorite: false, playlist: true),
         ],
-        List.generate(60, (i) => play(i, i, i)),
+        List.generate(60, (i) => play(i, i, i, automatic: true)),
         platform: true,
         now: clock,
       ).cards,
@@ -407,6 +409,56 @@ void main() {
     },
   );
 
+  test('bad or repeated optional questions are hidden without losing valid findings', () {
+    final sample = portraitSample(songs, null);
+    final r = portraitRequest(
+      skill,
+      sample,
+      english: false,
+      available: 6000,
+      named: true,
+    );
+    MusicPortrait parse(String q, List<String> options) => parsePortrait(
+      jsonEncode({
+        ...jsonDecode(answer(r)) as Map,
+        'question': q,
+        'choices': options,
+      }),
+      r,
+    );
+    const valid = '你平时也喜欢安静的歌吗？';
+    const options = ['平时也喜欢', '只是最近喜欢'];
+    for (final pair in [
+      ('请分析你最喜欢的和弦？', options),
+      ('下一首给你放什么？', options),
+      ('喜欢什么？为什么？', options),
+      (valid, ['喜欢', '喜欢！']),
+      (valid, ['喜欢', '分析主歌的混音']),
+      (valid, ['是']),
+      (valid, ['是', '否', '好', '一般']),
+    ]) {
+      final p = parse(pair.$1, pair.$2);
+      expect(p.question, isNull);
+      expect(p.choices, isEmpty);
+      expect(p.evidence, isNotEmpty);
+    }
+    final first = parse(valid, options);
+    expect(first.choices, options);
+    final next = r.followUp(first, {'answer': options.first});
+    final second = parsePortrait(
+      jsonEncode({
+        'status': 'draft',
+        'summary': '你喜欢安静的音乐',
+        'next': '轻松的歌',
+        'question': valid.replaceAll('？', '?'),
+        'choices': options,
+      }),
+      next,
+    );
+    expect(second.question, isNull);
+    expect(second.choices, isEmpty);
+    expect(second.notes, first.notes);
+  });
   test('all 157 favorites are sent only for the initial analysis', () {
     final sample = portraitSample(
       [

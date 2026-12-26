@@ -222,7 +222,7 @@ void main() {
         // Switch to 歌词源 (official service).
         await _tapVisible(tester, find.text('歌词源'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('官方服务 · 公开歌词接口'), findsOneWidget);
+        expect(find.textContaining('官方插件 · 公开歌词接口'), findsOneWidget);
         expect(find.text('网易云音乐'), findsOneWidget);
         expect(find.text('一键安装全部'), findsOneWidget);
 
@@ -230,7 +230,7 @@ void main() {
         // Switch to 平台账号 (official service embedding AccountPage).
         await _tapVisible(tester, find.text('平台账号'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('官方服务 · 平台授权与原生隔离窗口'), findsOneWidget);
+        expect(find.textContaining('官方插件 · 平台授权与原生隔离窗口'), findsOneWidget);
         expect(find.text('Apple Music'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.text('Spotify'),

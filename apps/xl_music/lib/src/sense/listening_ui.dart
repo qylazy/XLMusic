@@ -25,6 +25,280 @@ String _changeText(BuildContext context, String artist, String reason) =>
       ),
     };
 
+class _LearningStatus extends StatelessWidget {
+  const _LearningStatus(this.c);
+  final SenseController c;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    String t(String zh, String en) => tr(context, zh, en);
+    final journal = c.journal;
+    final learned = journal.entries
+        .where((n) => journal.supportFor(n) != null)
+        .toList();
+    final main = learned.where((n) => n.scene.isEmpty).firstOrNull;
+    final support = main == null ? null : journal.supportFor(main);
+    final resumeCloud =
+        c.daily.recipient.isNotEmpty || c.interactions.aiRecipient.isNotEmpty;
+    final canEnable =
+        c.ready && c.store.historyEnabled && c.plugins.firstRecommender != null;
+    final title = !c.memory.enabled
+        ? t('本机学习已关闭', 'On-device learning is off')
+        : !c.learning
+        ? t('学习已暂停', 'Learning paused')
+        : learned.isEmpty
+        ? t('正在了解你的听歌习惯', 'Learning from your listening')
+        : t(
+            '从听歌记录学到 ${learned.length} 条偏好',
+            '${learned.length} preferences learned from plays',
+          );
+    final observing = journal.observing;
+    return Column(
+      key: const ValueKey('sense-learning-status'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(
+              c.learning
+                  ? Icons.graphic_eq_rounded
+                  : Icons.pause_circle_outline,
+              color: c.learning ? p.accentInk : p.muted,
+              size: 18,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: p.ink,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        DefaultTextStyle(
+          style: DefaultTextStyle.of(context).style
+              .copyWith(color: p.muted, height: 1.55, fontSize: 13),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!c.learning) ...[
+                Text(
+                  !c.store.historyEnabled
+                      ? t(
+                          '播放历史已关闭。可以在设置里重新开启，再从这里开始学习。',
+                          'Turn on listening history in Settings to start learning.',
+                        )
+                      : c.plugins.firstRecommender == null
+                      ? t(
+                          '启用推荐插件后，就能从你的听歌记录学习。',
+                          'Enable the recommendation plugin to learn from listening.',
+                        )
+                      : t(
+                          '开启后，根据主动点播和收藏调整推荐。本地记录最多保留 90 天，平台明细仅在本次打开期间使用。',
+                          'Learn from picks and favorites. Local activity lasts up to 90 days. Platform details stay in this session.',
+                        ),
+                ),
+                if (!c.memory.enabled && canEnable) ...[
+                  if (resumeCloud)
+                    Text(
+                      t(
+                        '恢复时，之前授权的 AI 互动或每日推荐也可能恢复并消耗用量。',
+                        'Resuming may also resume authorized AI prompts or daily picks and use tokens.',
+                      ),
+                    ),
+                  if (c.memory.platformLearning)
+                    Text(
+                      t(
+                        '已允许在本机跨账号保留平台歌手和场景汇总 90 天。',
+                        'Artist and context summaries may be kept across accounts for 90 days.',
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    key: const ValueKey('sense-start-local-learning'),
+                    style: actionButtonStyle,
+                    onPressed: () =>
+                        guard(context, () => c.memory.setEnabled(true)),
+                    icon: const Icon(Icons.graphic_eq_rounded, size: 17),
+                    label: Text(
+                      resumeCloud
+                          ? t('恢复学习', 'Resume learning')
+                          : t('开启本机学习', 'Start learning on this Mac'),
+                    ),
+                  ),
+                ],
+              ] else ...[
+                if (hasDesktopWorkspace)
+                  _WeeklySummary(c)
+                else if (c.memory.events.isNotEmpty)
+                  Text(
+                    t(
+                      '近 7 天有 ${c.memory.week.localPicks} 次本机点播。',
+                      '${c.memory.week.localPicks} local picks this week.',
+                    ),
+                  ),
+                if (main != null && support != null)
+                  Text(
+                    t(
+                      '你在 ${support.days} 天里选择过${support.platform ? "至少 " : ""}${support.works} 首${main.tag ? "“${main.value}”风格的歌" : "${main.value} 的歌"}，会优先推荐。',
+                      'More ${main.value} · ${support.works} tracks chosen across ${support.days} days.',
+                    ),
+                  )
+                else if (observing != null &&
+                    journal.eligible(TasteNote(observing.artist)))
+                  Text(
+                    t(
+                      '正在观察${observing.artist}的歌。跨天选择不同作品后，才会记成长久偏好。',
+                      'Watching for repeated choices of different tracks by ${observing.artist} across days.',
+                    ),
+                  )
+                else
+                  Text(
+                    t(
+                      '不同天主动听过的多首歌，才会影响长期偏好。自动播放不会单独算作喜欢。',
+                      'Repeated choices across songs and days shape long-term taste. Autoplay alone doesn’t count as a like.',
+                    ),
+                  ),
+                if (!c.memory.platformLearning &&
+                    c.memory.events.any((e) => e.id.startsWith('cloud:')))
+                  Text(
+                    t(
+                      '平台播放仅统计本次运行。可在「学习与隐私」里允许保留歌手汇总。',
+                      'Platform plays count for this session. Enable artist summaries in Learning & Privacy to retain them.',
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Use concrete units. Totals and detailed plays overlap in the current
+/// session, so they must never be displayed as a combined play count.
+class _WeeklySummary extends StatelessWidget {
+  const _WeeklySummary(this.c);
+  final SenseController c;
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => tr(context, zh, en);
+    final p = context.palette;
+    final week = c.memory.week;
+    final active = c.activeAnswers.length;
+    final platform =
+        c.memory.platformLearning ||
+        week.platformDays.isNotEmpty ||
+        c.connected;
+    final metrics = [
+      (
+        t('本机点播 · 7 天', 'Local · 7 days'),
+        t('${week.localPicks} 次', '${week.localPicks} picks'),
+      ),
+      if (platform)
+        (
+          c.memory.platformLearning
+              ? t('平台点播 · 7 天', 'Streaming · 7 days')
+              : t('本次平台点播', 'This session'),
+          t(
+            '${week.platformDays.length} 位歌手',
+            '${week.platformDays.length} artists',
+          ),
+        ),
+      (t('生效的回答', 'Active answers'), t('$active 条', '$active')),
+    ];
+    if (week.localPicks == 0 &&
+        week.platformDays.isEmpty &&
+        active == 0 &&
+        c.memory.events.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      key: const ValueKey('sense-weekly-summary'),
+      padding: const EdgeInsets.only(top: 6, bottom: 10),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: p.panelMuted,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+              final columns =
+                  box.maxWidth >=
+                      metrics.length * (c.english ? 113 : 96) * scale
+                  ? metrics.length
+                  : 1;
+              return Wrap(
+                runSpacing: 8,
+                children: [
+                  for (final (label, value) in metrics)
+                    SizedBox(
+                      width: box.maxWidth / columns,
+                      child: Flex(
+                        direction: columns == 1
+                            ? Axis.horizontal
+                            : Axis.vertical,
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        crossAxisAlignment: columns == 1
+                            ? CrossAxisAlignment.center
+                            : CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            label,
+                            style: TextStyle(color: p.muted, fontSize: 12),
+                          ),
+                          AnimatedSwitcher(
+                            duration: Motion.duration(context, Motion.menu),
+                            reverseDuration: Motion.duration(
+                              context,
+                              Motion.release,
+                            ),
+                            switchInCurve: Motion.easeOut,
+                            transitionBuilder: (child, animation) =>
+                                FadeTransition(
+                                  opacity: animation,
+                                  child: SlideTransition(
+                                    position: Tween(
+                                      begin: const Offset(0, .14),
+                                      end: Offset.zero,
+                                    ).animate(animation),
+                                    child: child,
+                                  ),
+                                ),
+                            child: Text(
+                              value,
+                              key: ValueKey(value),
+                              style: TextStyle(
+                                color: p.ink,
+                                fontWeight: FontWeight.w600,
+                                fontSize: columns == 1 ? 13 : 16,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _RecentListening extends StatelessWidget {
   const _RecentListening(this.c);
   final SenseController c;
@@ -40,6 +314,47 @@ class _RecentListening extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (c.store.audio case final index? when c.learning)
+          ListenableBuilder(
+            listenable: index,
+            builder: (context, _) {
+              if (index.incomplete || c.memory.events.length < 6) {
+                return const SizedBox.shrink();
+              }
+              final trend = localTempoTrend(
+                tracks: index.tracks,
+                events: c.memory.events,
+                vector: index.vector,
+                now: DateTime.now(),
+              );
+              if (trend == null ||
+                  trend.previous == null ||
+                  (trend.median - trend.previous!).abs() < 10) {
+                return const SizedBox.shrink();
+              }
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Tooltip(
+                  message: t(
+                    '本机主动点播 · 近 7 天节奏中位数约 ${trend.median} BPM，上周约 ${trend.previous} BPM',
+                    'Local picks · Median tempo ~${trend.median} BPM, previously ~${trend.previous} BPM',
+                  ),
+                  child: Text(
+                    trend.median > trend.previous!
+                        ? t(
+                            '这周你主动点的本机歌曲，节奏比上周快一些。',
+                            'Your local picks this week have been faster.',
+                          )
+                        : t(
+                            '这周你主动点的本机歌曲，节奏比上周慢一些。',
+                            'Your local picks this week have been slower.',
+                          ),
+                    style: TextStyle(color: p.muted),
+                  ),
+                ),
+              );
+            },
+          ),
         if (top.isNotEmpty) ...[
           Text(
             t('最近常听 · 近 7 天', 'Recent artists · 7 days'),
@@ -325,17 +640,21 @@ class _PulseState extends State<SenseLearningPulse> {
           Offset.zero & info.childSize,
         );
         final overlay = info.overlaySize;
+        // On desktop leave the track title and, when there is room, the
+        // favorite / play controls clickable while a question is visible.
+        final trailing = (area.width - 380 - 360).clamp(0.0, 144.0);
+        final overlapsUndo =
+            area.right - trailing - 380 - 12 < (overlay.width + 320) / 2;
         return Padding(
           padding: EdgeInsets.fromLTRB(
             math.max(0, area.left),
             12,
-            math.max(0, overlay.width - area.right),
+            math.max(0, overlay.width - area.right) + trailing,
             // Reserve a fixed lane only where the centered undo would overlap.
-            math.max(0, overlay.height - area.bottom) +
-                (area.left + 380 + 12 > (overlay.width - 320) / 2 ? 72 : 0),
+            math.max(0, overlay.height - area.bottom) + (overlapsUndo ? 72 : 0),
           ),
           child: Align(
-            alignment: Alignment.bottomLeft,
+            alignment: Alignment.bottomRight,
             child: ListenableBuilder(
               listenable: c,
               builder: (context, _) {
@@ -346,7 +665,7 @@ class _PulseState extends State<SenseLearningPulse> {
                   switchOutCurve: Curves.easeInCubic,
                   layoutBuilder: (current, previous) => Stack(
                     clipBehavior: Clip.none,
-                    alignment: Alignment.bottomLeft,
+                    alignment: Alignment.bottomRight,
                     children: [
                       for (final old in previous)
                         IgnorePointer(child: ExcludeFocus(child: old)),
@@ -363,7 +682,7 @@ class _PulseState extends State<SenseLearningPulse> {
                         return Transform.translate(
                           offset: Offset(0, 12 * remaining),
                           child: Transform.scale(
-                            alignment: Alignment.bottomLeft,
+                            alignment: Alignment.bottomRight,
                             scale: 1 - .045 * remaining,
                             child: child,
                           ),
@@ -478,21 +797,18 @@ class _PreferenceInputState extends State<_PreferenceInput> {
       await _editNote(context, widget.controller);
       return;
     }
-    final match = RegExp(
-      r'^(?:最近|以后)?(?:我)?(?:想)?(多听|少听|多推荐|少推荐|prefer |less )\s*(.+)$',
-      caseSensitive: false,
-    ).firstMatch(input);
-    final value = (match?[2] ?? input).trim();
-    if (!validTaste(value)) {
-      message(context, tr(context, '请填写歌手或曲风', 'Enter an artist or genre'));
+    final draft = sensePreference(input, allowArtist: true);
+    if (draft == null || !validTaste(draft.value)) {
+      message(
+        context,
+        tr(
+          context,
+          '一次写一个偏好，例如“多听粤语”或“少听摇滚”。',
+          'Enter one preference, such as “prefer Adele” or “less rock”.',
+        ),
+      );
       return;
     }
-    final verb = match?[1]?.toLowerCase() ?? '';
-    final draft = TasteNote(
-      value,
-      tag: senseTags.contains(value),
-      less: verb.startsWith('少') || verb == 'less ',
-    );
     await _editNote(context, widget.controller, null, draft);
     if (mounted &&
         widget.controller.journal.entries.any(

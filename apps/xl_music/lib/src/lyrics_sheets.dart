@@ -60,10 +60,22 @@ Future<void> _confirmAndInstallSources(
         ),
         title: Text(
           targets.length == 1
-              ? '安装「${targets.single.label}」歌词源？'
+              ? tr(
+                  context,
+                  '安装「${targets.single.labelFor(context)}」歌词源？',
+                  'Install “${targets.single.labelFor(context)}” as a lyrics source?',
+                )
               : isAll
-              ? '一键安装全部 ${targets.length} 个歌词源？'
-              : '安装 ${targets.length} 个歌词源？',
+              ? tr(
+                  context,
+                  '一键安装全部 ${targets.length} 个歌词源？',
+                  'Install all ${targets.length} lyrics sources?',
+                )
+              : tr(
+                  context,
+                  '安装 ${targets.length} 个歌词源？',
+                  'Install ${targets.length} lyrics sources?',
+                ),
           style: TextStyle(fontSize: tight ? 15.5 : 18),
         ),
         content: ConstrainedBox(
@@ -93,7 +105,11 @@ Future<void> _confirmAndInstallSources(
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '安装后，播放歌曲时会直连已启用的歌词源，按需发送歌名、歌手、录音时长或搜索词。音频文件和本地路径留在设备上。',
+                          tr(
+                            context,
+                            '安装后，播放歌曲时会直连已启用的歌词源，按需发送歌名、歌手、录音时长或搜索词。音频文件和本地路径留在设备上。',
+                            'Enabled sources receive song titles, artists, durations, or search terms when needed. Audio and file paths stay on this device.',
+                          ),
                           style: TextStyle(
                             fontSize: tight ? 12 : 13,
                             color: p.ink,
@@ -106,7 +122,13 @@ Future<void> _confirmAndInstallSources(
                 ),
                 SizedBox(height: tight ? 10 : 14),
                 Text(
-                  targets.length == 1 ? '允许访问的域名' : '即将安装的歌词源及允许访问的域名',
+                  targets.length == 1
+                      ? tr(context, '允许访问的域名', 'Allowed domains')
+                      : tr(
+                          context,
+                          '即将安装的歌词源及允许访问的域名',
+                          'Lyrics sources and allowed domains',
+                        ),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -130,11 +152,15 @@ Future<void> _confirmAndInstallSources(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(targets.length == 1 ? '同意并安装' : '同意并安装全部'),
+            child: Text(
+              targets.length == 1
+                  ? tr(context, '同意并安装', 'Agree and install')
+                  : tr(context, '同意并安装全部', 'Agree and install all'),
+            ),
           ),
         ],
       );
@@ -163,17 +189,25 @@ Future<void> _confirmUninstallSource(
           vertical: tight ? 12 : 24,
         ),
         title: Text(
-          '卸载「${source.label}」？',
+          tr(
+            context,
+            '卸载「${source.labelFor(context)}」？',
+            'Uninstall “${source.labelFor(context)}”?',
+          ),
           style: TextStyle(fontSize: tight ? 15.5 : 18),
         ),
         content: Text(
-          '卸载后将不再连接「${source.label}」查询歌词，之后随时可以重新安装。',
+          tr(
+            context,
+            '卸载后将不再连接「${source.labelFor(context)}」查询歌词，之后随时可以重新安装。',
+            'XLMusic will stop requesting lyrics from “${source.labelFor(context)}”. You can reinstall it later.',
+          ),
           style: TextStyle(fontSize: tight ? 12.5 : 13.5, height: 1.5),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -181,7 +215,7 @@ Future<void> _confirmUninstallSource(
               foregroundColor: p.onDanger,
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('卸载'),
+            child: Text(tr(context, '卸载', 'Uninstall')),
           ),
         ],
       );
@@ -225,7 +259,10 @@ class _InstallDomainGroup extends StatelessWidget {
             const SizedBox(height: 6),
           ],
           if (domains.isEmpty)
-            Text('无额外域名', style: TextStyle(fontSize: 11.5, color: p.subtle))
+            Text(
+              tr(context, '无额外域名', 'No additional domains'),
+              style: TextStyle(fontSize: 11.5, color: p.subtle),
+            )
           else
             Wrap(
               spacing: 5,
@@ -478,7 +515,7 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                       ),
                     ),
                     IconButton(
-                      tooltip: '关闭',
+                      tooltip: tr(context, '关闭', 'Close'),
                       visualDensity: VisualDensity.compact,
                       onPressed: () => Navigator.of(context).pop(),
                       icon: Icon(Icons.close_rounded, size: 20, color: p.muted),
@@ -521,7 +558,11 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                                   color: p.ink,
                                 ),
                                 decoration: InputDecoration(
-                                  hintText: '输入歌名、歌手搜索候选…',
+                                  hintText: tr(
+                                    context,
+                                    '输入歌名、歌手搜索候选…',
+                                    'Search by song or artist…',
+                                  ),
                                   contentPadding: EdgeInsets.symmetric(
                                     horizontal: ultraCompact ? 10 : 13,
                                     vertical: ultraCompact ? 8 : 10,
@@ -538,7 +579,7 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                                   suffixIcon: value.text.isEmpty
                                       ? null
                                       : IconButton(
-                                          tooltip: '清空',
+                                          tooltip: tr(context, '清空', 'Clear'),
                                           visualDensity: VisualDensity.compact,
                                           onPressed: _queryController.clear,
                                           icon: Icon(
@@ -570,7 +611,7 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                                 onPressed: canSearch
                                     ? () => unawaited(_submitSearch())
                                     : null,
-                                child: const Text('搜索'),
+                                child: Text(tr(context, '搜索', 'Search')),
                               ),
                             ),
                           ],
@@ -584,7 +625,7 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                         child: Row(
                           children: [
                             _SourceFilterChip(
-                              label: '全部已启用',
+                              label: tr(context, '全部已启用', 'All enabled'),
                               selected: _sourceFilter == null,
                               compact: ultraCompact,
                               onTap: () => _switchSource(null),
@@ -592,7 +633,7 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                             for (final source in enabledSources) ...[
                               const SizedBox(width: 6),
                               _SourceFilterChip(
-                                label: source.label,
+                                label: source.labelFor(context),
                                 selected: _sourceFilter == source,
                                 compact: ultraCompact,
                                 onTap: () => _switchSource(source),
@@ -621,7 +662,11 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                           children: [
                             Expanded(
                               child: Text(
-                                '当前没有已启用的歌词源，无法在线搜索。',
+                                tr(
+                                  context,
+                                  '当前没有已启用的歌词源，无法在线搜索。',
+                                  'Enable a lyrics source to search online.',
+                                ),
                                 style: TextStyle(fontSize: 12, color: p.ink),
                               ),
                             ),
@@ -634,7 +679,9 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                               ),
                               onPressed: () =>
                                   _showSourcesDialog(context, controller),
-                              child: const Text('管理歌词源'),
+                              child: Text(
+                                tr(context, '管理歌词源', 'Manage lyrics sources'),
+                              ),
                             ),
                           ],
                         ),
@@ -643,7 +690,11 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                     if (!ultraCompact) ...[
                       const SizedBox(height: 6),
                       Text(
-                        '搜索会保留当前歌词。选用后会记住这首歌的版本。',
+                        tr(
+                          context,
+                          '搜索会保留当前歌词。选用后会记住这首歌的版本。',
+                          'Searching keeps the current lyrics. Your selection will be saved for this song.',
+                        ),
                         style: TextStyle(fontSize: 11.5, color: p.subtle),
                       ),
                     ],
@@ -728,8 +779,12 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                               const SizedBox(height: 8),
                               Text(
                                 selected != null && controller.cached
-                                    ? '当前使用本地缓存歌词'
-                                    : '暂无候选结果',
+                                    ? tr(
+                                        context,
+                                        '当前使用本地缓存歌词',
+                                        'Using cached lyrics',
+                                      )
+                                    : tr(context, '暂无候选结果', 'No matches'),
                                 style: TextStyle(
                                   fontSize: ultraCompact ? 13 : 14.5,
                                   fontWeight: FontWeight.w600,
@@ -739,8 +794,16 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                               const SizedBox(height: 4),
                               Text(
                                 enabledSources.isEmpty
-                                    ? '请先安装并启用至少一个歌词源'
-                                    : '切换歌词源会自动搜索，也可以输入关键词查找',
+                                    ? tr(
+                                        context,
+                                        '请先安装并启用至少一个歌词源',
+                                        'Install and enable a lyrics source first',
+                                      )
+                                    : tr(
+                                        context,
+                                        '切换歌词源会自动搜索，也可以输入关键词查找',
+                                        'Choose another source or enter search terms.',
+                                      ),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(fontSize: 12, color: p.subtle),
                               ),
@@ -772,7 +835,9 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                             match: match,
                             timingLabel:
                                 controller.timingLabel(match) ??
-                                (_attempted.contains(match) ? '未识别格式' : '检测格式'),
+                                (_attempted.contains(match)
+                                    ? tr(context, '未识别格式', 'Unknown format')
+                                    : tr(context, '检测格式', 'Detected format')),
                             isSelected: isSelected,
                             isManual: isSelected && controller.manual,
                             choosing: _choosingKey == itemKey,
@@ -991,7 +1056,9 @@ class _CandidateCardState extends State<_CandidateCard> {
                       if (widget.isSelected) ...[
                         const SizedBox(width: 6),
                         _MiniTag(
-                          label: widget.isManual ? '当前 · 手动' : '当前使用',
+                          label: widget.isManual
+                              ? tr(context, '当前 · 手动', 'Selected manually')
+                              : tr(context, '当前使用', 'Current'),
                           color: p.accentInk,
                           background: p.accent.withValues(
                             alpha: p.isDark ? .22 : .14,
@@ -1081,7 +1148,7 @@ class _CandidateCardState extends State<_CandidateCard> {
                         ),
                       ),
                       onPressed: widget.disabled ? null : widget.onChoose,
-                      child: const Text('选用'),
+                      child: Text(tr(context, '选用', 'Use')),
                     ),
             ),
           ],
@@ -1156,7 +1223,7 @@ class _SourcesModalState extends State<_SourcesModal> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            '歌词源',
+                            tr(context, '歌词源', 'Lyrics sources'),
                             style: TextStyle(
                               fontSize: ultraCompact ? 15.5 : 18,
                               fontWeight: FontWeight.w700,
@@ -1166,7 +1233,11 @@ class _SourcesModalState extends State<_SourcesModal> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '已安装 $installedCount / ${allSources.length} · 已启用 $enabledCount',
+                            tr(
+                              context,
+                              '已安装 $installedCount / ${allSources.length} · 已启用 $enabledCount',
+                              'Installed $installedCount / ${allSources.length} · $enabledCount enabled',
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -1214,17 +1285,21 @@ class _SourcesModalState extends State<_SourcesModal> {
                           icon: const Icon(Icons.download_rounded, size: 15),
                           label: Text(
                             ultraCompact
-                                ? '装全部'
+                                ? tr(context, '装全部', 'Install all')
                                 : missing.length == allSources.length
-                                ? '一键安装全部'
-                                : '安装其余 ${missing.length} 个',
+                                ? tr(context, '一键安装全部', 'Install all')
+                                : tr(
+                                    context,
+                                    '安装其余 ${missing.length} 个',
+                                    'Install ${missing.length} more',
+                                  ),
                           ),
                         ),
                       ),
                       const SizedBox(width: 4),
                     ],
                     IconButton(
-                      tooltip: '关闭',
+                      tooltip: tr(context, '关闭', 'Close'),
                       visualDensity: VisualDensity.compact,
                       onPressed: () => Navigator.of(context).pop(),
                       icon: Icon(Icons.close_rounded, size: 20, color: p.muted),
@@ -1239,7 +1314,11 @@ class _SourcesModalState extends State<_SourcesModal> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(18, 10, 18, 2),
                   child: Text(
-                    '所有歌词源初始均未安装，可按需独立安装、启停或卸载。安装后会直连对应允许域名并发送歌曲元数据。',
+                    tr(
+                      context,
+                      '所有歌词源初始均未安装，可按需独立安装、启停或卸载。安装后会直连对应允许域名并发送歌曲元数据。',
+                      'Choose which sources to install. Enabled sources receive track metadata at the listed domains.',
+                    ),
                     style: TextStyle(
                       fontSize: 12,
                       color: p.muted,
@@ -1343,7 +1422,7 @@ class _CurrentSelectedSummary extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '当前使用 · ${c.title}',
+            tr(context, '当前使用 · ${c.title}', 'Current · ${c.title}'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -1368,7 +1447,7 @@ class _CurrentSelectedSummary extends StatelessWidget {
                 _CandidateTimingBadge(label: timingLabel!, compact: true),
               if (manual)
                 _MiniTag(
-                  label: '手动选择',
+                  label: tr(context, '手动选择', 'Manual'),
                   color: p.accentSecondary,
                   background: p.accentSecondary.withValues(
                     alpha: p.isDark ? .16 : .10,
@@ -1377,7 +1456,7 @@ class _CurrentSelectedSummary extends StatelessWidget {
                 ),
               if (cached)
                 _MiniTag(
-                  label: '本地缓存',
+                  label: tr(context, '本地缓存', 'Cached'),
                   color: p.muted,
                   background: p.panel,
                   compact: true,
@@ -1420,10 +1499,10 @@ class _LyricSourceCard extends StatelessWidget {
     final p = context.palette;
     final active = installed && enabled;
     final statusLabel = !installed
-        ? '未安装'
+        ? tr(context, '未安装', 'Not installed')
         : enabled
-        ? '已启用'
-        : '已停用';
+        ? tr(context, '已启用', 'Enabled')
+        : tr(context, '已停用', 'Disabled');
     final statusColor = active
         ? p.accentInk
         : installed
@@ -1470,7 +1549,7 @@ class _LyricSourceCard extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        source.label,
+                        source.labelFor(context),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1528,7 +1607,7 @@ class _LyricSourceCard extends StatelessWidget {
                       ),
                     ),
                     onPressed: busy ? null : onInstall,
-                    child: const Text('安装'),
+                    child: Text(tr(context, '安装', 'Install')),
                   ),
                 )
               else
@@ -1543,7 +1622,11 @@ class _LyricSourceCard extends StatelessWidget {
                       ),
                     ),
                     Tooltip(
-                      message: '卸载「${source.label}」',
+                      message: tr(
+                        context,
+                        '卸载「${source.labelFor(context)}」',
+                        'Uninstall “${source.labelFor(context)}”',
+                      ),
                       child: IconButton(
                         visualDensity: VisualDensity.compact,
                         constraints: const BoxConstraints(
@@ -1642,7 +1725,7 @@ class _LyricSourceBadge extends StatelessWidget {
         border: Border.all(color: tone.withValues(alpha: p.isDark ? .34 : .25)),
       ),
       child: Text(
-        source.label,
+        source.labelFor(context),
         style: TextStyle(
           fontSize: compact ? 11 : 12,
           fontWeight: FontWeight.w600,
@@ -1701,7 +1784,11 @@ class _LyricScoreBadge extends StatelessWidget {
             ),
             const SizedBox(width: 4),
             Text(
-              '$score 分 · ${high ? '高匹配' : '低匹配'}',
+              tr(
+                context,
+                '$score 分 · ${high ? '高匹配' : '低匹配'}',
+                '$score · ${high ? "Strong match" : "Weak match"}',
+              ),
               style: TextStyle(
                 fontSize: compact ? 11 : 12,
                 fontWeight: FontWeight.w600,
@@ -1752,7 +1839,7 @@ class _CandidateTimingBadge extends StatelessWidget {
     };
 
     return Semantics(
-      label: '时间轴类型：$label',
+      label: tr(context, '时间轴类型：$label', 'Timing: $label'),
       child: Container(
         padding: EdgeInsets.symmetric(
           horizontal: compact ? 6.5 : 8.5,
@@ -1772,7 +1859,9 @@ class _CandidateTimingBadge extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: compact ? 11 : 12,
-                fontWeight: label == '逐词' ? FontWeight.w700 : FontWeight.w600,
+                fontWeight: label == tr(context, '逐词', 'Word by word')
+                    ? FontWeight.w700
+                    : FontWeight.w600,
                 color: fg,
               ),
             ),
@@ -1879,7 +1968,11 @@ class _LyricFailuresBanner extends StatelessWidget {
               Icon(Icons.error_outline_rounded, size: 14.5, color: p.danger),
               const SizedBox(width: 6),
               Text(
-                '歌词源请求异常（${entries.length}）',
+                tr(
+                  context,
+                  '歌词源请求异常（${entries.length}）',
+                  'Lyrics requests failed (${entries.length})',
+                ),
                 style: TextStyle(
                   fontSize: compact ? 11.5 : 12,
                   fontWeight: FontWeight.w700,
@@ -1893,7 +1986,7 @@ class _LyricFailuresBanner extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
-                '${entry.key.label} · ${entry.value}',
+                '${entry.key.labelFor(context)} · ${entry.value}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

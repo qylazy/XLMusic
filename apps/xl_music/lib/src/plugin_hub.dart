@@ -10,6 +10,7 @@ import 'app_language.dart';
 import 'accounts.dart' hide AccountPage;
 import 'cloud_playback.dart';
 import 'design.dart';
+import 'lyric_source_names.dart';
 import 'lyrics_controller.dart';
 import 'motion.dart';
 import 'playback.dart';
@@ -320,7 +321,7 @@ class _OriginBadge extends StatelessWidget {
         : Color.lerp(p.accentSecondary, p.ink, .16)!;
     final bg = p.accentSecondary.withValues(alpha: p.isDark ? .16 : .10);
     final border = p.accentSecondary.withValues(alpha: p.isDark ? .34 : .26);
-    const label = '官方服务';
+    final label = tr(context, '官方插件', 'Official plugin');
 
     return Container(
       padding: EdgeInsets.symmetric(
@@ -447,9 +448,20 @@ class _LyricsPluginsSectionState extends State<_LyricsPluginsSection> {
                             runSpacing: 6,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              _OriginBadge(detail: '公开歌词接口', compact: compact),
+                              _OriginBadge(
+                                detail: tr(
+                                  context,
+                                  '公开歌词接口',
+                                  'Public lyrics API',
+                                ),
+                                compact: compact,
+                              ),
                               Text(
-                                '已安装 $installedCount / ${allSources.length} · 已启用 $enabledCount',
+                                tr(
+                                  context,
+                                  '已安装 $installedCount / ${allSources.length} · 已启用 $enabledCount',
+                                  'Installed $installedCount / ${allSources.length} · $enabledCount enabled',
+                                ),
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   color: p.muted,
@@ -459,7 +471,11 @@ class _LyricsPluginsSectionState extends State<_LyricsPluginsSection> {
                                 ),
                               ),
                               _VersionChip(
-                                label: '内置 ${Updates.version}',
+                                label: tr(
+                                  context,
+                                  '内置 ${Updates.version}',
+                                  'Built in · ${Updates.version}',
+                                ),
                                 compact: compact,
                               ),
                             ],
@@ -481,8 +497,12 @@ class _LyricsPluginsSectionState extends State<_LyricsPluginsSection> {
                               ),
                               label: Text(
                                 missing.length == allSources.length
-                                    ? '一键安装全部'
-                                    : '安装其余 ${missing.length} 个',
+                                    ? tr(context, '一键安装全部', 'Install all')
+                                    : tr(
+                                        context,
+                                        '安装其余 ${missing.length} 个',
+                                        'Install ${missing.length} more',
+                                      ),
                               ),
                             ),
                           ),
@@ -491,7 +511,11 @@ class _LyricsPluginsSectionState extends State<_LyricsPluginsSection> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '所有歌词源初始均未安装，可按需独立授权、启停或卸载。安装后会直连对应允许域名并仅发送歌曲公开元数据，音频文件与本地路径留在设备上。',
+                      tr(
+                        context,
+                        '所有歌词源初始均未安装，可按需独立授权、启停或卸载。安装后会直连对应允许域名并仅发送歌曲公开元数据，音频文件与本地路径留在设备上。',
+                        'Choose which sources to enable. They receive public song metadata at the listed domains. Audio and local paths stay on this device.',
+                      ),
                       style: TextStyle(
                         fontSize: 12,
                         color: p.muted,
@@ -590,10 +614,10 @@ class _HubLyricSourceCard extends StatelessWidget {
     final p = context.palette;
     final active = installed && enabled;
     final statusLabel = !installed
-        ? '未安装'
+        ? tr(context, '未安装', 'Not installed')
         : enabled
-        ? '已启用'
-        : '已停用';
+        ? tr(context, '已启用', 'Enabled')
+        : tr(context, '已停用', 'Disabled');
     final statusColor = active
         ? p.accentInk
         : installed
@@ -642,7 +666,7 @@ class _HubLyricSourceCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      source.label,
+                      source.labelFor(context),
                       style: TextStyle(
                         fontSize: compact ? 14 : 15,
                         fontWeight: FontWeight.w700,
@@ -673,7 +697,11 @@ class _HubLyricSourceCard extends StatelessWidget {
                       ),
                     ),
                     _VersionChip(
-                      label: '官方内置 · ${Updates.version}',
+                      label: tr(
+                        context,
+                        '官方插件 · ${Updates.version}',
+                        'Official plugin · ${Updates.version}',
+                      ),
                       compact: true,
                     ),
                   ],
@@ -687,7 +715,7 @@ class _HubLyricSourceCard extends StatelessWidget {
                   child: OutlinedButton(
                     style: actionButtonStyle,
                     onPressed: busy ? null : onInstall,
-                    child: const Text('安装'),
+                    child: Text(tr(context, '安装', 'Install')),
                   ),
                 )
               else
@@ -696,7 +724,11 @@ class _HubLyricSourceCard extends StatelessWidget {
                   children: [
                     Switch(value: enabled, onChanged: busy ? null : onToggle),
                     Tooltip(
-                      message: '卸载「${source.label}」',
+                      message: tr(
+                        context,
+                        '卸载「${source.labelFor(context)}」',
+                        'Uninstall “${source.labelFor(context)}”',
+                      ),
                       child: IconButton(
                         visualDensity: VisualDensity.compact,
                         onPressed: busy ? null : onUninstall,
@@ -722,7 +754,7 @@ class _HubLyricSourceCard extends StatelessWidget {
                   children: [
                     if (domains.isEmpty)
                       Text(
-                        '无额外域名',
+                        tr(context, '无额外域名', 'No additional domains'),
                         style: TextStyle(fontSize: 11.5, color: p.subtle),
                       )
                     else
@@ -744,7 +776,7 @@ class _HubLyricSourceCard extends StatelessWidget {
                   ),
                 ),
                 onPressed: onInspect,
-                child: const Text('权限详情'),
+                child: Text(tr(context, '权限详情', 'Permissions')),
               ),
             ],
           ),
@@ -778,10 +810,22 @@ Future<bool?> _showInstallLyricSourcesDialog(
         ),
         title: Text(
           targets.length == 1
-              ? '安装「${targets.single.label}」歌词源？'
+              ? tr(
+                  context,
+                  '安装「${targets.single.labelFor(context)}」歌词源？',
+                  'Install “${targets.single.labelFor(context)}” as a lyrics source?',
+                )
               : isAll
-              ? '一键安装全部 ${targets.length} 个歌词源？'
-              : '安装 ${targets.length} 个歌词源？',
+              ? tr(
+                  context,
+                  '一键安装全部 ${targets.length} 个歌词源？',
+                  'Install all ${targets.length} lyrics sources?',
+                )
+              : tr(
+                  context,
+                  '安装 ${targets.length} 个歌词源？',
+                  'Install ${targets.length} lyrics sources?',
+                ),
           style: TextStyle(fontSize: tight ? 16 : 18),
         ),
         content: ConstrainedBox(
@@ -814,7 +858,11 @@ Future<bool?> _showInstallLyricSourcesDialog(
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '安装后，播放歌曲时会直连已启用的歌词源，按需发送歌名、歌手、录音时长或搜索词。音频文件和本地路径留在设备上。',
+                          tr(
+                            context,
+                            '安装后，播放歌曲时会直连已启用的歌词源，按需发送歌名、歌手、录音时长或搜索词。音频文件和本地路径留在设备上。',
+                            'Enabled sources receive song titles, artists, durations, or search terms when needed. Audio and file paths stay on this device.',
+                          ),
                           style: TextStyle(
                             fontSize: tight ? 12 : 13,
                             color: p.ink,
@@ -827,7 +875,13 @@ Future<bool?> _showInstallLyricSourcesDialog(
                 ),
                 SizedBox(height: tight ? 10 : 14),
                 Text(
-                  targets.length == 1 ? '允许访问的域名' : '即将安装的歌词源及允许访问的域名',
+                  targets.length == 1
+                      ? tr(context, '允许访问的域名', 'Allowed domains')
+                      : tr(
+                          context,
+                          '即将安装的歌词源及允许访问的域名',
+                          'Lyrics sources and allowed domains',
+                        ),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -851,7 +905,7 @@ Future<bool?> _showInstallLyricSourcesDialog(
                       children: [
                         if (targets.length > 1) ...[
                           Text(
-                            source.label,
+                            source.labelFor(context),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -881,11 +935,15 @@ Future<bool?> _showInstallLyricSourcesDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(targets.length == 1 ? '同意并安装' : '同意并安装全部'),
+            child: Text(
+              targets.length == 1
+                  ? tr(context, '同意并安装', 'Agree and install')
+                  : tr(context, '同意并安装全部', 'Agree and install all'),
+            ),
           ),
         ],
       );
@@ -908,12 +966,24 @@ Future<bool?> _showUninstallLyricSourceDialog(
           horizontal: tight ? 14 : 28,
           vertical: tight ? 12 : 24,
         ),
-        title: Text('卸载「${source.label}」？'),
-        content: Text('卸载后将不再连接「${source.label}」查询歌词，之后随时可以重新安装。'),
+        title: Text(
+          tr(
+            context,
+            '卸载「${source.labelFor(context)}」？',
+            'Uninstall “${source.labelFor(context)}”?',
+          ),
+        ),
+        content: Text(
+          tr(
+            context,
+            '卸载后将不再连接「${source.labelFor(context)}」查询歌词，之后随时可以重新安装。',
+            'XLMusic will stop requesting lyrics from “${source.labelFor(context)}”. You can reinstall it later.',
+          ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -921,7 +991,7 @@ Future<bool?> _showUninstallLyricSourceDialog(
               foregroundColor: p.onDanger,
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('卸载'),
+            child: Text(tr(context, '卸载', 'Uninstall')),
           ),
         ],
       );
@@ -946,7 +1016,11 @@ Future<void> _showLyricPermissionDetails(
           vertical: tight ? 12 : 24,
         ),
         title: Text(
-          '${source.label} · 权限详情',
+          tr(
+            context,
+            '${source.labelFor(context)} · 权限详情',
+            '${source.labelFor(context)} · Permissions',
+          ),
           style: TextStyle(fontSize: tight ? 16 : 18),
         ),
         content: ConstrainedBox(
@@ -966,21 +1040,32 @@ Future<void> _showLyricPermissionDetails(
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    const _OriginBadge(detail: '内置歌词源', compact: true),
+                    _OriginBadge(
+                      detail: tr(context, '内置歌词源', 'Built-in lyrics source'),
+                      compact: true,
+                    ),
                     _VersionChip(
-                      label: '随应用版本 ${Updates.version}',
+                      label: tr(
+                        context,
+                        '随应用版本 ${Updates.version}',
+                        'Included with ${Updates.version}',
+                      ),
                       compact: true,
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '启用后，仅按需向下方白名单域名发送歌名、歌手、专辑、录音时长或你输入的搜索词。音频文件和本地路径始终留在设备上，不发送任何平台账号凭据。',
+                  tr(
+                    context,
+                    '启用后，仅按需向下方白名单域名发送歌名、歌手、专辑、录音时长或你输入的搜索词。音频文件和本地路径始终留在设备上，不发送任何平台账号凭据。',
+                    'Only titles, artists, albums, durations, or search terms go to the domains below. Audio, local paths, and account credentials stay on this device.',
+                  ),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.5),
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  '允许访问的域名',
+                  tr(context, '允许访问的域名', 'Allowed domains'),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -994,7 +1079,7 @@ Future<void> _showLyricPermissionDetails(
                   children: [
                     if (domains.isEmpty)
                       Text(
-                        '无额外域名',
+                        tr(context, '无额外域名', 'No additional domains'),
                         style: TextStyle(fontSize: 12, color: p.subtle),
                       )
                     else
@@ -1008,7 +1093,7 @@ Future<void> _showLyricPermissionDetails(
         actions: [
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('关闭'),
+            child: Text(tr(context, '关闭', 'Close')),
           ),
         ],
       );
@@ -1048,9 +1133,20 @@ class _AccountsPluginSection extends StatelessWidget {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            _OriginBadge(detail: '平台授权与原生隔离窗口', compact: compact),
+            _OriginBadge(
+              detail: tr(
+                context,
+                '平台授权与原生隔离窗口',
+                'Sign-in and isolated browser',
+              ),
+              compact: compact,
+            ),
             Text(
-              '支持应用内扫码登录，点播权限由各平台提供。',
+              tr(
+                context,
+                '支持应用内扫码登录，点播权限由各平台提供。',
+                'Scan a QR code to sign in. Playback depends on your account.',
+              ),
               style: TextStyle(fontSize: 11.5, color: p.muted),
             ),
           ],

@@ -4,6 +4,42 @@ enum _SelectionStage { daily, model, parse, catalog, ranking, preview }
 
 typedef _Suggestion = ({String title, String artist, String reason});
 
+/// A provider reply is untrusted. Only a complete, validated title/artist
+/// pair may ever become a catalog query. Never search an explanation or draft.
+Map<String, _Suggestion> _newCredits(
+  List items,
+  int limit,
+  String request,
+  Set<String> blocked,
+) {
+  final used = <String>{};
+  final batch = <String, _Suggestion>{};
+  for (final item in items) {
+    if (batch.length >= limit) break;
+    if (item case [String title, String artist, String reason]) {
+      final term = '${artist.trim()} ${title.trim()}';
+      if (!validSenseCredit(title) ||
+          !validSenseCredit(artist) ||
+          term.length > 64 ||
+          reason.trim().isEmpty ||
+          reason.length > 160 ||
+          RegExp(r'[\\/]|://|[\x00-\x1f]').hasMatch(reason) ||
+          term == request.trim() ||
+          !senseEditionAllowed(title, '', request)) {
+        continue;
+      }
+      final work = senseWork(title);
+      if (work.isEmpty || blocked.contains(work) || !used.add(work)) continue;
+      batch[term] = (
+        title: title.trim(),
+        artist: artist.trim(),
+        reason: reason.trim(),
+      );
+    }
+  }
+  return batch;
+}
+
 bool _matchesCredit(
   _Suggestion pick,
   String title,
@@ -136,12 +172,12 @@ extension _EditorMix on SenseController {
     Set<String> avoid = const {},
   }) async {
     final progress = activity!;
-    final guard = portraitGuard;
+    final guard = _mixGuard;
     bool valid() =>
         (anchor == null || deck.current == anchor) &&
         hasModel &&
         senseTarget(ai!) == target &&
-        guard == portraitGuard &&
+        guard == _mixGuard &&
         budget.enabled;
     final initial = catalog.songs(forRecommendation: true);
     final songs = {for (final s in initial) s.id: s};
@@ -159,6 +195,11 @@ extension _EditorMix on SenseController {
       if (intent.mode == SenseMode.discover)
         for (final s in initial)
           if (s.favorite || s.recent) senseWork(s.title),
+      if (intent.mode == SenseMode.discover && learning)
+        for (final event in memory.events)
+          if (event.isPlay || event.reason == 'skip')
+            if (songs[event.id] ?? memory.songFor(event) case final song?)
+              senseWork(song.title),
       if (reference != null) senseWork(reference.title),
     };
     final request = reference == null
@@ -203,7 +244,12 @@ extension _EditorMix on SenseController {
                 candidates: true,
                 capacity: 10000,
               )
-            : available.take(35).toList();
+            : dailyVariety(
+                available.toList(),
+                35,
+                platform: (s) => s.id.startsWith('cloud:'),
+                promotable: (s) => !s.trackOnly,
+              );
       }
     } catch (error) {
       op.check();
@@ -226,7 +272,7 @@ extension _EditorMix on SenseController {
       if (avoid.isNotEmpty) '换一批排除': avoid.where(validTaste).toList(),
       if (digest.profile.isNotEmpty) '曲库提炼': digest.profile,
       '画像': clean(
-        journal.portrait.replaceAll('\n', ' '),
+        journal.currentSummary.replaceAll('\n', ' '),
         expanded ? 1400 : 300,
       ),
       '偏好': [
@@ -337,32 +383,13 @@ extension _EditorMix on SenseController {
         if (data is! Map || data['songs'] is! List) {
           throw const FormatException();
         }
-        final batch = <String, _Suggestion>{};
-        for (final item in (data['songs'] as List)) {
-          if (batch.length >= needed) break;
-          if (item case [String title, String artist, String reason]) {
-            final term = '${artist.trim()} ${title.trim()}';
-            if (!validSenseCredit(title) ||
-                !validSenseCredit(artist) ||
-                term.length > 64 ||
-                reason.trim().isEmpty ||
-                reason.length > 160 ||
-                clean(reason, 160).isEmpty ||
-                term == text.trim() ||
-                !senseEditionAllowed(title, '', text)) {
-              continue;
-            }
-            final work = senseWork(title);
-            if (blocked.contains(work) || proposals.containsKey(work)) continue;
-            final pick = (
-              title: title.trim(),
-              artist: artist.trim(),
-              reason: reason.trim(),
-            );
-            proposals[work] = pick;
-            batch[term] = pick;
-            progress.candidates['${pick.title} · ${pick.artist}'] = pick.reason;
-          }
+        final batch = _newCredits(data['songs'] as List, needed, text, {
+          ...blocked,
+          ...proposals.keys,
+        });
+        for (final pick in batch.values) {
+          proposals[senseWork(pick.title)] = pick;
+          progress.candidates['${pick.title} · ${pick.artist}'] = pick.reason;
         }
         if (batch.isEmpty) throw const FormatException();
         void collect(Iterable<SenseSong> items) {
@@ -382,6 +409,8 @@ extension _EditorMix on SenseController {
         );
         stage = _SelectionStage.catalog;
         collect(initial);
+        final loadedMatches = matches.values.toSet().length;
+        progress.matchedCount = loadedMatches;
         if (online) {
           final terms = batch.keys
               .where((k) => !matches.containsValue(batch[k]))
@@ -398,16 +427,23 @@ extension _EditorMix on SenseController {
               text,
             ),
             valid,
-            (source, term, matched, total) => progress.step(
-              english ? 'Searching catalogs' : '正在搜索平台曲库',
-              english
-                  ? '$source · $term   Catalog hits $matched/$total'
-                  : '$source · $term   本轮命中 $matched/$total',
-            ),
+            (source, term, matched, total) {
+              // Count distinct works already in the library plus live hits,
+              // before the final version and preference checks.
+              progress.matchedCount = loadedMatches + matched;
+              progress.step(
+                english ? 'Searching catalogs' : '正在搜索平台曲库',
+                english
+                    ? '$source · $term   Catalog hits $matched/$total'
+                    : '$source · $term   本轮命中 $matched/$total',
+              );
+            },
           );
           op.check();
           collect(
-            catalog.songs(forRecommendation: true).where((s) => catalog.discovered.contains(s.id)),
+            catalog
+                .songs(forRecommendation: true)
+                .where((s) => catalog.discovered.contains(s.id)),
           );
         }
         if (!valid()) throw AiException.cancelled;
@@ -437,6 +473,7 @@ extension _EditorMix on SenseController {
               .indexOf(senseWork(a.row.title))
               .compareTo(order.indexOf(senseWork(b.row.title))),
         );
+        picks = run.respectChoices(picks);
         if (!valid()) throw AiException.cancelled;
         picks = reference == null
             ? picks.take(count).toList()

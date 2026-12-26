@@ -73,6 +73,21 @@ void main() {
     expect(off.enabled, isFalse);
   });
 
+  test(
+    'custom budgets persist without sending a daily cap as the output size',
+    () async {
+      for (final value in [1000000, 5000000, 10000000, 2345678]) {
+        await budget.setLimit(value);
+        final restored = open();
+        await restored.load();
+        expect(restored.limit, value);
+      }
+      await budget.generate(ai, 'hello', AccountOperation());
+      expect(jsonDecode(requests.single.body!)['max_tokens'], 12000);
+      expect(budget.used, 123);
+    },
+  );
+
   test('recipient cannot change while loading music from a platform', () async {
     final target = senseTarget(ai);
     await ai.save(AiProvider.openai, apiKey: 'fixture-other-key');
@@ -86,7 +101,7 @@ void main() {
     expect(budget.calls, 0);
   });
   test('reconciles actual usage, persists counters only and rolls over without resetting the selected cap', () async {
-    expect(budget.limit, 6000);
+    expect(budget.limit, 1000000);
     await budget.setLimit(3000);
     expect(
       await budget.generate(ai, 'private prompt', AccountOperation()),

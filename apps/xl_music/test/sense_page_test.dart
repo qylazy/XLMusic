@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
+import 'package:xl_music/src/desktop_platform.dart';
 import 'package:xl_music/src/accounts.dart';
 import 'package:xl_music/src/ai/ai_connections.dart';
 import 'package:xl_music/src/app_language.dart';
@@ -71,11 +72,16 @@ final class _Catalog extends Fake
     AccountOperation op,
   ) async {
     searches.add(query);
+    if (query == '甲歌手 潮汐') {
+      return AccountPage(const [
+        AccountItem('101', '潮汐', '甲歌手', durationMs: 182000),
+      ], null);
+    }
     return AccountPage(const [], null);
   }
 }
 
-class _Library extends Fake implements Library {
+class _Library extends Fake implements LocalLibrary {
   final songs = [
     for (final title in [
       '静夜',
@@ -214,7 +220,6 @@ void main() {
       desktop: DesktopControls(),
       unavailableShortcuts: unavailable,
       setGlobalShortcut: (_, _) async {},
-      onAbout: () {},
       aiConnections: c.ai,
       sense: c,
     );
@@ -235,8 +240,12 @@ void main() {
     WidgetTester tester,
     Size size, {
     bool settings = false,
+    bool onDevice = false,
+    _Library? library,
+    Future<void> Function(bool folder)? addMusic,
     bool overlay = false,
     _Catalog? catalog,
+    Future<String>? restore,
     AiConnections? ai,
     Brightness brightness = Brightness.light,
     ThemeAccent accent = ThemeAccent.sky,
@@ -249,14 +258,24 @@ void main() {
     appLanguage.value = language;
     accounts = AccountController.withDependencies(
       qrProviders: {AccountPlatform.qq: ?catalog},
-      nativeCall: (_, _) async => null,
+      nativeCall: (method, _) async =>
+          method == 'secretRead' ? await restore : null,
     );
     deck = catalog == null ? _Deck() : PlaybackDeck(OfflineCloudOutput());
     cloud = CloudLibrary(accounts, plugins: plugins);
     player = CloudPlayback(deck, accounts, plugins: plugins);
-    store = CollectionStore(null, deck, _Library());
+    store = CollectionStore(
+      onDevice ? temp : null,
+      deck,
+      library ?? _Library(),
+    );
+    if (onDevice) store.audio!.toggle();
     c = SenseController(null, store, cloud, player, plugins, ai);
-    await c.load(store.load());
+    if (onDevice) {
+      await tester.runAsync(() => c.load(store.load()));
+    } else {
+      await c.load(store.load());
+    }
     c.select(plugins.firstRecommender!);
     if (catalog != null) {
       const qq = AccountPlatform.qq;
@@ -302,7 +321,7 @@ void main() {
                         SenseLearningPulse(c),
                       ],
                     )
-                  : SensePage(controller: c),
+                  : SensePage(controller: c, addMusic: addMusic),
             ),
           ),
         ),
@@ -345,6 +364,100 @@ void main() {
     expect(c.generated, isTrue, reason: c.notice);
   }
 
+  testWidgets('an empty library opens straight into local picks after import', (
+    tester,
+  ) async {
+    final library = _Library()..songs.clear();
+    final actions = <bool>[];
+    final frame = await show(
+      tester,
+      const Size(820, 550),
+      onDevice: true,
+      library: library,
+      addMusic: (folder) async {
+        actions.add(folder);
+        if (!folder) return;
+        library.songs.addAll(_Library().songs);
+        await store.refresh();
+      },
+    );
+    expect(find.text('先把喜欢的歌加到曲库'), findsOneWidget);
+    expect(_key('generate'), findsNothing);
+    await captureReviewFrame(tester, frame, 'sense-local-empty');
+    await _tap(tester, find.text('添加歌曲'));
+    await _tap(tester, find.text('添加文件夹'));
+    expect(actions, [false, true]);
+    // CollectionStore serializes work behind the asynchronous disk restore.
+    for (var i = 0; i < 60 && store.allTracks.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(store.allTracks, hasLength(5));
+    expect(find.text('为你推荐'), findsOneWidget);
+    expect(find.text('播放 5 首'), findsOneWidget);
+    expect(c.budget.calls, 0);
+    expect(c.learning, isFalse);
+    await captureReviewFrame(tester, frame, 'sense-local-ready');
+    await tester.tap(find.text('更多推荐'));
+    await tester.pump();
+    await waitForRanking(tester);
+    await tester.pumpAndSettle();
+    await _tap(tester, find.text('本机选歌'));
+    expect(find.text('播放 5 首'), findsOneWidget);
+    expect(deck.tracks, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, skip: !hasDesktopWorkspace);
+
+  testWidgets(
+    'local XL Sense is usable before audio analysis, toggle learning and favorites without AI',
+    (tester) async {
+      await show(tester, const Size(1000, 690), onDevice: true);
+      expect(find.text('为你推荐'), findsOneWidget);
+      expect(find.text('找相似的歌'), findsOneWidget);
+      expect(find.text('播放 5 首'), findsOneWidget);
+      expect(find.textContaining('声音分析'), findsNothing);
+      expect(find.text('生成音乐画像'), findsNothing);
+      expect(c.learning, isFalse);
+      await _tap(tester, find.text('音乐记忆'));
+      expect(find.text('本机学习已关闭'), findsOneWidget);
+      await _tap(tester, _key('start-local-learning'));
+      expect(c.learning, isTrue);
+      expect(find.text('正在了解你的听歌习惯'), findsOneWidget);
+      await _tap(tester, find.text('完成').last);
+      Future<void> favorite(String hint, int count) async {
+        await tester.tap(find.byTooltip(hint).first);
+        for (var i = 0; i < 80 && store.favorites.length != count; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(store.favorites.length, count);
+      }
+
+      await favorite('收藏', 1);
+      expect(c.memory.events.single.reason, 'favorite');
+      await _tap(tester, find.text('我的收藏'));
+      expect(find.text('播放 1 首'), findsOneWidget);
+      await favorite('取消收藏', 0);
+      expect(c.memory.events.last.reason, 'unfavorite');
+      expect(find.text('还没有本机收藏'), findsOneWidget);
+      expect(c.budget.calls, 0);
+      expect(deck.tracks, isEmpty);
+      await _tap(tester, find.text('看看为你推荐'));
+      await _tap(tester, find.text('找相似的歌'));
+      await _tap(tester, find.text('静夜').last);
+      expect(find.text('同一位歌手'), findsNWidgets(4));
+      expect(find.text('继续分析'), findsOneWidget);
+      expect(deck.tracks, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    skip: !hasDesktopWorkspace,
+  );
   testWidgets('profile axis can be rejected from music memory', (tester) async {
     await show(tester, const Size(1100, 740));
     await tester.runAsync(
@@ -440,9 +553,11 @@ void main() {
                     'content': jsonEncode({
                       'status': 'draft',
                       'summary': replied ? '你更在意旋律的起伏。' : '你收藏了 $artist 的作品。',
-                      'question': discuss && !replied ? '什么最打动你？' : null,
+                      'question': discuss && !replied
+                          ? '听抒情歌时，你更喜欢哪种感觉？'
+                          : null,
                       if (discuss && !replied)
-                        'choices': ['旋律更重要', '我更想听《空白格》那样克制的歌，慢慢铺开的旋律更容易打动我'],
+                        'choices': ['旋律更重要', '我更喜欢《空白格》那样克制'],
                       if (replied) 'directions': ['治愈', '民谣'],
                       'next': '可以继续探索。',
                       'findings': [
@@ -537,7 +652,7 @@ void main() {
         frame,
         'sense-hub-${size.width.toInt()}',
       );
-      await _tap(tester, find.text('初始化音乐记忆'));
+      await _tap(tester, find.text('生成音乐画像'));
       await captureReviewFrame(
         tester,
         frame,
@@ -554,7 +669,7 @@ void main() {
       expect(c.journal.portrait, isEmpty);
       await _tap(tester, find.text('取消'));
       expect(c.journal.entries, isEmpty);
-      await _tap(tester, find.text('初始化音乐记忆'));
+      await _tap(tester, find.text('生成音乐画像'));
       await analyze('开始 AI 分析');
       expect(find.text('已复用 · 0 tokens'), findsOneWidget);
       expect(find.text('补充或修正（可选）'), findsNothing);
@@ -573,8 +688,9 @@ void main() {
       await _tap(tester, _inDialog(find.text('移除')));
       expect(c.journal.entries, isEmpty);
       await c.memory.setEnabled(true);
+      await tester.pumpAndSettle();
       discuss = true;
-      await _tap(tester, find.text('初始化音乐记忆'));
+      await _tap(tester, find.text('生成音乐画像'));
       await _tap(tester, find.text('结合具体作品分析与对话'));
       await analyze('开始 AI 分析');
       expect(find.textContaining('账号或记忆已变化'), findsNothing);
@@ -584,7 +700,7 @@ void main() {
         frame,
         'sense-discussion-${size.width.toInt()}',
       );
-      final longChoice = find.textContaining('我更想听《空白格》');
+      final longChoice = find.textContaining('我更喜欢《空白格》');
       final card = find
           .ancestor(of: longChoice, matching: find.byType(InkWell))
           .first;
@@ -749,7 +865,7 @@ void main() {
       await _tap(tester, find.byTooltip('从预览移除').first);
       expect(c.results, hasLength(3));
       expect(store.allTracks, hasLength(5));
-      if (Platform.isMacOS) await _tap(tester, _key('more'));
+      if (hasDesktopWorkspace) await _tap(tester, _key('more'));
       await _tap(tester, find.text('保存歌单'));
       expect(
         tester
@@ -768,7 +884,7 @@ void main() {
       expect(find.text('追加队列'), findsNothing);
       await deck.open([edited], 0);
       await tester.pumpAndSettle();
-      if (Platform.isMacOS && width < 480) await _tap(tester, _key('more'));
+      if (hasDesktopWorkspace && width < 480) await _tap(tester, _key('more'));
       await _tap(tester, find.text('追加队列'));
       expect(deck.current, same(edited));
       expect(deck.tracks, hasLength(4));
@@ -829,7 +945,7 @@ void main() {
       final option = find.text('联网找歌');
       final prompt = find.text('在平台曲库找歌');
       await tester.enterText(_key('request'), '想听薛之谦');
-      if (Platform.isMacOS) {
+      if (hasDesktopWorkspace) {
         expect(find.text('已开启联网找歌'), findsNothing);
         expect(find.byTooltip(RegExp('联网找歌')), findsOneWidget);
       } else {
@@ -845,7 +961,7 @@ void main() {
       await generate(tester, _key('generate'));
       expect(prompt, findsNothing);
       expect(catalog.searches, ['薛之谦', '薛之谦']);
-      if (Platform.isMacOS) await _tap(tester, _key('options'));
+      if (hasDesktopWorkspace) await _tap(tester, _key('options'));
       await _tap(tester, option);
       await generate(tester, _key('generate'));
       expect(catalog.searches, hasLength(2));
@@ -869,18 +985,18 @@ void main() {
       await show(tester, const Size(1100, 740));
       await tester.enterText(_key('request'), '别放现场版');
       await generate(tester, _key('generate'));
-      if (Platform.isMacOS) await _tap(tester, _key('more'));
+      if (hasDesktopWorkspace) await _tap(tester, _key('more'));
       await _tap(tester, find.text('记住排除条件'));
       await _tap(tester, _inDialog(find.text('取消')));
       expect(c.book.rules, isEmpty);
-      if (Platform.isMacOS) await _tap(tester, _key('more'));
+      if (hasDesktopWorkspace) await _tap(tester, _key('more'));
       await _tap(tester, find.text('记住排除条件'));
       await _tap(tester, _inDialog(find.text('记住')));
       expect(c.book.rules.single.excludeLive, isTrue);
-      if (Platform.isMacOS) await _tap(tester, _key('more'));
+      if (hasDesktopWorkspace) await _tap(tester, _key('more'));
       await _tap(
         tester,
-        Platform.isMacOS ? find.text('保存听法') : find.byTooltip('保存听法'),
+        hasDesktopWorkspace ? find.text('保存听法') : find.byTooltip('保存听法'),
       );
       await tester.enterText(_inDialog(find.byType(TextField)), '录音室精选');
       await tester.pumpAndSettle();
@@ -939,7 +1055,12 @@ void main() {
       await _tap(tester, find.byTooltip('忘记'));
       expect(c.book.rules, isEmpty);
       expect(c.book.recipes.keys, ['录音室']);
-      await _tap(tester, find.text('3000'));
+      await _tap(tester, find.text('自定义'));
+      await tester.enterText(
+        find.byKey(const ValueKey('custom-budget-input')),
+        '3000',
+      );
+      await _tap(tester, find.text('保存'));
       expect(c.budget.limit, 3000);
       await _tap(tester, find.text('完成').last);
       await _tap(tester, find.text('完成').last);
@@ -953,7 +1074,7 @@ void main() {
       await show(tester, const Size(320, 640));
       await _tap(tester, _key('growth'));
       expect(find.text('活跃天数'), findsNothing);
-      await _tap(tester, find.textContaining('学习进度 ·'));
+      await _tap(tester, find.textContaining('每日推荐准备度 ·'));
       expect(find.text('活跃天数'), findsOneWidget);
       expect(find.text('有效收听（小时）'), findsOneWidget);
       await _tap(tester, find.text('20 首'));
@@ -977,13 +1098,21 @@ void main() {
       await _tap(tester, find.text('继续回答'));
       expect(find.text('自己说说'), findsOneWidget);
       await _tap(tester, find.text('自己说说'));
+      await tester.enterText(find.byType(TextFormField).last, '下雨时想一个人散步');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('只作备注'), findsOneWidget);
       await tester.enterText(find.byType(TextFormField).last, '最近少听摇滚');
       await _tap(tester, find.text('7 天'));
+      expect(find.text('少推荐 摇滚 · 7 天'), findsOneWidget);
+      expect(c.interactions.current, isEmpty);
       await _tap(tester, find.text('保存'));
       expect(c.interactions.current.first.less, isTrue);
       expect(c.interactions.current.first.scope, LearningScope.week);
+      expect(find.textContaining('还没有歌手或风格偏好'), findsNothing);
+      expect(find.text('7 天 · 少推荐 摇滚'), findsOneWidget);
 
-      await _tap(tester, find.text('深度学习'));
+      await _tap(tester, find.textContaining('提问频率 ·'));
+      await _tap(tester, find.text('更常问'));
       expect(c.interactions.frequency, LearningFrequency.deep);
       await _tap(tester, find.text('现在问我'));
       await _tap(tester, find.text('暂停互动'));
@@ -1018,7 +1147,7 @@ void main() {
   });
 
   testWidgets(
-    'learning overlay animates and stays clear of undo during follow-up',
+    'one tap answers the question, shows the actual scope and supports undo',
     (tester) async {
       await show(tester, const Size(460, 620));
       await c.memory.setEnabled(true);
@@ -1050,36 +1179,68 @@ void main() {
         inExclusiveRange(0, 1),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('旋律'));
-      await tester.pumpAndSettle();
-      expect(find.text('旋律抓耳'), findsOneWidget);
-      expect(
-        tester.getBottomLeft(card).dy,
-        lessThanOrEqualTo(tester.getTopLeft(find.byType(SnackBar)).dy),
-      );
-      final anchor = tester.getBottomLeft(card);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-      expect(find.byType(SnackBar), findsNothing);
-      expect(tester.getBottomLeft(card), anchor);
-      await tester.tap(find.text('忽略'));
+      expect(find.text('仅这首 · 长期'), findsOneWidget);
+      await tester.tap(find.text('只喜欢这首'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 60));
       expect(card, findsOneWidget);
       await tester.pumpAndSettle();
       expect(card, findsNothing);
+      expect(c.pendingQuestion, isNull);
+      expect(c.interactions.current.single.onlySong, isTrue);
+      expect(find.textContaining('只记这首'), findsOneWidget);
+      await tester.tap(find.text('撤销'));
+      await tester.pumpAndSettle();
+      expect(c.interactions.current, isEmpty);
       await deck.open([store.allTracks[1]], 0);
       c.askNow();
       await tester.pumpAndSettle();
-      expect(find.text('A'), findsOneWidget);
-      expect(
-        tester.getCenter(find.text('A')).dy,
-        tester.getCenter(find.text('B')).dy,
+      // An unplayed track may not be used for a comparison.
+      expect(find.text('A'), findsNothing);
+      await tester.tap(find.text('说不准'));
+      await tester.pumpAndSettle();
+      expect(c.interactions.current, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a question leaves desktop track names and playback actions accessible',
+    (tester) async {
+      await show(tester, const Size(1050, 730), overlay: true);
+      await c.memory.setEnabled(true);
+      await c.configureInteractions(LearningFrequency.deep);
+      await store.toggleFavorite(store.allTracks.first);
+      await tester.pumpAndSettle();
+      final card = tester.getRect(find.byType(LearningCard));
+      expect(card.left, greaterThan(450));
+      expect(card.right, lessThan(920));
+      expect(find.text('说不准'), findsOneWidget);
+      expect(find.text('还没听过其他的'), findsNothing);
+      await _tap(tester, find.text('只喜欢这首'));
+      final votes = c.interactions.current.single.votes;
+      await _tap(tester, _key('memory-entry'));
+      final answer = find
+          .ancestor(of: find.text('只喜欢这首'), matching: find.byType(ListTile))
+          .first;
+      await _tap(
+        tester,
+        find.descendant(
+          of: answer,
+          matching: find.byType(PopupMenuButton<String>),
+        ),
       );
+      await _tap(tester, find.text('纠正'));
       expect(
-        tester.getCenter(find.text('都喜欢')).dy,
-        tester.getCenter(find.text('都不喜欢')).dy,
+        tester
+            .widget<TextFormField>(find.byType(TextFormField).last)
+            .initialValue,
+        '只喜欢这首',
       );
+      await _tap(tester, find.text('7 天'));
+      await _tap(tester, find.text('保存'));
+      expect(c.interactions.current.single.scope, LearningScope.week);
+      expect(c.interactions.current.single.onlySong, isTrue);
+      expect(c.interactions.current.single.votes, votes);
     },
   );
 
@@ -1101,7 +1262,7 @@ void main() {
       );
       c.askNow();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('爵士'));
+      await tester.tap(find.text('轻松欢快'));
       await tester.pumpAndSettle();
       final surface = find
           .descendant(
@@ -1145,16 +1306,16 @@ void main() {
       expect(c.questionDeferred, isTrue);
       c.resumeQuestion();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('爵士'));
+      await tester.tap(find.text('轻松欢快'));
       await tester.pumpAndSettle();
-      expect(c.interactions.current.first.tag, '爵士');
+      expect(c.interactions.current.first.tag, '轻快');
       expect(c.pendingQuestion, isNull);
       await tester.pump(const Duration(seconds: 3));
       expect(find.text('撤销'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.byType(SnackBar), findsNothing);
-      expect(c.interactions.current.first.tag, '爵士');
+      expect(c.interactions.current.first.tag, '轻快');
     },
   );
 
@@ -1218,6 +1379,160 @@ void main() {
     },
   );
 
+  testWidgets(
+    'daily waits for an in-flight account restore before spending tokens',
+    (tester) async {
+      final restore = Completer<String>();
+      String? secret;
+      var requests = 0;
+      final ai = AiConnections(
+        root: temp,
+        nativeCall: (method, args) async {
+          if (method == 'aiSecretWrite') secret = args['value'] as String;
+          if (method == 'aiSecretRead') return secret;
+          return null;
+        },
+        transport: (_) async {
+          requests++;
+          return AiReply(
+            200,
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': '{"order":[0],"more":[["潮汐","甲歌手","轻快"]]}',
+                  },
+                },
+              ],
+              'usage': {'total_tokens': 235},
+            }),
+          );
+        },
+      );
+      addTearDown(ai.dispose);
+      await tester.runAsync(
+        () => ai.save(AiProvider.deepseek, apiKey: 'fixture-key'),
+      );
+      final catalog = _Catalog();
+      await show(
+        tester,
+        const Size(1040, 740),
+        catalog: catalog,
+        ai: ai,
+        restore: restore.future,
+      );
+      await waitForRanking(tester);
+      await accounts.setEnabled(AccountPlatform.qq, false);
+      await accounts.setEnabled(AccountPlatform.qq, true);
+      expect(c.connected, isFalse);
+      await c.memory.setEnabled(true);
+      await c.journal.confirm([], portrait: '喜欢轻快的电子乐');
+      await c.configureDaily(true, 10, searchMissing: true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(c.selectionProgress?.status, '正在恢复音乐平台连接');
+      expect(requests, 0);
+      expect(c.daily.attempt, isEmpty);
+      restore.complete('fixture');
+      await tester.pump();
+      await tester.pump();
+      await waitForRanking(tester);
+      await tester.pumpAndSettle();
+      expect(c.connected, isTrue);
+      expect(requests, 1);
+      expect(catalog.searches, ['甲歌手 潮汐']);
+      expect(find.textContaining('平台 1 首'), findsOneWidget);
+    },
+    skip: !hasDesktopWorkspace,
+  );
+
+  for (final empty in [false, true]) {
+    testWidgets(
+      'daily reports a missing feed and searches only after consent (empty=$empty)',
+      (tester) async {
+        String? secret;
+        var requests = 0;
+        final ai = AiConnections(
+          root: temp,
+          nativeCall: (method, args) async {
+            if (method == 'aiSecretWrite') secret = args['value'] as String;
+            if (method == 'aiSecretRead') return secret;
+            return null;
+          },
+          transport: (_) async {
+            requests++;
+            return AiReply(
+              200,
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {
+                      'content':
+                          '{"order":[1,0],"more":[["潮汐","甲歌手","明亮的合成器"]]}',
+                    },
+                  },
+                ],
+                'usage': {'total_tokens': 235},
+              }),
+            );
+          },
+        );
+        addTearDown(ai.dispose);
+        await tester.runAsync(
+          () => ai.save(AiProvider.deepseek, apiKey: 'fixture-key'),
+        );
+        final catalog = _Catalog();
+        final library = _Library();
+        if (empty) library.songs.clear();
+        final frame = await show(
+          tester,
+          const Size(1040, 740),
+          catalog: catalog,
+          ai: ai,
+          library: library,
+        );
+        await c.memory.setEnabled(true);
+        await c.journal.confirm([], portrait: '喜欢轻快的电子乐');
+        await c.configureDaily(true, 10);
+        await tester.pump();
+        await tester.pump();
+        await waitForRanking(tester);
+        await tester.pumpAndSettle();
+        expect(requests, empty ? 0 : 1);
+        expect(catalog.searches, isEmpty);
+        if (!empty) {
+          expect(_key('platform-gap'), findsOneWidget);
+          await captureReviewFrame(tester, frame, 'sense-daily-gap');
+          await _tap(tester, _key('mix-details'));
+          expect(find.text('今日歌单来源').hitTestable(), findsOneWidget);
+          await captureReviewFrame(tester, frame, 'sense-daily-details');
+          await _tap(tester, find.byTooltip('关闭').last);
+        } else {
+          expect(c.dailyFailed, isTrue);
+          expect(c.results, isEmpty);
+          await captureReviewFrame(tester, frame, 'sense-daily-empty');
+        }
+        await _tap(tester, _key('platform-retry'));
+        expect(catalog.searches, isEmpty);
+        await tester.tap(find.text('开启并刷新'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 360));
+        await waitForRanking(tester);
+        await tester.pumpAndSettle();
+        expect(catalog.searches, ['甲歌手 潮汐']);
+        expect(requests, empty ? 1 : 2);
+        expect(_key('platform-gap'), findsNothing);
+        expect(find.textContaining('平台 1 首'), findsOneWidget);
+        await captureReviewFrame(
+          tester,
+          frame,
+          'sense-daily-supplement-$empty',
+        );
+      },
+      skip: !hasDesktopWorkspace,
+    );
+  }
+
   testWidgets('daily failure offers a retry and then shows the AI mix', (
     tester,
   ) async {
@@ -1273,9 +1588,9 @@ void main() {
     expect(requests, 2);
     expect(c.showingDaily, isTrue, reason: c.notice);
     expect(_key('daily-retry'), findsNothing);
-    expect(find.textContaining('125 tokens'), findsNothing);
+    expect(find.textContaining('125 tokens').hitTestable(), findsOneWidget);
     expect(find.byTooltip(RegExp('125 tokens')), findsOneWidget);
-    expect(find.textContaining('已结合音乐记忆'), findsNothing);
+    expect(find.textContaining('已结合音乐记忆').hitTestable(), findsOneWidget);
     expect(find.byTooltip(RegExp('已结合音乐记忆')), findsOneWidget);
     await _tap(tester, _key('growth'));
     expect(_key('daily-memory'), findsNothing);
@@ -1296,7 +1611,7 @@ void main() {
     await generate(tester, find.text('刷新今日推荐'));
     expect(requests, 4);
     expect(c.showingDaily, isTrue, reason: c.notice);
-  }, skip: !Platform.isMacOS);
+  }, skip: !hasDesktopWorkspace);
 
   testWidgets('Mac Sense uses the available width when resizing', (
     tester,
@@ -1326,7 +1641,7 @@ void main() {
       expect(song.width, greaterThanOrEqualTo(bounds.width - 2));
       expect(tester.takeException(), isNull);
     }
-  }, skip: !Platform.isMacOS);
+  }, skip: !hasDesktopWorkspace);
 
   testWidgets('desktop mix exposes playback and songs above the fold', (
     tester,
@@ -1347,7 +1662,7 @@ void main() {
     await _tap(tester, _key('memory-entry'));
     await _tap(tester, _key('memory-daily'));
     expect(find.text('音乐记忆与每日推荐'), findsOneWidget);
-  }, skip: !Platform.isMacOS);
+  }, skip: !hasDesktopWorkspace);
 
   testWidgets(
     'memory input previews a preference and reasons change the next mix',
@@ -1358,6 +1673,11 @@ void main() {
         brightness: Brightness.dark,
       );
       await _tap(tester, _key('memory-entry'));
+      await tester.enterText(_key('preference-input'), '不喜欢说唱');
+      await _tap(tester, find.byTooltip('添加偏好'));
+      expect(find.text('嘻哈'), findsWidgets);
+      expect(find.textContaining('只减少推荐'), findsOneWidget);
+      await _tap(tester, find.text('取消').last);
       await tester.enterText(_key('preference-input'), '多听南岸乐队');
       await _tap(tester, find.byTooltip('添加偏好'));
       expect(c.journal.entries, isEmpty);
@@ -1366,7 +1686,7 @@ void main() {
       await captureReviewFrame(tester, frame, 'sense-learning-hub');
       await _tap(tester, find.text('完成'));
       await generate(tester, _key('generate'));
-      expect(find.textContaining('首匹配你的音乐偏好'), findsNothing);
+      expect(find.textContaining('首匹配你的音乐偏好').hitTestable(), findsOneWidget);
       expect(find.byTooltip(RegExp('首匹配你的音乐偏好')), findsOneWidget);
       await captureReviewFrame(tester, frame, 'sense-learning-home');
       final id = c.results.first.id;
@@ -1415,7 +1735,7 @@ void main() {
       expect(catalog.searches, ['旋律说唱']);
       expect(calls, 1);
     },
-    skip: !Platform.isMacOS,
+    skip: !hasDesktopWorkspace,
   );
 
   testWidgets(
@@ -1563,7 +1883,7 @@ void main() {
       expect(c.results, same(old));
       expect(tester.takeException(), isNull);
     },
-    skip: !Platform.isMacOS,
+    skip: !hasDesktopWorkspace,
   );
 
   testWidgets(
@@ -1598,7 +1918,7 @@ void main() {
       await show(tester, const Size(1100, 740), ai: ai);
       await _tap(tester, _key('memory-entry'));
       await _tap(tester, _key('memory-settings'));
-      await _tap(tester, find.text('不限').last);
+      await _tap(tester, find.text('不限制').last);
       await _tap(tester, find.text('完成').last);
       expect(find.text('AI 选歌'), findsNothing);
       expect(find.byTooltip(RegExp('AI 选歌')), findsOneWidget);
@@ -1606,11 +1926,11 @@ void main() {
       await tester.enterText(_key('request'), '想听爵士');
       await tester.pump();
       expect(
-        find.byTooltip(RegExp(Platform.isMacOS ? 'AI 选歌' : 'AI 理解')),
+        find.byTooltip(RegExp(hasDesktopWorkspace ? 'AI 选歌' : 'AI 理解')),
         findsOneWidget,
       );
       expect(requests, 0);
-      if (Platform.isMacOS) {
+      if (hasDesktopWorkspace) {
         await tester.tap(_key('generate'));
         for (
           var i = 0;
@@ -1654,7 +1974,11 @@ void main() {
       expect(requests, 2);
       expect(c.previewRun!.fallback, isTrue);
       expect(find.textContaining('本地推荐 · 本次 123 tokens'), findsNothing);
-      expect(find.byTooltip(RegExp('本地推荐 · 本次 123 tokens')), findsOneWidget);
+      expect(
+        find.textContaining('本次 AI 用量 123 tokens').hitTestable(),
+        findsOneWidget,
+      );
+      expect(find.byTooltip(RegExp('本次 AI 用量 123 tokens')), findsOneWidget);
       await generate(tester, _key('discover'));
       expect(requests, 3);
       await c.budget.setLimit(0);
@@ -1686,7 +2010,7 @@ void main() {
     expect(memory.dx, closeTo(tester.getTopLeft(find.text('缓存管理')).dx, 1));
     expect(memory.dx, closeTo(tester.getTopLeft(find.text('AI 解析每日额度')).dx, 1));
     await _tap(tester, _key('budget'));
-    await _tap(tester, find.text('不限').last);
+    await _tap(tester, find.text('不限制').last);
     expect(c.budget.limit, SenseBudget.unlimited);
     expect(c.budget.calls, 0);
     await tester.ensureVisible(find.text('关于与更新'));
@@ -1695,14 +2019,14 @@ void main() {
     await _tap(tester, find.text('学习与隐私'));
     expect(
       tester
-          .widget<ChoiceChip>(_inDialog(find.widgetWithText(ChoiceChip, '不限')))
+          .widget<ChoiceChip>(_inDialog(find.widgetWithText(ChoiceChip, '不限制')))
           .selected,
       isTrue,
     );
-    await _tap(tester, _inDialog(find.text('12000')));
+    await _tap(tester, _inDialog(find.text('500 万')));
     await _tap(tester, find.text('完成'));
     expect(
-      find.descendant(of: _key('budget'), matching: find.text('12000')),
+      find.descendant(of: _key('budget'), matching: find.text('500 万')),
       findsOneWidget,
     );
   });
@@ -1724,7 +2048,12 @@ void main() {
       await _tap(tester, find.text('Learning & privacy'));
       expect(find.textContaining('Listening history is off'), findsOneWidget);
       expect(find.textContaining('Local mixes need no setup'), findsOneWidget);
-      await _tap(tester, find.text('Off'));
+      await _tap(tester, find.text('Custom'));
+      await tester.enterText(
+        find.byKey(const ValueKey('custom-budget-input')),
+        '0',
+      );
+      await _tap(tester, find.text('Save'));
       expect(c.budget.limit, 0);
       await _tap(tester, find.text('Done'));
       expect(find.text('Learning paused'), findsOneWidget);

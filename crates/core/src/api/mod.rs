@@ -33,6 +33,52 @@ pub fn remove_track(db_path: String, path: String) -> Result<(), String> {
     xl_library::remove(&db_path, &path)
 }
 
+/// No raw samples or artwork are written to the feature cache.
+pub struct AudioFeatureRow {
+    pub path: String,
+    pub stamp: String,
+    pub data: String,
+}
+
+pub fn read_audio_cache(db_path: String) -> Result<Vec<AudioFeatureRow>, String> {
+    xl_library::feature_cache::read(db_path.as_ref())
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(path, stamp, data)| AudioFeatureRow { path, stamp, data })
+                .collect()
+        })
+        .map_err(|error| error.to_string())
+}
+
+pub fn update_audio_cache(
+    db_path: String,
+    remove: Vec<String>,
+    rows: Vec<AudioFeatureRow>,
+) -> Result<(), String> {
+    let rows = rows
+        .into_iter()
+        .map(|row| (row.path, row.stamp, row.data))
+        .collect();
+    xl_library::feature_cache::update(db_path.as_ref(), remove, rows)
+        .map_err(|error| error.to_string())
+}
+
+pub fn analyze_local_audio(path: String) -> Option<Vec<f64>> {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        xl_library::acoustic::analyze(path.as_ref())
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+pub fn local_artwork(path: String, artist: bool) -> Option<Vec<u8>> {
+    xl_library::artwork::load(path.as_ref(), artist)
+}
+
 pub struct ReleaseInfo {
     pub version: String,
     pub notes: String,

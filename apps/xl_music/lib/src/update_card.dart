@@ -7,6 +7,7 @@ import 'design.dart';
 
 import 'release_feed.dart';
 import 'update_controller.dart';
+import 'updates.dart';
 
 class UpdateCard extends StatelessWidget {
   const UpdateCard(this.controller, {super.key});
@@ -32,29 +33,59 @@ class UpdateCard extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.all(20),
-        child: c == null
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    tr(context, '软件更新', 'Software update'),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Icon(Icons.info_outline_rounded, color: p.accentInk),
+                Text(
+                  tr(context, '关于与更新', 'About and updates'),
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
                   ),
-                  const SizedBox(height: 6),
-                  Text(
-                    tr(
-                      context,
-                      '此开发版未配置更新仓库和公钥。',
-                      'This build has no update repository or signing key.',
-                    ),
-                    style: TextStyle(color: p.muted),
+                ),
+                Text(
+                  tr(
+                    context,
+                    'XLMusic · 当前版本 ${Updates.version}',
+                    'XLMusic · Version ${Updates.version}',
                   ),
-                ],
-              )
-            : ListenableBuilder(
-                listenable: c,
-                builder: (context, _) => _panel(context, c),
-              ),
+                  style: TextStyle(color: p.muted, fontSize: 13),
+                ),
+              ],
+            ),
+            const Divider(height: 28),
+            c == null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tr(context, '软件更新', 'Software update'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        tr(
+                          context,
+                          '此开发版未配置更新仓库和公钥。',
+                          'This build has no update repository or signing key.',
+                        ),
+                        style: TextStyle(color: p.muted),
+                      ),
+                    ],
+                  )
+                : ListenableBuilder(
+                    listenable: c,
+                    builder: (context, _) => _panel(context, c),
+                  ),
+          ],
+        ),
       ),
     );
   }

@@ -119,18 +119,32 @@ final class CloudPlayback {
     ], index);
   }
 
+  // Profiles and website snapshots are immutable. Cache only the computed
+  // fingerprint for their lifetime, never authorization or a playback grant.
+  final _fingerprints = Expando<(CloudSource, String)>();
+
   String? historyAccount(CloudSource source) {
     if (!canPlay(source)) return null;
     if (source.platform case final PluginPlatform plugin) {
       return plugins?.revision(plugin);
     }
-    final id = source.web
-        ? accounts.webSnapshot(source.account)?.historyAccountKey
-        : accounts.state(source.account).profile?.id;
+    final identity = source.web
+        ? accounts.webSnapshot(source.account)
+        : accounts.state(source.account).profile;
+    if (identity == null) return null;
+    final cached = _fingerprints[identity];
+    if (cached != null && cached.$1 == source) return cached.$2;
+    final id = switch (identity) {
+      AccountProfile() => identity.id,
+      AccountWebSnapshot() => identity.historyAccountKey,
+      _ => null,
+    };
     if (id == null || id.isEmpty) return null;
-    return sha256
+    final digest = sha256
         .convert(utf8.encode('${source.platform.name}:${source.web}:$id'))
         .toString();
+    _fingerprints[identity] = (source, digest);
+    return digest;
   }
 
   bool matchesRow(MusicRow row, LibraryTrack? track) => switch (row) {
@@ -163,6 +177,7 @@ final class CloudPlayback {
     List<MusicRow> rows, {
     bool Function()? stillValid,
     int limit = 1000,
+    String? recommendationScene,
   }) async {
     final room = limit - deck.tracks.length;
     if (_disposed ||
@@ -183,6 +198,7 @@ final class CloudPlayback {
     return deck.appendTracks(
       added,
       limit: limit,
+      recommendationScene: recommendationScene,
       stillValid: () =>
           !_disposed &&
           stillValid?.call() != false &&
@@ -202,6 +218,8 @@ final class CloudPlayback {
     List<MusicRow> rows,
     int index, {
     bool repeatAll = false,
+    String? recommendationScene,
+    bool pickedTrack = false,
   }) async {
     if (_disposed || index < 0 || index >= rows.length) return;
     final playable = <(int, MusicRow)>[
@@ -213,7 +231,15 @@ final class CloudPlayback {
     _sessions.clear();
     final tracks = [for (final (_, row) in playable) _queueTrack(row)];
     final player = deck;
-    if (repeatAll && player is PlaybackDeck) {
+    if (recommendationScene != null) {
+      if (repeatAll) await player.setMode(PlayMode.repeatAll);
+      await player.openRecommendations(
+        tracks,
+        start,
+        scene: recommendationScene,
+        pickedTrack: pickedTrack,
+      );
+    } else if (repeatAll && player is PlaybackDeck) {
       await player.openInMode(tracks, start, PlayMode.repeatAll);
     } else {
       if (repeatAll) await player.setMode(PlayMode.repeatAll);
@@ -392,20 +418,23 @@ final class CloudPlayback {
       }
       rethrow;
     } on AccountException catch (error) {
-      if ((error == qrStreamNotAuthorized || error == qrStreamVersionUnavailable) &&
+      if ((error == qrStreamNotAuthorized ||
+              error == qrStreamVersionUnavailable) &&
           !load.isCancelled &&
           _valid(session)) {
         final now = DateTime.now();
         _deniedUntil.removeWhere((_, until) => !until.isAfter(now));
-        _deniedUntil[(session.source, session.revision, item.id)] =
-            now.add(const Duration(minutes: 30));
+        _deniedUntil[(session.source, session.revision, item.id)] = now.add(
+          const Duration(minutes: 30),
+        );
       }
       if (error.code != AccountErrorCode.cancelled) {
         log(
           DiagnosticEvent.streamGrantFailed,
           result: switch (error) {
             qrStreamInvalidResponse => DiagnosticResult.invalidGrant,
-            qrStreamNotAuthorized || qrStreamVersionUnavailable => DiagnosticResult.deniedGrant,
+            qrStreamNotAuthorized ||
+            qrStreamVersionUnavailable => DiagnosticResult.deniedGrant,
             qrStreamAddressMissing => DiagnosticResult.missingGrant,
             qrStreamUnsafeMedia => DiagnosticResult.invalidMedia,
             _ => error.code,
@@ -901,7 +930,8 @@ String _accountError(AccountException error, String platform) =>
     switch (error) {
       qrStreamNotAuthorized when platform.contains('网易云') =>
         '网易云音乐暂未提供完整版，可能仅限试听或当前账号无播放权限',
-      qrStreamNotAuthorized when platform.contains('酷狗') => '酷狗未提供这首歌的完整音频，请检查曲目版本或播放权限',
+      qrStreamNotAuthorized when platform.contains('酷狗') =>
+        '酷狗未提供这首歌的完整音频，请检查曲目版本或播放权限',
       qrStreamNotAuthorized => '$platform未授予当前账号这首歌曲的完整播放权限',
       qrStreamVersionUnavailable => qrStreamVersionUnavailable.message,
       qrStreamAddressMissing => qrStreamAddressMissing.message,

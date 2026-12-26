@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app_language.dart';
+
 import 'account_ui.dart';
 import 'accounts/models.dart' hide AccountPage;
 import 'design.dart';
@@ -58,24 +60,42 @@ String describePlatformBoundaryNote(
     }
     if (state.platform == AccountPlatform.qq ||
         state.platform == AccountPlatform.netease) {
-      return '应用内扫码后可查看喜欢、歌单和每日推荐，按账号权限点播。';
+      return appLanguage.value.text(
+        '应用内扫码后可查看喜欢、歌单和每日推荐，按账号权限点播。',
+        'Scan for favorites, playlists, daily picks, and eligible playback.',
+      );
     }
-    return '应用内扫码后可查看个人歌单与曲目。';
+    return appLanguage.value.text(
+      '应用内扫码后可查看个人歌单与曲目。',
+      'Scan to view your playlists and tracks.',
+    );
   }
   return switch (state.platform) {
     AccountPlatform.apple =>
       state.authorized
-          ? '系统原生授权不返回 Apple 账号标识；当前由 macOS MusicKit 提供曲库读取与系统播放器控制，也可按需打开隔离官网。'
-          : '优先使用 macOS MusicKit 原生授权；不可用或未授权时，可降级使用隔离官网窗口并手动同步当前页面可见歌单与曲目。',
+          ? appLanguage.value.text(
+              '系统原生授权不返回 Apple 账号标识；当前由 macOS MusicKit 提供曲库读取与系统播放器控制，也可按需打开隔离官网。',
+              'MusicKit provides library access and playback without disclosing your Apple ID. The isolated browser is optional.',
+            )
+          : appLanguage.value.text(
+              '优先使用 macOS MusicKit 原生授权；不可用或未授权时，可降级使用隔离官网窗口并手动同步当前页面可见歌单与曲目。',
+              'Use MusicKit or manually sync visible playlists and songs in the isolated browser.',
+            ),
     AccountPlatform.spotify => AccountPlatformMeta.of(
       AccountPlatform.spotify,
     ).limitNote,
-    AccountPlatform.netease =>
+    AccountPlatform.netease => appLanguage.value.text(
       '通过原生隔离官网窗口登录与浏览；仅在你手动点击同步时只读读取当前可见昵称、歌单与曲目，网页会话不等同于 API 授权或远程控播。',
-    AccountPlatform.qq =>
+      'Manual sync reads the visible name, playlists, and tracks from the isolated browser. No API or remote controls.',
+    ),
+    AccountPlatform.qq => appLanguage.value.text(
       '通过原生隔离官网窗口登录与浏览；站内登录态仅保留在隔离会话中，仅在手动同步时只读读取页面可见曲库，不采集凭据或私钥。',
-    AccountPlatform.kugou =>
+      'Sign-in stays in an isolated browser. Manual sync reads the visible library without collecting credentials or keys.',
+    ),
+    AccountPlatform.kugou => appLanguage.value.text(
       '通过原生隔离官网窗口登录与浏览；仅在手动同步且个人页已展示可识别收藏区时读取可见条目，不提供接口控播或后台轮询。',
+      'Manual sync reads visible favorites on your profile. No background polling or playback controls.',
+    ),
     AccountPlatform.soda => sodaClientOnlyNote,
   };
 }
@@ -90,26 +110,46 @@ String describePlatformBoundaryNote(
   if (snapshot != null) {
     return switch (snapshot.state) {
       'signedIn' => (
-        '网页已登录',
+        appLanguage.value.text('网页已登录', 'Signed in on the web'),
         AccountBadgeTone.secondary,
         Icons.language_rounded,
       ),
       'signedOut' => (
-        '网页未登录',
+        appLanguage.value.text('网页未登录', 'Signed out on web'),
         AccountBadgeTone.warm,
         Icons.person_off_outlined,
       ),
-      'loading' => ('同步读取中…', AccountBadgeTone.accent, Icons.sync_rounded),
-      _ => ('状态待确认', AccountBadgeTone.warm, Icons.help_outline_rounded),
+      'loading' => (
+        appLanguage.value.text('同步读取中…', 'Syncing…'),
+        AccountBadgeTone.accent,
+        Icons.sync_rounded,
+      ),
+      _ => (
+        appLanguage.value.text('状态待确认', 'Status unknown'),
+        AccountBadgeTone.warm,
+        Icons.help_outline_rounded,
+      ),
     };
   }
   if (hasError) {
-    return ('会话需恢复', AccountBadgeTone.warm, Icons.warning_amber_rounded);
+    return (
+      appLanguage.value.text('会话需恢复', 'Restore session'),
+      AccountBadgeTone.warm,
+      Icons.warning_amber_rounded,
+    );
   }
   if (invalidated) {
-    return ('待重新同步', AccountBadgeTone.neutral, Icons.refresh_rounded);
+    return (
+      appLanguage.value.text('待重新同步', 'Sync again'),
+      AccountBadgeTone.neutral,
+      Icons.refresh_rounded,
+    );
   }
-  return ('未同步', AccountBadgeTone.neutral, Icons.public_outlined);
+  return (
+    appLanguage.value.text('未同步', 'Not synced'),
+    AccountBadgeTone.neutral,
+    Icons.public_outlined,
+  );
 }
 
 /// Interactive isolated-website session workspace for NetEase, QQ, Kugou, and
@@ -158,7 +198,9 @@ class AccountWebSessionPanel extends StatelessWidget {
       hasError: hasError,
     );
     final isLoadingSnapshot = snapshot?.state == 'loading';
-    final syncLabel = isLoadingSnapshot && state.busy ? '同步中…' : '同步官网状态';
+    final syncLabel = isLoadingSnapshot && state.busy
+        ? tr(context, '同步中…', 'Syncing…')
+        : tr(context, '同步官网状态', 'Sync website');
 
     return Container(
       key: ValueKey('account-web-panel-${state.platform.name}'),
@@ -193,10 +235,10 @@ class AccountWebSessionPanel extends StatelessWidget {
                   const SizedBox(width: 6),
                   Text(
                     isAppleFallback
-                        ? '官网降级会话'
+                        ? tr(context, '官网降级会话', 'Web fallback')
                         : qqAutoSignInSession && snapshot?.state == 'signedIn'
-                        ? '官方 QQ 扫码会话'
-                        : '官网隔离会话',
+                        ? tr(context, '官方 QQ 扫码会话', 'QQ QR session')
+                        : tr(context, '官网隔离会话', 'Isolated web session'),
                     style: TextStyle(
                       fontSize: 12.8,
                       fontWeight: FontWeight.w700,
@@ -211,8 +253,12 @@ class AccountWebSessionPanel extends StatelessWidget {
                 icon: webIcon,
                 compact: true,
               ),
-              const AccountStatusPill(
-                label: '网页会话 · 非 API 授权',
+              AccountStatusPill(
+                label: tr(
+                  context,
+                  '网页会话 · 非 API 授权',
+                  'Web session · No API access',
+                ),
                 tone: AccountBadgeTone.neutral,
                 icon: Icons.layers_outlined,
                 compact: true,
@@ -246,10 +292,22 @@ class AccountWebSessionPanel extends StatelessWidget {
                 Expanded(
                   child: Text(
                     isAppleFallback
-                        ? 'MusicKit 未授权或不可用时可改用隔离官网：仅在点击同步时读取官网可见昵称、歌单与曲目，不采集凭据，也不自动后台同步。'
+                        ? tr(
+                            context,
+                            'MusicKit 未授权或不可用时可改用隔离官网：仅在点击同步时读取官网可见昵称、歌单与曲目，不采集凭据，也不自动后台同步。',
+                            'If MusicKit is unavailable, manually sync the visible name, playlists, and songs. No credentials or background sync.',
+                          )
                         : qqAutoSignInSession && snapshot?.state == 'signedIn'
-                        ? '本次登录可自动读取喜欢、歌单和每日推荐，按账号权限点播。默认匿名加载封面缩略图。'
-                        : '仅在你点击同步时读取当前官网可见昵称、歌单与曲目；登录操作完全留在官方隔离窗口内，不采集 Cookie 或密码，也不自动后台轮询。',
+                        ? tr(
+                            context,
+                            '本次登录可自动读取喜欢、歌单和每日推荐，按账号权限点播。默认匿名加载封面缩略图。',
+                            'This session loads favorites, playlists, and daily picks. Playback depends on access. Artwork loads anonymously.',
+                          )
+                        : tr(
+                            context,
+                            '仅在你点击同步时读取当前官网可见昵称、歌单与曲目；登录操作完全留在官方隔离窗口内，不采集 Cookie 或密码，也不自动后台轮询。',
+                            'Sync reads the visible name, playlists, and tracks only on request. Login stays in the isolated browser. No password, cookie collection, or background polling.',
+                          ),
                     style: TextStyle(
                       fontSize: 11.6,
                       color: p.muted,
@@ -286,7 +344,7 @@ class AccountWebSessionPanel extends StatelessWidget {
                     ),
                     onPressed: state.busy ? null : onNavigateLogin,
                     icon: const Icon(Icons.login_rounded, size: 14.5),
-                    label: const Text('官网登录页'),
+                    label: Text(tr(context, '官网登录页', 'Sign-in page')),
                   ),
                 ),
                 TactilePress(
@@ -306,7 +364,7 @@ class AccountWebSessionPanel extends StatelessWidget {
                     ),
                     onPressed: state.busy ? null : onNavigateLibrary,
                     icon: const Icon(Icons.library_music_outlined, size: 14.5),
-                    label: const Text('官网曲库页'),
+                    label: Text(tr(context, '官网曲库页', 'Web library')),
                   ),
                 ),
                 TactilePress(
@@ -407,21 +465,29 @@ class _WebSessionBody extends StatelessWidget {
         'signedOut' => _WebRecoveryCard(
           icon: Icons.person_off_outlined,
           tone: AccountBadgeTone.warm,
-          title: '官网会话当前未登录',
+          title: tr(context, '官网会话当前未登录', 'Signed out on the website'),
           message: current.message.isNotEmpty
               ? current.message
-              : '请先在${state.capabilities.name}官网窗口中完成登录，再点击同步。',
-          hint: '完成登录后若停留在个人主页或我的音乐页面，同步可一并读取可见歌单与曲目。',
+              : tr(
+                  context,
+                  '请先在${state.capabilities.name}官网窗口中完成登录，再点击同步。',
+                  'Sign in to ${state.capabilities.name}, then sync.',
+                ),
+          hint: tr(
+            context,
+            '完成登录后若停留在个人主页或我的音乐页面，同步可一并读取可见歌单与曲目。',
+            'Sync from your profile or library to include visible playlists and tracks.',
+          ),
           actions: [
             _RecoveryAction(
-              label: '去官网登录页',
+              label: tr(context, '去官网登录页', 'Sign in on web'),
               icon: Icons.login_rounded,
               primary: true,
               enabled: !state.busy,
               onPressed: onNavigateLogin,
             ),
             _RecoveryAction(
-              label: '登录后重新同步',
+              label: tr(context, '登录后重新同步', 'Sync after sign-in'),
               icon: Icons.sync_rounded,
               enabled: !state.busy,
               onPressed: onSync,
@@ -431,25 +497,39 @@ class _WebSessionBody extends StatelessWidget {
         'loading' => _WebRecoveryCard(
           icon: Icons.hourglass_top_rounded,
           tone: AccountBadgeTone.accent,
-          title: state.busy ? '正在同步官网会话…' : '官网页面仍在加载或已切换',
+          title: state.busy
+              ? tr(context, '正在同步官网会话…', 'Syncing web session…')
+              : tr(context, '官网页面仍在加载或已切换', 'Page loading or changed'),
           message: current.message.isNotEmpty
               ? current.message
-              : '请等待隔离窗口中的官网页面加载完成，然后重新同步。',
+              : tr(
+                  context,
+                  '请等待隔离窗口中的官网页面加载完成，然后重新同步。',
+                  'Wait for the page to load, then sync again.',
+                ),
           hint: state.busy
-              ? '单次只读读取最多等待数秒，不会修改网页内容。'
-              : '确认官网内容已渲染后点击「重新同步」，或返回官网曲库页。',
+              ? tr(
+                  context,
+                  '单次只读读取最多等待数秒，不会修改网页内容。',
+                  'Read-only sync waits a few seconds and leaves the page unchanged.',
+                )
+              : tr(
+                  context,
+                  '确认官网内容已渲染后点击「重新同步」，或返回官网曲库页。',
+                  'Sync once the page loads or return to the web library.',
+                ),
           actions: state.busy
               ? const []
               : [
                   _RecoveryAction(
-                    label: '重新同步',
+                    label: tr(context, '重新同步', 'Sync again'),
                     icon: Icons.sync_rounded,
                     primary: true,
                     enabled: !state.busy,
                     onPressed: onSync,
                   ),
                   _RecoveryAction(
-                    label: '打开官网曲库页',
+                    label: tr(context, '打开官网曲库页', 'Open web library'),
                     icon: Icons.library_music_outlined,
                     enabled: !state.busy,
                     onPressed: onNavigateLibrary,
@@ -459,27 +539,35 @@ class _WebSessionBody extends StatelessWidget {
         _ => _WebRecoveryCard(
           icon: Icons.help_outline_rounded,
           tone: AccountBadgeTone.warm,
-          title: '暂无法确认官网状态',
+          title: tr(context, '暂无法确认官网状态', 'Website status unknown'),
           message: current.message.isNotEmpty
               ? current.message
-              : '未在当前页面识别到明确登录态或曲库区域，可能处于跳转验证、超时或页面结构变动。',
-          hint: '可重新打开官网登录页或曲库页，待页面稳定后再手动同步。',
+              : tr(
+                  context,
+                  '未在当前页面识别到明确登录态或曲库区域，可能处于跳转验证、超时或页面结构变动。',
+                  'No session or library detected. The website may be verifying access, slow, or changed.',
+                ),
+          hint: tr(
+            context,
+            '可重新打开官网登录页或曲库页，待页面稳定后再手动同步。',
+            'Reopen the sign-in or library page and sync when ready.',
+          ),
           actions: [
             _RecoveryAction(
-              label: '打开官网登录页',
+              label: tr(context, '打开官网登录页', 'Open sign-in page'),
               icon: Icons.login_rounded,
               primary: true,
               enabled: !state.busy,
               onPressed: onNavigateLogin,
             ),
             _RecoveryAction(
-              label: '打开官网曲库页',
+              label: tr(context, '打开官网曲库页', 'Open web library'),
               icon: Icons.library_music_outlined,
               enabled: !state.busy,
               onPressed: onNavigateLibrary,
             ),
             _RecoveryAction(
-              label: '重新同步',
+              label: tr(context, '重新同步', 'Sync again'),
               icon: Icons.sync_rounded,
               enabled: !state.busy,
               onPressed: onSync,
@@ -501,41 +589,57 @@ class _WebSessionBody extends StatelessWidget {
             : Icons.error_outline_rounded,
         tone: AccountBadgeTone.warm,
         title: isClosed
-            ? '官网隔离窗口已关闭或未打开'
+            ? tr(context, '官网隔离窗口已关闭或未打开', 'Web window closed')
             : isTimeout
-            ? '官网操作超时'
-            : '官网同步未完成',
+            ? tr(context, '官网操作超时', 'Website timed out')
+            : tr(context, '官网同步未完成', 'Sync incomplete'),
         message: error.message,
         hint: isClosed
-            ? '为保护隔离会话，窗口关闭后不会自动重开；请手动重新打开登录页或曲库页，就绪后再同步。'
+            ? tr(
+                context,
+                '为保护隔离会话，窗口关闭后不会自动重开；请手动重新打开登录页或曲库页，就绪后再同步。',
+                'Reopen the sign-in or library page manually and sync when ready.',
+              )
             : isTimeout
-            ? '请确认隔离窗口页面已正常加载且网络连接正常，再尝试重新同步或重新打开曲库页。'
-            : '若页面已跳转、登录状态过期或站点结构变化，可先回到官方页面再重新同步。',
+            ? tr(
+                context,
+                '请确认隔离窗口页面已正常加载且网络连接正常，再尝试重新同步或重新打开曲库页。',
+                'Check the connection and wait for the page to load before syncing.',
+              )
+            : tr(
+                context,
+                '若页面已跳转、登录状态过期或站点结构变化，可先回到官方页面再重新同步。',
+                'Return to the service website and sync again.',
+              ),
         actions: [
           if (isClosed && onQqWindowSignIn != null)
             _RecoveryAction(
-              label: '重新 QQ 扫码',
+              label: tr(context, '重新 QQ 扫码', 'Scan QQ again'),
               icon: Icons.qr_code_scanner_rounded,
               primary: true,
               enabled: !state.busy,
               onPressed: onQqWindowSignIn!,
             ),
           _RecoveryAction(
-            label: isClosed ? '重新打开登录页' : '打开官网登录页',
+            label: isClosed
+                ? tr(context, '重新打开登录页', 'Reopen sign-in')
+                : tr(context, '打开官网登录页', 'Open sign-in page'),
             icon: Icons.login_rounded,
             primary: isClosed && onQqWindowSignIn == null,
             enabled: !state.busy,
             onPressed: onNavigateLogin,
           ),
           _RecoveryAction(
-            label: isClosed ? '重新打开曲库页' : '打开官网曲库页',
+            label: isClosed
+                ? tr(context, '重新打开曲库页', 'Reopen library')
+                : tr(context, '打开官网曲库页', 'Open web library'),
             icon: Icons.library_music_outlined,
             enabled: !state.busy,
             onPressed: onNavigateLibrary,
           ),
           if (!isClosed)
             _RecoveryAction(
-              label: '重新同步',
+              label: tr(context, '重新同步', 'Sync again'),
               icon: Icons.sync_rounded,
               primary: true,
               enabled: !state.busy,
@@ -551,21 +655,33 @@ class _WebSessionBody extends StatelessWidget {
         AccountWebActionKind.playlist => _WebRecoveryCard(
           icon: Icons.playlist_play_rounded,
           tone: AccountBadgeTone.accent,
-          title: '已在官网窗口打开歌单',
+          title: tr(context, '已在官网窗口打开歌单', 'Playlist opened in browser'),
           message: webContext.lastTargetName != null
-              ? '当前官网窗口已跳转至歌单「${webContext.lastTargetName}」，原有快照已自动清空。'
-              : '当前官网窗口已跳转至所选歌单，原有快照已自动清空。',
-          hint: '等待官网歌单页面渲染出曲目列表后，点击「同步当前页曲目」即可读取该歌单的可见曲目。',
+              ? tr(
+                  context,
+                  '当前官网窗口已跳转至歌单「${webContext.lastTargetName}」，原有快照已自动清空。',
+                  'Opened “${webContext.lastTargetName}” and cleared the previous snapshot.',
+                )
+              : tr(
+                  context,
+                  '当前官网窗口已跳转至所选歌单，原有快照已自动清空。',
+                  'Opened the playlist and cleared the previous snapshot.',
+                ),
+          hint: tr(
+            context,
+            '等待官网歌单页面渲染出曲目列表后，点击「同步当前页曲目」即可读取该歌单的可见曲目。',
+            'Wait for the tracks to appear, then sync the page.',
+          ),
           actions: [
             _RecoveryAction(
-              label: '同步当前页曲目',
+              label: tr(context, '同步当前页曲目', 'Sync tracks'),
               icon: Icons.sync_rounded,
               primary: true,
               enabled: !state.busy,
               onPressed: onSync,
             ),
             _RecoveryAction(
-              label: '返回官网曲库页',
+              label: tr(context, '返回官网曲库页', 'Back to web library'),
               icon: Icons.library_music_outlined,
               enabled: !state.busy,
               onPressed: onNavigateLibrary,
@@ -575,21 +691,33 @@ class _WebSessionBody extends StatelessWidget {
         AccountWebActionKind.track => _WebRecoveryCard(
           icon: Icons.music_note_rounded,
           tone: AccountBadgeTone.accent,
-          title: '已在官网窗口打开单曲',
+          title: tr(context, '已在官网窗口打开单曲', 'Track opened in browser'),
           message: webContext.lastTargetName != null
-              ? '已在官方隔离窗口打开单曲「${webContext.lastTargetName}」，请直接在官网页面内操作播放。'
-              : '已在官方隔离窗口打开所选单曲，请直接在官网页面内操作播放。',
-          hint: '如需切换其他歌单或查看曲库，可回到官网曲库页后再次手动同步。',
+              ? tr(
+                  context,
+                  '已在官方隔离窗口打开单曲「${webContext.lastTargetName}」，请直接在官网页面内操作播放。',
+                  'Play “${webContext.lastTargetName}” on the website.',
+                )
+              : tr(
+                  context,
+                  '已在官方隔离窗口打开所选单曲，请直接在官网页面内操作播放。',
+                  'Play the selected track on the website.',
+                ),
+          hint: tr(
+            context,
+            '如需切换其他歌单或查看曲库，可回到官网曲库页后再次手动同步。',
+            'Go back to your web library and sync again to change playlists.',
+          ),
           actions: [
             _RecoveryAction(
-              label: '返回官网曲库页',
+              label: tr(context, '返回官网曲库页', 'Back to web library'),
               icon: Icons.library_music_outlined,
               primary: true,
               enabled: !state.busy,
               onPressed: onNavigateLibrary,
             ),
             _RecoveryAction(
-              label: '重新同步',
+              label: tr(context, '重新同步', 'Sync again'),
               icon: Icons.sync_rounded,
               enabled: !state.busy,
               onPressed: onSync,
@@ -599,20 +727,27 @@ class _WebSessionBody extends StatelessWidget {
         AccountWebActionKind.login => _WebRecoveryCard(
           icon: Icons.login_rounded,
           tone: AccountBadgeTone.accent,
-          title: '已打开官网登录页',
-          message:
-              '请在${state.capabilities.name}官方隔离窗口内完成登录（网页会话独立于扫码/API 授权，不会自动切换为已授权）。完成后请点击「登录完成后同步」。',
-          hint: '登录完成后如仍停留在登录页或首页，可先点击「前往官网曲库页」进入个人曲库后再同步，以只读读取可见昵称、歌单与曲目。',
+          title: tr(context, '已打开官网登录页', 'Sign-in page opened'),
+          message: tr(
+            context,
+            '请在${state.capabilities.name}官方隔离窗口内完成登录（网页会话独立于扫码/API 授权，不会自动切换为已授权）。完成后请点击「登录完成后同步」。',
+            'Sign in to ${state.capabilities.name} and sync. Web login is separate from QR and API access.',
+          ),
+          hint: tr(
+            context,
+            '登录完成后如仍停留在登录页或首页，可先点击「前往官网曲库页」进入个人曲库后再同步，以只读读取可见昵称、歌单与曲目。',
+            'Open your library before syncing to read the visible name, playlists, and tracks.',
+          ),
           actions: [
             _RecoveryAction(
-              label: '登录完成后同步',
+              label: tr(context, '登录完成后同步', 'Sync after sign-in'),
               icon: Icons.sync_rounded,
               primary: true,
               enabled: !state.busy,
               onPressed: onSync,
             ),
             _RecoveryAction(
-              label: '前往官网曲库页',
+              label: tr(context, '前往官网曲库页', 'Go to web library'),
               icon: Icons.library_music_outlined,
               enabled: !state.busy,
               onPressed: onNavigateLibrary,
@@ -624,20 +759,28 @@ class _WebSessionBody extends StatelessWidget {
           icon: Icons.library_music_outlined,
           tone: AccountBadgeTone.neutral,
           title: webContext.lastAction == AccountWebActionKind.library
-              ? '已打开官网曲库页'
-              : '已打开官网隔离窗口',
-          message: '待${state.capabilities.name}页面加载完成并展示曲库内容后，点击同步读取可见条目。',
-          hint: '若页面提示尚未登录，请先在隔离窗口内登录或切换至官网登录页。',
+              ? tr(context, '已打开官网曲库页', 'Web library opened')
+              : tr(context, '已打开官网隔离窗口', 'Browser opened'),
+          message: tr(
+            context,
+            '待${state.capabilities.name}页面加载完成并展示曲库内容后，点击同步读取可见条目。',
+            'Wait for ${state.capabilities.name} to show your library, then sync.',
+          ),
+          hint: tr(
+            context,
+            '若页面提示尚未登录，请先在隔离窗口内登录或切换至官网登录页。',
+            'Sign in in the isolated browser first if prompted.',
+          ),
           actions: [
             _RecoveryAction(
-              label: '页面就绪后同步',
+              label: tr(context, '页面就绪后同步', 'Sync when ready'),
               icon: Icons.sync_rounded,
               primary: true,
               enabled: !state.busy,
               onPressed: onSync,
             ),
             _RecoveryAction(
-              label: '去官网登录页',
+              label: tr(context, '去官网登录页', 'Sign in on web'),
               icon: Icons.login_rounded,
               enabled: !state.busy,
               onPressed: onNavigateLogin,
@@ -652,33 +795,41 @@ class _WebSessionBody extends StatelessWidget {
       return _WebRecoveryCard(
         icon: Icons.refresh_rounded,
         tone: AccountBadgeTone.warm,
-        title: '官网会话快照已失效',
-        message: '官网窗口已关闭或页面已发生跳转，先前读取的快照已清除，避免展示过期数据。',
-        hint: '请重新打开官网页面，或确认当前隔离窗口处于目标页面后再次手动同步。',
+        title: tr(context, '官网会话快照已失效', 'Web snapshot expired'),
+        message: tr(
+          context,
+          '官网窗口已关闭或页面已发生跳转，先前读取的快照已清除，避免展示过期数据。',
+          'The page changed or closed. The previous snapshot was cleared.',
+        ),
+        hint: tr(
+          context,
+          '请重新打开官网页面，或确认当前隔离窗口处于目标页面后再次手动同步。',
+          'Open the page you want and sync again.',
+        ),
         actions: [
           if (onQqWindowSignIn != null)
             _RecoveryAction(
-              label: '重新 QQ 扫码',
+              label: tr(context, '重新 QQ 扫码', 'Scan QQ again'),
               icon: Icons.qr_code_scanner_rounded,
               primary: true,
               enabled: !state.busy,
               onPressed: onQqWindowSignIn!,
             ),
           _RecoveryAction(
-            label: '打开官网曲库页',
+            label: tr(context, '打开官网曲库页', 'Open web library'),
             icon: Icons.library_music_outlined,
             primary: onQqWindowSignIn == null,
             enabled: !state.busy,
             onPressed: onNavigateLibrary,
           ),
           _RecoveryAction(
-            label: '打开官网登录页',
+            label: tr(context, '打开官网登录页', 'Open sign-in page'),
             icon: Icons.login_rounded,
             enabled: !state.busy,
             onPressed: onNavigateLogin,
           ),
           _RecoveryAction(
-            label: '重新同步',
+            label: tr(context, '重新同步', 'Sync again'),
             icon: Icons.sync_rounded,
             enabled: !state.busy,
             onPressed: onSync,
@@ -691,10 +842,17 @@ class _WebSessionBody extends StatelessWidget {
     return _WebRecoveryCard(
       icon: Icons.touch_app_outlined,
       tone: AccountBadgeTone.neutral,
-      title: '尚未同步官网会话',
-      message:
-          '先点击上方「官网登录页」或「官网曲库页」主动打开${state.capabilities.name}隔离窗口，页面加载完成后再手动点击「同步官网状态」。',
-      hint: '同步后可直接点选歌单或曲目在官网窗口中打开，点选歌单后可再次同步读取该歌单曲目。',
+      title: tr(context, '尚未同步官网会话', 'Web session not synced'),
+      message: tr(
+        context,
+        '先点击上方「官网登录页」或「官网曲库页」主动打开${state.capabilities.name}隔离窗口，页面加载完成后再手动点击「同步官网状态」。',
+        'Open the ${state.capabilities.name} sign-in or library page above, wait for it to load, and sync.',
+      ),
+      hint: tr(
+        context,
+        '同步后可直接点选歌单或曲目在官网窗口中打开，点选歌单后可再次同步读取该歌单曲目。',
+        'Select a playlist or song on the website, then sync the playlist to see its tracks.',
+      ),
       actions: const [],
     );
   }
@@ -761,8 +919,16 @@ class _SignedInWebContent extends StatelessWidget {
                   Expanded(
                     child: Text(
                       hasName
-                          ? '官网可见昵称：${snapshot.name}'
-                          : '已确认 $platformName 官网网页登录（页面未显示公开昵称）',
+                          ? tr(
+                              context,
+                              '官网可见昵称：${snapshot.name}',
+                              'Profile · ${snapshot.name}',
+                            )
+                          : tr(
+                              context,
+                              '已确认 $platformName 官网网页登录（页面未显示公开昵称）',
+                              'Signed in to $platformName on the web. No public nickname shown.',
+                            ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -782,15 +948,19 @@ class _SignedInWebContent extends StatelessWidget {
                   runSpacing: 5,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    const AccountStatusPill(
-                      label: '手机 QQ 官方扫码 · 已自动读取',
+                    AccountStatusPill(
+                      label: tr(
+                        context,
+                        '手机 QQ 官方扫码 · 已自动读取',
+                        'QQ QR · Synced',
+                      ),
                       tone: AccountBadgeTone.secondary,
                       icon: Icons.qr_code_scanner_rounded,
                       compact: true,
                     ),
                     if (snapshot.showsFavorites)
-                      const AccountStatusPill(
-                        label: '含我喜欢的',
+                      AccountStatusPill(
+                        label: tr(context, '含我喜欢的', 'Includes favorites'),
                         tone: AccountBadgeTone.neutral,
                         icon: Icons.favorite_outline_rounded,
                         compact: true,
@@ -812,7 +982,7 @@ class _SignedInWebContent extends StatelessWidget {
                           Icons.favorite_outline_rounded,
                           size: 13.5,
                         ),
-                        label: const Text('打开我喜欢的'),
+                        label: Text(tr(context, '打开我喜欢的', 'Open favorites')),
                       ),
                     if (onOpenPlaylists != null)
                       TextButton.icon(
@@ -828,7 +998,7 @@ class _SignedInWebContent extends StatelessWidget {
                         ),
                         onPressed: onOpenPlaylists,
                         icon: const Icon(Icons.playlist_play_rounded, size: 14),
-                        label: const Text('打开歌单'),
+                        label: Text(tr(context, '打开歌单', 'Open playlists')),
                       ),
                   ],
                 ),
@@ -848,28 +1018,44 @@ class _SignedInWebContent extends StatelessWidget {
 
         if (!hasAnyItems && qqAutoSignInSession)
           Text(
-            '曲库已连接，可前往「我喜欢的」和「歌单」查看。',
+            tr(
+              context,
+              '曲库已连接，可前往「我喜欢的」和「歌单」查看。',
+              'Library connected. See Favorites and Playlists.',
+            ),
             style: TextStyle(fontSize: 12, color: p.muted),
           )
         else if (!hasAnyItems)
           _WebRecoveryCard(
             icon: Icons.inbox_outlined,
             tone: AccountBadgeTone.neutral,
-            title: '当前官网页面暂无可读歌单或曲目',
+            title: tr(
+              context,
+              '当前官网页面暂无可读歌单或曲目',
+              'No playlists or tracks found on this page',
+            ),
             message: snapshot.message.trim().isNotEmpty
                 ? snapshot.message
-                : '当前页面未渲染出可识别的歌单或曲目列表，可能仍在首页或列表尚未加载完成。',
-            hint: '请点击「前往官网曲库页」切至个人曲库，或等待歌单内容渲染完毕后再次点击「重新同步」。',
+                : tr(
+                    context,
+                    '当前页面未渲染出可识别的歌单或曲目列表，可能仍在首页或列表尚未加载完成。',
+                    'The list may still be loading or you may be on the home page.',
+                  ),
+            hint: tr(
+              context,
+              '请点击「前往官网曲库页」切至个人曲库，或等待歌单内容渲染完毕后再次点击「重新同步」。',
+              'Open your web library or wait for the playlist and sync again.',
+            ),
             actions: [
               _RecoveryAction(
-                label: '前往官网曲库页',
+                label: tr(context, '前往官网曲库页', 'Go to web library'),
                 icon: Icons.library_music_outlined,
                 primary: true,
                 enabled: !busy,
                 onPressed: onNavigateLibrary,
               ),
               _RecoveryAction(
-                label: '重新同步',
+                label: tr(context, '重新同步', 'Sync again'),
                 icon: Icons.sync_rounded,
                 enabled: !busy,
                 onPressed: onSync,
@@ -883,23 +1069,41 @@ class _SignedInWebContent extends StatelessWidget {
               final split = showBoth && constraints.maxWidth >= 520;
 
               final playlistPane = _WebItemPane(
-                title: '官网可见歌单（${snapshot.playlists.length}）',
-                emptyHint: '当前页面未显示歌单列表；如需切换其他歌单，可先返回官网曲库页后同步。',
+                title: tr(
+                  context,
+                  '官网可见歌单（${snapshot.playlists.length}）',
+                  'Visible playlists (${snapshot.playlists.length})',
+                ),
+                emptyHint: tr(
+                  context,
+                  '当前页面未显示歌单列表；如需切换其他歌单，可先返回官网曲库页后同步。',
+                  'Return to the web library and sync to see other playlists.',
+                ),
                 footerHint: qqAutoSignInSession
-                    ? '点击歌单可在应用内查看曲目。'
-                    : '点击歌单在官网窗口打开，待加载完成后再点「同步当前页曲目」读取曲目。',
+                    ? tr(
+                        context,
+                        '点击歌单可在应用内查看曲目。',
+                        'Select a playlist to view tracks here.',
+                      )
+                    : tr(
+                        context,
+                        '点击歌单在官网窗口打开，待加载完成后再点「同步当前页曲目」读取曲目。',
+                        'Open a playlist in the browser and sync when loaded.',
+                      ),
                 items: snapshot.playlists,
                 highlightedId: lastTargetId,
                 busy: busy,
                 itemIcon: Icons.queue_music_rounded,
                 actionTooltipPrefix: qqAutoSignInSession
-                    ? '在应用内查看歌单'
-                    : '在官网窗口打开歌单',
+                    ? tr(context, '在应用内查看歌单', 'View playlist in app')
+                    : tr(context, '在官网窗口打开歌单', 'Open playlist on web'),
                 trailingIcon: qqAutoSignInSession
                     ? Icons.chevron_right_rounded
                     : Icons.open_in_new_rounded,
                 onTapItem: onSelectPlaylist,
-                headerActionLabel: !hasPlaylists ? '返回曲库页' : null,
+                headerActionLabel: !hasPlaylists
+                    ? tr(context, '返回曲库页', 'Back to library')
+                    : null,
                 onHeaderAction: !hasPlaylists ? onNavigateLibrary : null,
               );
 
@@ -909,23 +1113,53 @@ class _SignedInWebContent extends StatelessWidget {
                   onOpenFavorites != null;
               final trackPane = _WebItemPane(
                 title: snapshot.showsFavorites
-                    ? '我喜欢的 / 官网可见曲目（${snapshot.tracks.length}）'
-                    : '官网可见曲目（${snapshot.tracks.length}）',
+                    ? tr(
+                        context,
+                        '我喜欢的 / 官网可见曲目（${snapshot.tracks.length}）',
+                        'Favorites / Visible tracks (${snapshot.tracks.length})',
+                      )
+                    : tr(
+                        context,
+                        '官网可见曲目（${snapshot.tracks.length}）',
+                        'Visible tracks (${snapshot.tracks.length})',
+                      ),
                 emptyHint: qqAutoSignInSession
-                    ? '暂无曲目预览，请前往「我喜欢的」查看。'
-                    : '当前页面未显示单曲列表；点选任意歌单并在页面加载后再次同步即可读取曲目。',
+                    ? tr(
+                        context,
+                        '暂无曲目预览，请前往「我喜欢的」查看。',
+                        'See Favorites to view tracks.',
+                      )
+                    : tr(
+                        context,
+                        '当前页面未显示单曲列表；点选任意歌单并在页面加载后再次同步即可读取曲目。',
+                        'Open a playlist and sync when it has loaded.',
+                      ),
                 footerHint: qqAutoSignInSession
                     ? (autoQqTrackClickable
-                          ? '点击曲目可前往「我喜欢的」查看和点播。'
-                          : '已自动读取曲目。')
-                    : '点击曲目将在官网窗口打开对应单曲页，由你在官方网页内播放。',
+                          ? tr(
+                              context,
+                              '点击曲目可前往「我喜欢的」查看和点播。',
+                              'Select a track to play it in Favorites.',
+                            )
+                          : tr(
+                              context,
+                              '已自动读取曲目。',
+                              'Tracks loaded automatically.',
+                            ))
+                    : tr(
+                        context,
+                        '点击曲目将在官网窗口打开对应单曲页，由你在官方网页内播放。',
+                        'Select a track to open and play it on the website.',
+                      ),
                 items: snapshot.tracks,
                 highlightedId: lastTargetId,
                 busy: busy,
                 itemIcon: Icons.music_note_rounded,
                 actionTooltipPrefix: qqAutoSignInSession
-                    ? (autoQqTrackClickable ? '在应用内查看我喜欢的' : '本轮自动读取曲目')
-                    : '在官网窗口打开单曲',
+                    ? (autoQqTrackClickable
+                          ? tr(context, '在应用内查看我喜欢的', 'View favorites')
+                          : tr(context, '本轮自动读取曲目', 'Synced tracks'))
+                    : tr(context, '在官网窗口打开单曲', 'Open track on web'),
                 trailingIcon: qqAutoSignInSession
                     ? (autoQqTrackClickable
                           ? Icons.chevron_right_rounded
@@ -968,7 +1202,9 @@ class _SignedInWebContent extends StatelessWidget {
                         ),
                         onPressed: busy ? null : onNavigateLibrary,
                         icon: const Icon(Icons.arrow_back_rounded, size: 14.5),
-                        label: const Text('返回官网曲库页查看歌单'),
+                        label: Text(
+                          tr(context, '返回官网曲库页查看歌单', 'Return to playlists'),
+                        ),
                       ),
                     ),
                   ],

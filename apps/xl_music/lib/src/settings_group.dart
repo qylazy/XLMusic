@@ -271,9 +271,11 @@ class SettingChoice<T> extends StatelessWidget {
     required this.values,
     required this.label,
     this.onSelect,
+    this.menuWidth = 174,
     super.key,
   });
   final T selection;
+  final double menuWidth;
   final List<T> values;
   final String Function(T) label;
   final ValueChanged<T>? onSelect;
@@ -284,7 +286,7 @@ class SettingChoice<T> extends StatelessWidget {
     return PlaybackPopover(
       label: label(selection),
       icon: Icons.keyboard_arrow_down_rounded,
-      width: 174,
+      width: menuWidth,
       above: false,
       openOnHover: false,
       enabled: onSelect != null,

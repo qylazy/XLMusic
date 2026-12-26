@@ -1,9 +1,14 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
+
+import 'desktop_platform.dart';
 
 /// Loads a bounded, local thumbnail. A null result lets the caller use its
 /// generated cover. Album artwork is never shared across track paths.
@@ -39,7 +44,11 @@ final class CoverStore {
 
   Future<Uint8List?> _request(LibraryTrack track, String method) {
     final path = track.path;
-    if (!Platform.isMacOS || !path.startsWith('/')) return Future.value();
+    if (!hasDesktopWorkspace ||
+        !p.isAbsolute(path) ||
+        path.contains('\u0000')) {
+      return Future.value();
+    }
     final key = (method, path);
     return _pending.putIfAbsent(key, () {
       final generation = _generation;
@@ -76,7 +85,9 @@ final class CoverStore {
       }
       if (stat.type != FileSystemEntityType.file || stat.size == 0) return null;
 
-      final result = await _channel.invokeMethod<Uint8List>(method, path);
+      final result = Platform.isWindows
+          ? await _portableThumbnail(method, path)
+          : await _channel.invokeMethod<Uint8List>(method, path);
       final bytes =
           result != null &&
               result.isNotEmpty &&
@@ -104,6 +115,48 @@ final class CoverStore {
       } else {
         _waiting.removeFirst().complete();
       }
+    }
+  }
+
+  static Future<Uint8List?> _portableThumbnail(
+    String method,
+    String path,
+  ) async {
+    final bytes = await localArtwork(
+      path: path,
+      artist: method == 'artistThumbnail',
+    );
+    if (bytes == null || bytes.isEmpty) return null;
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final width = descriptor.width, height = descriptor.height;
+      if (width < 1 || height < 1 || width * height > 64000000) return null;
+      final edge = method == 'largeArtwork' ? 500 : 160;
+      if (bytes.length <= _maxThumbnailBytes &&
+          math.max(width, height) <= edge) {
+        return bytes;
+      }
+      final scale = math.min(1.0, edge / math.max(width, height));
+      codec = await descriptor.instantiateCodec(
+        targetWidth: math.max(1, (width * scale).round()),
+        targetHeight: math.max(1, (height * scale).round()),
+      );
+      image = (await codec.getNextFrame()).image;
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data?.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } on Exception {
+      // A malformed image should fall back to the generated cover.
+      return null;
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer?.dispose();
     }
   }
 }

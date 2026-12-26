@@ -29,13 +29,23 @@ String formatSourceBytes(int bytes) {
 }
 
 String sourceQualityLabel(String raw, {bool showRaw = true}) => switch (raw) {
-  'standard' => showRaw ? '标准 (standard)' : '标准',
-  'high' => showRaw ? '高品质 (high)' : '高品质',
-  'lossless' => showRaw ? '无损 (lossless)' : '无损',
+  'standard' => appLanguage.value.text(
+    showRaw ? '标准 (standard)' : '标准',
+    'Standard',
+  ),
+  'high' => appLanguage.value.text(
+    showRaw ? '高品质 (high)' : '高品质',
+    'High quality',
+  ),
+  'lossless' => appLanguage.value.text(
+    showRaw ? '无损 (lossless)' : '无损',
+    'Lossless',
+  ),
   _ => raw,
 };
 
 String sourceSignatureLabel(SourceSignatureStatus status) => switch (status) {
+  SourceSignatureStatus.official => '官方插件',
   SourceSignatureStatus.trusted => '可信发布者',
   SourceSignatureStatus.verified => '已签名 · 未知发布者',
   SourceSignatureStatus.unsigned => '未签名',
@@ -49,44 +59,119 @@ String sourceKeyPreview(String key) => key.length <= 20
   String permission, {
   bool legacy = true,
   bool english = false,
-}) => switch (permission) {
-  'recommend.rank' when english => (
-    'Local ranking',
-    'Sorts anonymous scores and artist groups. No access to listening records, song names, accounts or playback controls.',
-  ),
-  'recommend.rank' => ('本地推荐排序', '按临时编号、歌手分组、熟悉度和评分排序。无法读取歌名、播放历史、账号或直接控制播放。'),
-  'library.metadata' when english => (
-    'Selected song information',
-    'Reads titles, artists and albums for songs in the selected scope. Audio and file paths stay private.',
-  ),
-  'library.metadata' => ('所选歌曲信息', '读取所选范围内的歌名、歌手和专辑，不读取音频和文件路径。'),
-  'ai.classify' when english => (
-    'Optional AI classification',
-    'Starting an AI run sends these fields to your selected AI service. Requests may incur charges. Offline mode uses local rules.',
-  ),
-  'ai.classify' => (
-    '可选 AI 分类',
-    '点击开始 AI 分类后，由播放器将这些字段交给所选 AI 服务，可能产生费用。也可使用离线规则。',
-  ),
-  'playlists.create' when english => (
-    'Create local playlists',
-    'After you review and confirm, XLMusic creates a new playlist for each checked group. Existing playlists remain unchanged.',
-  ),
-  'playlists.create' => ('创建本地歌单', '预览并确认后，由播放器为勾选的分组新建本地歌单，已有歌单保持不变。'),
-  'library.playlists' => ('个人歌单', '在「歌单」展示本平台的个人歌单及曲目。'),
-  'library.recommendations' => ('推荐歌单', '在「推荐歌单」展示本平台的推荐内容及曲目。'),
-  'library.daily' => ('每日推荐', '在「每日推荐」展示本平台的每日歌曲。'),
-  'library.favorites' => ('我喜欢的', '合并展示本平台提供的喜欢列表，不改动原有收藏。'),
-  'search.tracks' => ('歌曲搜索', '接收全局歌曲搜索词并返回本平台的歌曲。'),
-  'search.artists' => ('歌手搜索', '接收全局歌手搜索词并返回本平台的歌手。'),
-  'track.actions' => ('歌曲菜单', '使用本平台的曲目 ID 和所选操作获取相关歌曲。'),
-  'catalog.fetch' => ('在线曲库', '可请求获准域名的公开曲库数据。'),
-  'artwork.fetch' => ('封面', '允许播放器从已批准的域名加载本平台的图片。'),
-  'audio.resolve' when legacy => ('单曲音频地址解析', '仅接收你输入的歌名、歌手与请求音质，返回单曲音频地址。'),
-  'audio.resolve' => ('平台播放', '接收本平台的曲目 ID、歌名、歌手和音质，返回音频地址。'),
-  'ui.extend' => ('界面扩展', '只影响指定入口，停用或卸载即可恢复。'),
-  _ => (permission, '插件声明的权限标识。'),
-};
+}) {
+  final language = english ? AppLanguage.english : AppLanguage.chinese;
+  return switch (permission) {
+    'recommend.rank' when english => (
+      'Local ranking',
+      'Sorts anonymous scores and artist groups. No access to listening records, song names, accounts or playback controls.',
+    ),
+    'recommend.rank' => (
+      '本地推荐排序',
+      '按临时编号、歌手分组、熟悉度和评分排序。无法读取歌名、播放历史、账号或直接控制播放。',
+    ),
+    'library.metadata' when english => (
+      'Selected song information',
+      'Reads titles, artists and albums for songs in the selected scope. Audio and file paths stay private.',
+    ),
+    'library.metadata' => ('所选歌曲信息', '读取所选范围内的歌名、歌手和专辑，不读取音频和文件路径。'),
+    'ai.classify' when english => (
+      'Optional AI classification',
+      'Starting an AI run sends these fields to your selected AI service. Requests may incur charges. Offline mode uses local rules.',
+    ),
+    'ai.classify' => (
+      '可选 AI 分类',
+      '点击开始 AI 分类后，由播放器将这些字段交给所选 AI 服务，可能产生费用。也可使用离线规则。',
+    ),
+    'playlists.create' when english => (
+      'Create local playlists',
+      'After you review and confirm, XLMusic creates a new playlist for each checked group. Existing playlists remain unchanged.',
+    ),
+    'playlists.create' => ('创建本地歌单', '预览并确认后，由播放器为勾选的分组新建本地歌单，已有歌单保持不变。'),
+    'library.playlists' => (
+      language.text('个人歌单', 'My playlists'),
+      language.text('在「歌单」展示本平台的个人歌单及曲目。', 'Show playlists and their tracks.'),
+    ),
+    'library.recommendations' => (
+      language.text('推荐歌单', 'Featured playlists'),
+      language.text(
+        '在「推荐歌单」展示本平台的推荐内容及曲目。',
+        'Show featured playlists and tracks.',
+      ),
+    ),
+    'library.daily' => (
+      language.text('每日推荐', 'Daily picks'),
+      language.text('在「每日推荐」展示本平台的每日歌曲。', 'Show daily recommendations.'),
+    ),
+    'library.favorites' => (
+      language.text('我喜欢的', 'Favorites'),
+      language.text(
+        '合并展示本平台提供的喜欢列表，不改动原有收藏。',
+        'Include favorites from this service without changing saved songs.',
+      ),
+    ),
+    'search.tracks' => (
+      language.text('歌曲搜索', 'Song search'),
+      language.text(
+        '接收全局歌曲搜索词并返回本平台的歌曲。',
+        'Receive search terms and return matching songs.',
+      ),
+    ),
+    'search.artists' => (
+      language.text('歌手搜索', 'Artist search'),
+      language.text(
+        '接收全局歌手搜索词并返回本平台的歌手。',
+        'Receive artist searches and return matching artists.',
+      ),
+    ),
+    'track.actions' => (
+      language.text('歌曲菜单', 'Track menu'),
+      language.text(
+        '使用本平台的曲目 ID 和所选操作获取相关歌曲。',
+        'Find related songs using the track ID and chosen action.',
+      ),
+    ),
+    'catalog.fetch' => (
+      language.text('在线曲库', 'Online catalog'),
+      language.text(
+        '可请求获准域名的公开曲库数据。',
+        'Read public catalog data from approved domains.',
+      ),
+    ),
+    'artwork.fetch' => (
+      language.text('封面', 'Artwork'),
+      language.text(
+        '允许播放器从已批准的域名加载本平台的图片。',
+        'Load images from approved domains.',
+      ),
+    ),
+    'audio.resolve' when legacy => (
+      language.text('单曲音频地址解析', 'Audio URL'),
+      language.text(
+        '仅接收你输入的歌名、歌手与请求音质，返回单曲音频地址。',
+        'Resolve a song using only the title, artist, and requested quality.',
+      ),
+    ),
+    'audio.resolve' => (
+      language.text('平台播放', 'Streaming'),
+      language.text(
+        '接收本平台的曲目 ID、歌名、歌手和音质，返回音频地址。',
+        'Resolve audio using the track ID, title, artist, and quality.',
+      ),
+    ),
+    'ui.extend' => (
+      language.text('界面扩展', 'Interface'),
+      language.text(
+        '只影响指定入口，停用或卸载即可恢复。',
+        'Change specific controls. Disable or uninstall to restore them.',
+      ),
+    ),
+    _ => (
+      permission,
+      language.text('插件声明的权限标识。', 'Permission requested by this plugin.'),
+    ),
+  };
+}
 
 typedef OpenPluginPlatform = void Function(
   PluginPlatform platform, {
@@ -385,7 +470,10 @@ class _SourcesSectionState extends State<SourcesSection> {
     final title = request.title.trim();
     final artist = request.artist.trim();
     if (title.isEmpty) {
-      message(context, const FormatException('请输入歌名'));
+      message(
+        context,
+        FormatException(tr(context, '请输入歌名', 'Enter a song title')),
+      );
       return;
     }
 
@@ -425,13 +513,23 @@ class _SourcesSectionState extends State<SourcesSection> {
           ),
         ], 0);
         if (mounted) {
-          final cacheHint = result.fromCache ? ' · 命中本地缓存' : '';
+          final cacheHint = result.fromCache
+              ? tr(context, ' · 命中本地缓存', ' · Cached')
+              : '';
           final switched = result.source.id != primary.id
-              ? '（已从「${primary.name}」切换）'
+              ? tr(
+                  context,
+                  '（已从「${primary.name}」切换）',
+                  ' (switched from ${primary.name})',
+                )
               : '';
           message(
             context,
-            '正在播放「$title」· 来源：${result.source.name}$switched · ${sourceQualityLabel(result.quality, showRaw: false)}$cacheHint',
+            tr(
+              context,
+              '正在播放「$title」· 来源：${result.source.name}$switched · ${sourceQualityLabel(result.quality, showRaw: false)}$cacheHint',
+              'Playing “$title” · ${result.source.name}$switched${sourceQualityLabel(result.quality, showRaw: false)}$cacheHint',
+            ),
           );
         }
       } on SourceFetchException catch (error) {
@@ -494,7 +592,14 @@ class _SourcesSectionState extends State<SourcesSection> {
       await _run(() async {
         await widget.store.uninstallBroken(issue);
         if (mounted) {
-          message(context, '已移除异常插件「${issue.id}」');
+          message(
+            context,
+            tr(
+              context,
+              '已移除异常插件「${issue.id}」',
+              'Removed broken plugin “${issue.id}”',
+            ),
+          );
         }
       });
     }
@@ -517,7 +622,16 @@ class _SourcesSectionState extends State<SourcesSection> {
       await _run(() async {
         await widget.store.clearCache(sourceId: sourceId);
         if (mounted) {
-          message(context, label != null ? '已清理「$label」的音频缓存' : '已清理全部音源音频缓存');
+          message(
+            context,
+            label != null
+                ? tr(
+                    context,
+                    '已清理「$label」的音频缓存',
+                    'Cleared audio cache for “$label”',
+                  )
+                : tr(context, '已清理全部音源音频缓存', 'Cleared all audio caches'),
+          );
         }
       });
     }
@@ -699,14 +813,29 @@ class _SourcesSectionState extends State<SourcesSection> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
-                                              Text(
-                                                'XL Sense',
-                                                style: TextStyle(
-                                                  fontSize: 16,
-                                                  fontWeight: FontWeight.w700,
-                                                  letterSpacing: -0.25,
-                                                  color: p.ink,
-                                                ),
+                                              Wrap(
+                                                spacing: 8,
+                                                runSpacing: 4,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                children: [
+                                                  Text(
+                                                    'XL Sense',
+                                                    style: TextStyle(
+                                                      fontSize: 16,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      letterSpacing: -0.25,
+                                                      color: p.ink,
+                                                    ),
+                                                  ),
+                                                  const _SignatureTrustBadge(
+                                                    status:
+                                                        SourceSignatureStatus
+                                                            .official,
+                                                    compact: true,
+                                                  ),
+                                                ],
                                               ),
                                               const SizedBox(height: 3),
                                               Text(
@@ -815,7 +944,11 @@ class _SourcesSectionState extends State<SourcesSection> {
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    '检测到 ${issues.length} 个异常安装项',
+                                    tr(
+                                      context,
+                                      '检测到 ${issues.length} 个异常安装项',
+                                      '${issues.length} installation issues',
+                                    ),
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w700,
@@ -952,7 +1085,13 @@ class _StandaloneHeader extends StatelessWidget {
                     ),
                   ),
                   child: Text(
-                    desktop ? '本地插件 · 隔离沙箱' : '仅桌面端',
+                    desktop
+                        ? tr(
+                            context,
+                            '本地插件 · 隔离沙箱',
+                            'Local plugins · Sandboxed',
+                          )
+                        : tr(context, '仅桌面端', 'Desktop only'),
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
@@ -1081,7 +1220,7 @@ class _EmbeddedSourceToolbar extends StatelessWidget {
                       ),
                     ),
                     child: Text(
-                      '$issueCount 项异常',
+                      tr(context, '$issueCount 项异常', '$issueCount issues'),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -1164,7 +1303,7 @@ class _SourceErrorBanner extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
                 onPressed: onRetry,
-                child: const Text('重试'),
+                child: Text(tr(context, '重试', 'Retry')),
               ),
             ],
           ),
@@ -1225,8 +1364,16 @@ class _LastFetchBanner extends StatelessWidget {
               children: [
                 Text(
                   ok
-                      ? '「${feedback.title}」已由「${result!.source.name}」解析'
-                      : '「${feedback.title}」获取失败',
+                      ? tr(
+                          context,
+                          '「${feedback.title}」已由「${result!.source.name}」解析',
+                          'Resolved “${feedback.title}” via “${result.source.name}”',
+                        )
+                      : tr(
+                          context,
+                          '「${feedback.title}」获取失败',
+                          'Could not fetch “${feedback.title}”',
+                        ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1238,7 +1385,11 @@ class _LastFetchBanner extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   ok
-                      ? '音质：${sourceQualityLabel(result!.quality, showRaw: false)} · ${result.fromCache ? '命中音频缓存' : '已下载并缓存'} · 尝试 ${attempts.length} 次'
+                      ? tr(
+                          context,
+                          '音质：${sourceQualityLabel(result!.quality, showRaw: false)} · ${result.fromCache ? '命中音频缓存' : '已下载并缓存'} · 尝试 ${attempts.length} 次',
+                          'Quality: ${sourceQualityLabel(result.quality, showRaw: false)} · ${result.fromCache ? "Cached" : "Downloaded"} · ${attempts.length} attempts',
+                        )
                       : feedback.failure!.message.replaceAll('\n', '；'),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -1259,11 +1410,11 @@ class _LastFetchBanner extends StatelessWidget {
                 ),
               ),
               onPressed: onInspect,
-              child: const Text('尝试明细'),
+              child: Text(tr(context, '尝试明细', 'Details')),
             ),
           ],
           IconButton(
-            tooltip: '关闭提示',
+            tooltip: tr(context, '关闭提示', 'Dismiss'),
             visualDensity: VisualDensity.compact,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
             padding: EdgeInsets.zero,
@@ -1321,8 +1472,16 @@ class _SourceCacheSummaryBar extends StatelessWidget {
                   children: [
                     Text(
                       files == 0
-                          ? '音源音频缓存 · 0 首（0 B）'
-                          : '音源音频缓存 · $files 首（${formatSourceBytes(bytes)}）',
+                          ? tr(
+                              context,
+                              '音源音频缓存 · 0 首（0 B）',
+                              'Audio cache · 0 tracks (0 B)',
+                            )
+                          : tr(
+                              context,
+                              '音源音频缓存 · $files 首（${formatSourceBytes(bytes)}）',
+                              'Audio cache · $files tracks (${formatSourceBytes(bytes)})',
+                            ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1334,7 +1493,11 @@ class _SourceCacheSummaryBar extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      '按插件独立存储（单源上限 64 首 / 256 MiB），与本地曲库隔离。',
+                      tr(
+                        context,
+                        '按插件独立存储（单源上限 64 首 / 256 MiB），与本地曲库隔离。',
+                        'Each source stores up to 64 tracks or 256 MiB separately from your library.',
+                      ),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11.5, color: p.muted),
@@ -1359,7 +1522,7 @@ class _SourceCacheSummaryBar extends StatelessWidget {
                     ),
                   ),
                   onPressed: busy ? null : onClearAll,
-                  child: const Text('清理全部缓存'),
+                  child: Text(tr(context, '清理全部缓存', 'Clear all caches')),
                 ),
               ],
             ],
@@ -1385,7 +1548,11 @@ class _SourceCacheSummaryBar extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          '残留缓存 ${c.sourceId} · ${c.files} 首 (${formatSourceBytes(c.bytes)})',
+                          tr(
+                            context,
+                            '残留缓存 ${c.sourceId} · ${c.files} 首 (${formatSourceBytes(c.bytes)})',
+                            'Leftover cache · ${c.sourceId} · ${c.files} tracks (${formatSourceBytes(c.bytes)})',
+                          ),
                           style: TextStyle(
                             fontSize: 11,
                             color: p.muted,
@@ -1396,7 +1563,7 @@ class _SourceCacheSummaryBar extends StatelessWidget {
                         InkWell(
                           onTap: busy ? null : () => onClearSingle(c.sourceId),
                           child: Text(
-                            '清理',
+                            tr(context, '清理', 'Clear'),
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
@@ -1476,7 +1643,9 @@ class _SourceIssueCard extends StatelessWidget {
                         border: Border.all(color: p.line),
                       ),
                       child: Text(
-                        issue.enabled ? '原状态：已启用' : '原状态：已停用',
+                        issue.enabled
+                            ? tr(context, '原状态：已启用', 'Previously enabled')
+                            : tr(context, '原状态：已停用', 'Previously disabled'),
                         style: TextStyle(fontSize: 10.5, color: p.muted),
                       ),
                     ),
@@ -1508,7 +1677,7 @@ class _SourceIssueCard extends StatelessWidget {
               ),
             ),
             onPressed: busy ? null : onRemove,
-            child: const Text('卸载异常项'),
+            child: Text(tr(context, '卸载异常项', 'Remove broken plugin')),
           ),
         ],
       ),
@@ -1822,7 +1991,11 @@ class _SourceModuleCardState extends State<_SourceModuleCard> {
                       _SourceHostChip(host: host, compact: compact),
                   if (cache != null)
                     Text(
-                      '缓存：${cache.files} 首 · ${formatSourceBytes(cache.bytes)}',
+                      tr(
+                        context,
+                        '缓存：${cache.files} 首 · ${formatSourceBytes(cache.bytes)}',
+                        'Cache · ${cache.files} tracks · ${formatSourceBytes(cache.bytes)}',
+                      ),
                       style: TextStyle(
                         fontSize: 11.5,
                         color: p.accentInk,
@@ -1926,7 +2099,7 @@ class _SignatureTrustBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     final (IconData icon, Color fg, Color bg, Color border) = switch (status) {
-      SourceSignatureStatus.trusted => (
+      SourceSignatureStatus.official || SourceSignatureStatus.trusted => (
         Icons.verified_rounded,
         p.accentInk,
         p.accentSoft,
@@ -1966,6 +2139,7 @@ class _SignatureTrustBadge extends StatelessWidget {
           Flexible(
             child: Text(
               tr(context, sourceSignatureLabel(status), switch (status) {
+                SourceSignatureStatus.official => 'Official plugin',
                 SourceSignatureStatus.trusted => 'Trusted publisher',
                 SourceSignatureStatus.verified => 'Signed · Unknown publisher',
                 SourceSignatureStatus.unsigned => 'Unsigned',

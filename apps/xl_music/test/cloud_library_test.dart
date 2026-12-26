@@ -485,6 +485,7 @@ void main() {
 
       now = DateTime(2026, 12, 19);
       expect(library.page(_daily, _netApi).loaded, isFalse);
+      expect(library.matchingTracks(_netApi, ''), isEmpty);
       await library.loadAll(_daily, _netApi);
       expect(library.page(_daily, _netApi).items.map((item) => item.id), [
         '19:0',

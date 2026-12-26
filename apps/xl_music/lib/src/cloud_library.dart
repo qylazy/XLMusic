@@ -138,25 +138,27 @@ final class CloudLibrary extends ChangeNotifier {
       return const [];
     }
     final candidates = <String, AccountItem>{};
-    for (final entry in _pages.entries) {
-      final key = entry.key;
-      if (key.source == source &&
-          (key.playlistId != null ||
-              key.section == CloudSection.favorites ||
-              key.section == CloudSection.daily)) {
-        for (final item in entry.value.result?.items ?? const <AccountItem>[]) {
-          if ('${item.name} ${item.subtitle}'.toLowerCase().contains(query)) {
-            candidates.putIfAbsent(item.id, () => item);
-          }
-        }
-      }
-    }
-    if (source.web) {
-      for (final item in platform!.website!.tracks) {
-        if ('${item.name} ${item.subtitle}'.toLowerCase().contains(query)) {
+    void collect(Iterable<AccountItem> items) {
+      for (final item in items) {
+        if (query.isEmpty ||
+            '${item.name} ${item.subtitle}'.toLowerCase().contains(query)) {
           candidates.putIfAbsent(item.id, () => item);
         }
       }
+    }
+
+    for (final entry in _pages.entries) {
+      final key = entry.key;
+      if (key.source != source || entry.value.day != _day(key)) continue;
+      if (key.playlistId != null || key.section == CloudSection.daily) {
+        collect(entry.value.result?.items ?? const []);
+      } else if (key.section == CloudSection.favorites) {
+        // Include pending like/unlike edits, just like the visible list.
+        collect(page(CloudSection.favorites, source).items);
+      }
+    }
+    if (source.web) {
+      collect(platform!.website!.tracks);
     }
     return candidates.values.toList();
   }

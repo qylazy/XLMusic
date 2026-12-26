@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
@@ -129,6 +130,48 @@ void main() {
     }
     output = _Output();
     deck = PlaybackDeck(output, root: root, random: Random(17));
+  });
+
+  test('system cover updates after metadata and rejects stale completions', () async {
+    final session = SystemMediaSession(deck);
+    addTearDown(session.detach);
+    final slow = Completer<Uint8List?>();
+    final image = await File('assets/branding/xlmusic-app-icon.png').readAsBytes();
+    session.setCoverLoader((track) async {
+      if (track == songs.first) return slow.future;
+      return track == songs[1] ? image : null;
+    });
+    await deck.open(songs.take(3).toList(), 0);
+    expect(session.mediaItem.value?.title, songs.first.title);
+    expect(session.mediaItem.value?.artUri, isNull);
+    await deck.step(1);
+    final item = await session.mediaItem
+        .firstWhere((item) => item?.artUri != null)
+        .timeout(const Duration(seconds: 5));
+    expect(item!.title, songs[1].title);
+    final cover = File.fromUri(item.artUri!);
+    expect(await cover.readAsBytes(), session.thumbnail);
+    expect(session.thumbnail!.length, lessThan(512 * 1024));
+    await deck.pause();
+    expect(session.mediaItem.value?.artUri, cover.uri);
+    await deck.step(1);
+    slow.complete(image);
+    await Future<void>.delayed(Duration.zero);
+    expect(session.mediaItem.value?.title, songs[2].title);
+    expect(session.mediaItem.value?.artUri, isNull);
+    expect(session.thumbnail, isNull);
+  });
+
+  test('local segue queues in order without replacing playback or duplicating the tail', () async {
+    await deck.open(songs.take(4).toList(), 0);
+    await deck.queueLocalMix(songs.first, [songs[3],songs[5]]);
+    expect(deck.current, songs.first);
+    expect(deck.tracks, [songs[0],songs[3],songs[5],songs[1],songs[2]]);
+    expect(deck.upcomingTrack,songs[3]);
+    await deck.step(1);
+    expect(deck.upcomingTrack,songs[5]);
+    await expectLater(deck.queueLocalMix(songs.first,[songs[6]]),throwsStateError);
+    expect(deck.current,songs[3]);
   });
 
   tearDown(() async {

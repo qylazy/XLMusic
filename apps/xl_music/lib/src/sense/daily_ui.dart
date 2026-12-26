@@ -8,11 +8,13 @@ Future<bool> _dailyConsent(BuildContext ctx, AiConnections ai, bool upgrade) {
         ? t('每日 AI 推荐现在会结合音乐记忆', 'Daily mixes now use music memory')
         : t('开启每日 AI 推荐？', 'Enable daily AI mixes?'),
     t(
-      Platform.isMacOS
-          ? '学习达标或确认画像后，每天首次打开时读取已连接平台的收藏和每日推荐，排除已收藏和听过的歌曲。向 ${ai.selected.label} (${senseTarget(ai).model}) 发送画像、偏好及互动回答、曲库标签汇总、候选歌名和歌手、标签、收藏与近 7 天收听概况（不限额度时分批提炼全部符合条件的作品），生成歌单。每周最多自动更新一次画像。设置限额时会保留 2,400 tokens 供手动使用。'
+      hasDesktopWorkspace
+          ? '资料足够或确认画像后，每天首次打开时结合本机曲库、平台收藏和每日推荐，避开收藏和听过的作品。新歌不足时，只用 AI 建议的歌名和歌手在已连接平台搜索，可在每日推荐里关闭。\n\n'
+                '${ai.selected.label} (${senseTarget(ai).model}) 会收到画像、偏好、互动回答、标签汇总、候选歌名与歌手、收藏和近 7 天收听概况。不限额度时会分批提炼符合条件的作品。每周最多自动更新一次画像，设置限额时为手动使用预留 2,400 tokens。'
           : '学习达标或确认画像后，每天首次打开 XL Sense 时会向 ${ai.selected.label} (${senseTarget(ai).model}) 发送临时编号、音乐标签和汇总统计，自动生成推荐并最多每周更新一次画像。设置限额时会保留 2,400 tokens 供主动使用。',
-      Platform.isMacOS
-          ? 'Once ready, load favorites and daily feeds from connected services to filter out saved and previously heard tracks. Share your profile, preferences and learning answers, library tag summary, candidate titles, artists, tags, favorites and 7-day listening summary (all eligible tracks in batches with unlimited budget) with ${ai.selected.label} (${senseTarget(ai).model}) for daily mixes and weekly profile updates. With a daily cap, reserves 2,400 tokens for manual use.'
+      hasDesktopWorkspace
+          ? 'Once ready, read favorites and daily feeds to avoid saved and previously heard tracks. When short of new music, search connected services using only suggested titles and artists. You can turn this off in Daily Mix.\n\n'
+                'Share your profile, preferences, answers, tag summary, candidate credits, favorites and 7-day listening summary with ${ai.selected.label} (${senseTarget(ai).model}). Unlimited mode processes eligible tracks in batches. Profiles update at most weekly. Daily caps reserve 2,400 tokens for manual use.'
           : 'After readiness or profile confirmation, send anonymous IDs, music tags and aggregates to ${ai.selected.label} (${senseTarget(ai).model}) for daily mixes and weekly profile updates. With a daily cap, reserves 2,400 tokens for manual requests.',
     ),
     t('允许自动生成', 'Allow automatic generation'),
@@ -43,7 +45,14 @@ Future<void> _authorizeDaily(
   if (!ctx.mounted || !c.hasModel || target != senseTarget(ai)) return;
   if (upgrade && !c.needsDailyConsent) return;
   if (!accepted && !upgrade) return;
-  await guard(ctx, () => c.configureDaily(accepted, c.daily.count));
+  await guard(
+    ctx,
+    () => c.configureDaily(
+      accepted,
+      c.daily.count,
+      searchMissing: accepted && hasDesktopWorkspace,
+    ),
+  );
 }
 
 Future<void> _dailyDialog(BuildContext context, SenseController c) async {
@@ -77,15 +86,20 @@ Future<void> _dailyDialog(BuildContext context, SenseController c) async {
                   onChanged: (v) => guard(ctx, () => c.memory.setEnabled(v)),
                 ),
                 _DisclosureSection(
-                  title: t(
-                    '学习进度 · ${(g.fraction * 100).floor()}%',
-                    'Learning · ${(g.fraction * 100).floor()}%',
-                  ),
+                  title: c.journal.portrait.isNotEmpty
+                      ? t(
+                          '每日推荐准备度 · 已有画像',
+                          'Daily mix readiness · Profile available',
+                        )
+                      : t(
+                          '每日推荐准备度 · ${(g.fraction * 100).floor()}%',
+                          'Daily mix readiness · ${(g.fraction * 100).floor()}%',
+                        ),
                   children: [
                     Text(
                       t(
-                        '综合近 90 天记录，无需每项达标。平台收听仅计本次。',
-                        'Based on up to 90 days of listens, saved songs and search history. Platform listens count this session only.',
+                        '统计近 90 天的主动点播、当前收藏和搜索记录。平台歌曲和时长只计本次运行，开启平台记忆后还会保留活跃日期。确认画像后可提前就绪。',
+                        'Based on 90 days of deliberate plays, current favorites and searches. Platform tracks and hours count for this session. Platform memory also retains active dates. A confirmed profile unlocks daily mixes early.',
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -148,6 +162,24 @@ Future<void> _dailyDialog(BuildContext context, SenseController c) async {
                           await _authorizeDaily(ctx, c);
                         },
                 ),
+                if (hasDesktopWorkspace &&
+                    c.dailyEnabled &&
+                    c.daily.platformDiscovery)
+                  SwitchListTile(
+                    key: const ValueKey('sense-daily-search'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(t('新歌不足时联网补选', 'Find more songs online')),
+                    subtitle: Text(
+                      t(
+                        '只用 AI 建议的歌名和歌手搜索已连接平台，核对版本后加入歌单。',
+                        'Search connected catalogs by suggested title and artist, then verify each version.',
+                      ),
+                    ),
+                    value: c.daily.searchMissing,
+                    onChanged: c.busy
+                        ? null
+                        : (v) => guard(ctx, () => c.setDailySearch(v)),
+                  ),
                 if (!allowed)
                   Text(
                     !c.store.historyEnabled
@@ -200,6 +232,123 @@ Future<void> _dailyDialog(BuildContext context, SenseController c) async {
   if (seed == true && context.mounted) await _seed(context, c);
 }
 
+class _OnlineSupplement extends StatelessWidget {
+  const _OnlineSupplement(this.c);
+  final SenseController c;
+
+  static bool available(SenseController c) =>
+      c.canDaily &&
+      c.daily.personalized &&
+      c.daily.platformDiscovery &&
+      !c.daily.searchMissing &&
+      c.canSearchPlatforms;
+
+  Future<void> _search(BuildContext context) async {
+    if (!available(c) || c.busy) return;
+    final target = senseTarget(c.ai!);
+    final revision = c.sourceRevision;
+    final ok = await _confirm(
+      context,
+      tr(context, '让每日推荐联网补选？', 'Find more songs online?'),
+      tr(
+        context,
+        '这次会重新生成歌单并消耗 AI 额度。以后新歌不足时，用 AI 建议的歌名和歌手在已连接平台搜索。不会把听歌记录发给搜索平台。可在「每日推荐」中关闭。',
+        'Refresh this mix using your AI budget. When future mixes need more music, search connected services by suggested title and artist only. Your listening history stays out of searches. Turn off in Daily Mix.',
+      ),
+      tr(context, '开启并刷新', 'Enable and refresh'),
+    );
+    if (!ok ||
+        !context.mounted ||
+        !available(c) ||
+        c.busy ||
+        revision != c.sourceRevision ||
+        target != senseTarget(c.ai!)) {
+      return;
+    }
+    await c.setDailySearch(true);
+    if (context.mounted &&
+        c.canDaily &&
+        revision == c.sourceRevision &&
+        c.daily.searchMissing &&
+        target == senseTarget(c.ai!)) {
+      await c.refreshDailyMix();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => TextButton(
+    key: const ValueKey('sense-platform-retry'),
+    onPressed: c.busy ? null : () => guard(context, () => _search(context)),
+    child: Text(tr(context, '联网补选', 'Find online')),
+  );
+}
+
+class _PlatformGap extends StatelessWidget {
+  const _PlatformGap(this.c);
+  final SenseController c;
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => tr(context, zh, en);
+    final p = context.palette;
+    final report = c.daily.sources;
+    final line = switch (report) {
+      _ when !c.connected => t(
+        '音乐平台连接未恢复，这次只从本机曲库选歌。',
+        'Music services could not reconnect. This mix uses your local library.',
+      ),
+      null => t('这份已保存的歌单只包含本机歌曲。', 'This saved mix only has local tracks.'),
+      _ when report.unanswered > 0 && report.verified == 0 => t(
+        '联网补选时有 ${report.unanswered} 首搜索失败，本次没有补入平台歌曲。',
+        'Search failed for ${report.unanswered} suggestions. No streaming tracks were added.',
+      ),
+      _ when report.searched > 0 && report.verified == 0 => t(
+        '联网核对了 ${report.searched} 首，未找到可用的匹配版本。',
+        'No eligible versions matched ${report.searched} extra suggestions.',
+      ),
+      _ when report.feeds == 0 => t(
+        '已连接的平台没有提供每日歌单。',
+        'Connected services did not offer a daily playlist.',
+      ),
+      _ when report.failed == report.feeds => t(
+        '平台歌单加载失败。',
+        'Could not load the platform playlists.',
+      ),
+      _ when report.received == 0 => t(
+        '平台今日没有返回歌曲。',
+        'Today’s platform feeds returned no tracks.',
+      ),
+      _ when report.eligible == 0 => t(
+        '平台返回 ${report.received} 首，排除熟歌、重复和不可用版本后没有新歌。',
+        'No new eligible tracks remained after filtering ${report.received} feed results.',
+      ),
+      _ => t('这次只选中了本机歌曲。', 'Only local tracks were selected for this mix.'),
+    };
+    return Padding(
+      key: const ValueKey('sense-platform-gap'),
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        children: [
+          Icon(Icons.cloud_outlined, size: 16, color: p.muted),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(line, style: TextStyle(color: p.muted, fontSize: 13)),
+          ),
+          if (_OnlineSupplement.available(c))
+            _OnlineSupplement(c)
+          else if (c.canDaily &&
+              (report == null || report.feeds > 0 || c.canSearchPlatforms))
+            TextButton(
+              key: const ValueKey('sense-platform-retry'),
+              onPressed: () => guard(context, c.refreshDailyMix),
+              child: Text(t('重新选歌', 'Refresh mix')),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _DailyNotice extends StatelessWidget {
   const _DailyNotice(this.c, this.message);
   final SenseController c;
@@ -217,19 +366,24 @@ class _DailyNotice extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(child: _Note(message)),
           const SizedBox(width: 8),
-          Tooltip(
-            message: tr(
-              context,
-              '重新请求 AI 选歌，会消耗 token',
-              'Request a new AI mix. Uses tokens.',
+          if (c.results.isEmpty && _OnlineSupplement.available(c))
+            _OnlineSupplement(c)
+          else
+            Tooltip(
+              message: tr(
+                context,
+                '重新请求 AI 选歌，会消耗 token',
+                'Request a new AI mix. Uses tokens.',
+              ),
+              child: TextButton.icon(
+                key: const ValueKey('sense-daily-retry'),
+                onPressed: c.busy
+                    ? null
+                    : () => guard(context, c.retryDailyMix),
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(tr(context, '重试', 'Retry')),
+              ),
             ),
-            child: TextButton.icon(
-              key: const ValueKey('sense-daily-retry'),
-              onPressed: c.busy ? null : () => guard(context, c.retryDailyMix),
-              icon: const Icon(Icons.refresh_rounded, size: 16),
-              label: Text(tr(context, '重试', 'Retry')),
-            ),
-          ),
         ],
       ),
     );

@@ -38,4 +38,7 @@ flutter:
     - assets/branding/xlmusic-app-icon-dark.png
     - assets/branding/vinyl-lp.png
     - assets/licenses/qmweb-sign.txt
+    - assets/licenses/lyric-readings.txt
+    - assets/jyutping.tsv.gz
+    - assets/pinyin.tsv.gz
     - assets/platforms/

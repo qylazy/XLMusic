@@ -47,6 +47,10 @@ pub(super) fn is_candidate(path: &Path) -> bool {
 }
 
 pub(super) fn read(path: &Path) -> Result<Audio> {
+    read_metadata(path, false)
+}
+
+pub(super) fn read_metadata(path: &Path, artwork: bool) -> Result<Audio> {
     let file = File::open(path)?;
     let len = file.metadata()?.len();
     let mut reader = BufReader::new(file);
@@ -60,7 +64,7 @@ pub(super) fn read(path: &Path) -> Result<Audio> {
         reader.fill_buf()?.get(4..8),
         Some(b"ftyp" | b"free" | b"wide" | b"moov" | b"mdat")
     );
-    let options = ParseOptions::new().read_cover_art(false);
+    let options = ParseOptions::new().read_cover_art(artwork);
     let mut reader = ProbeReader {
         reader,
         remaining: 32 * 1024 * 1024,

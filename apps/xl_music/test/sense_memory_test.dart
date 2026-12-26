@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -236,9 +237,8 @@ void main() {
 
   test('counts completed listens once, caps repeat-one, applies session intent and prunes on reload', () async {
     await memory.setEnabled(true);
-    memory.setSession(scene: '专注', recommended: {senseTrackId(_song)!});
     await deck.setMode(PlayMode.repeatOne);
-    await deck.open([_song, _other], 0);
+    await deck.openRecommendations([_song], 0, scene: '专注');
     deck.playSeconds(58);
     expect(memory.count, 0);
     deck.end();
@@ -246,7 +246,7 @@ void main() {
     await deck.jump(0);
     deck.playSeconds(60);
     deck.end();
-    memory.extendSession({senseTrackId(_other)!});
+    await deck.appendTracks([_other], recommendationScene: '专注');
     await deck.jump(1);
     deck.playSeconds(60);
     deck.end();
@@ -256,7 +256,7 @@ void main() {
       senseTrackId(_song),
       senseTrackId(_other),
     ]);
-    expect(memory.events.map((e)=>e.heardMs),[58000,60000]);
+    expect(memory.events.map((e) => e.heardMs), [58000, 60000]);
     expect(memory.events.first.session, memory.events.last.session);
     expect(memory.events.last.scene, '专注');
     expect(memory.events.map((e) => e.weight), [1, 1]);
@@ -277,9 +277,8 @@ void main() {
       await memory.setEnabled(true);
       await deck.open([_song], 0);
       deck.playSeconds(35);
-      memory.setSession(scene: '运动', recommended: {senseTrackId(_other)!});
       deck.end(PlaybackEndReason.replaced);
-      await deck.open([_other], 0);
+      await deck.openRecommendations([_other], 0, scene: '运动');
       deck.playSeconds(35);
       deck.end(PlaybackEndReason.replaced);
       await deck.open([_other], 0);
@@ -329,6 +328,234 @@ void main() {
     await memory.clear();
     deck.end();
     expect(memory.events, isEmpty);
+  });
+
+  test(
+    'old events retain time and history without inventing a manual choice',
+    () async {
+      final id = senseTrackId(_song)!;
+      final at = now.millisecondsSinceEpoch;
+      await File('${dir.path}/sense-memory.json').writeAsString(
+        jsonEncode({
+          'enabled': true,
+          'version': 1,
+          'events': [
+            [
+              id,
+              at - const Duration(days: 90).inMilliseconds,
+              '',
+              8,
+              'ab',
+              'favorite',
+            ],
+            [id, at + 1, '', 8, 'ab', 'favorite'],
+            [id, at - 2, '', 2, 'ab', 'completed'],
+            [id, at - 1, '', 2, 'ab', 'completed', false, 59000],
+            [id, at, '', 1, 'ab', 'listen', true, 40000],
+          ],
+        }),
+      );
+      await reopen();
+      expect(memory.events.map((e) => e.preferenceWeight), [1, 1, 0]);
+      expect(memory.events.every((e) => e.automatic && !e.direct), isTrue);
+      expect(memory.week.localUnknown, 2);
+      expect(memory.week.localRecommended, 1);
+      expect(memory.week.localAutomatic, 0);
+      await deck.open([_other], 0);
+      deck.playSeconds(60);
+      deck.end();
+      await reopen();
+      expect(memory.events.map((e) => e.direct), [false, false, false, true]);
+      expect(memory.events.map((e) => e.heardMs), [0, 59000, 40000, 60000]);
+      expect(memory.week.localUnknown, 2);
+      expect(memory.week.localPicks, 1);
+      now = DateTime(2026, 1, 11, 23, 59);
+      expect(memory.week.localPicks, 1);
+      now = DateTime(2026, 1, 12);
+      expect(memory.week.localPicks, 0);
+      expect(memory.week.localUnknown, 0);
+      now = now.add(const Duration(days: 90));
+      memory.expire();
+      await reopen();
+      expect(memory.events, isEmpty);
+    },
+  );
+
+  test(
+    'an explicit play supersedes a full day of autopilot, never vice versa',
+    () async {
+      await memory.setEnabled(true);
+      for (final selected in [false, false, false, true, false]) {
+        await deck.openRecommendations([_song], 0, pickedTrack: selected);
+        deck.playSeconds(60);
+        deck.end();
+      }
+      await reopen();
+      expect(memory.events, hasLength(3));
+      expect(memory.events.where((e) => e.direct), hasLength(1));
+      expect(memory.events.where((e) => e.recommended), hasLength(2));
+    },
+  );
+
+  test(
+    'history pause discards partial progress and resumes from the new position',
+    () async {
+      await memory.setEnabled(true);
+      await deck.open([_song], 0);
+      deck.playSeconds(31);
+      await store.setHistoryEnabled(false);
+      deck.playSeconds(14);
+      expect(memory.sample, isNull);
+      await store.setHistoryEnabled(true);
+      deck.playSeconds(15);
+      expect(memory.sample!.heardMs, 15000);
+      deck.end();
+      expect(memory.events, isEmpty);
+    },
+  );
+
+  test(
+    'active platform dates reject impossible days and passive totals',
+    () async {
+      now = DateTime(2026, 3, 1, 15);
+      await memory.flush();
+      await File('${dir.path}/sense-memory.json').writeAsString(
+        jsonEncode({
+          'version': 1,
+          'enabled': true,
+          'platformLearning': true,
+          'events': [],
+          'totals': [
+            ['2026-02-28', 'Solo', '晚间', 'chosen', 1],
+            ['2026-02-28', 'Solo', '上午', 'chosen', 2],
+            ['2026-02-30', 'Bad date', '晚间', 'chosen', 1],
+            ['2026-02-27', 'Autoplay', '晚间', 'completed', 12],
+            ['2026-03-02', 'Future', '晚间', 'chosen', 1],
+            ['2026-03-01', 'Saved', '晚间', 'favorite', 8],
+          ],
+        }),
+      );
+      await reopen();
+      expect(memory.platformActiveDates, {'2026-02-28'});
+      expect(memory.totals, hasLength(4));
+      expect(memory.week.platformDays, {'Solo': 1});
+      now = DateTime(2026, 5, 29);
+      expect(memory.platformActiveDates, isEmpty);
+      memory.expire();
+      expect(memory.week.platformDays, isEmpty);
+    },
+  );
+
+  test(
+    'platform opt-in retains only minimal daily breadth and respects opt-out',
+    () async {
+      account = 'secret-account';
+      await memory.setEnabled(true);
+      memory.platformFavorite('cloud:x', '山海', true);
+      await memory.setPlatformLearning(true);
+      memory.platformFavorite('cloud:x', '山海', false);
+      expect(memory.totals.values.single, -3);
+      for (final (id, picked) in [
+        ('first', false),
+        ('second', true),
+        ('third', true),
+      ]) {
+        final track = TransientTrack(
+          owner: Object(),
+          historyAccount: account,
+          title: '秘密曲名$id',
+          artist: '山海',
+          durationMs: 60000,
+          musicRow: CloudMusicRow((
+            platform: AccountPlatform.qq,
+            web: true,
+          ), AccountItem('private-id-$id', '秘密曲名$id', '山海')),
+          resolve: (_) => throw StateError('unused'),
+        );
+        await deck.openRecommendations(
+          [track],
+          0,
+          pickedTrack: picked,
+          scene: '专注',
+        );
+        deck.playSeconds(60);
+        deck.end();
+        final key = ('2026-01-05', '山海', '专注', 'chosen');
+        expect(memory.totals[key], switch (id) {
+          'first' => null,
+          'second' => 1,
+          _ => 2,
+        });
+      }
+      final chosen = memory.events
+          .where((e) => e.isPlay && e.direct)
+          .map((e) => e.id)
+          .toSet();
+      const bucket = ('2026-01-05', '山海', '专注', 'chosen');
+      expect(chosen, hasLength(2));
+      expect(memory.preferenceTotals({chosen.first})[bucket], 1);
+      expect(memory.preferenceTotals(chosen), isNot(contains(bucket)));
+      expect(memory.preferenceTotals({})[bucket], 2);
+      expect(memory.totals[bucket], 2);
+      memory.purgeCloud();
+      await reopen();
+      expect(memory.events, isEmpty);
+      expect(memory.totals[('2026-01-05', '山海', '专注', 'chosen')], 2);
+      expect(memory.week.platformDays, {'山海': 1});
+      expect(memory.week.localPicks, 0);
+      final disk = await File('${dir.path}/sense-memory.json').readAsString();
+      for (final value in ['秘密曲名', 'private-id', 'cloud:', 'secret-account']) {
+        expect(disk, isNot(contains(value)));
+      }
+      await memory.setPlatformLearning(false);
+      await memory.setPlatformLearning(true);
+      expect(memory.week.platformDays, isEmpty);
+      await memory.setPlatformLearning(false);
+      await reopen();
+      expect(memory.totals, isEmpty);
+      expect(
+        await File('${dir.path}/sense-memory.json').readAsString(),
+        isNot(contains('山海')),
+      );
+    },
+  );
+
+  test('a song-only vote prevents automatic artist evidence and other owners survive logout', () async {
+    account = 'mine';
+    await memory.setEnabled(true);
+    await memory.setPlatformLearning(true);
+    const row = CloudMusicRow((
+      platform: AccountPlatform.qq,
+      web: false,
+    ), AccountItem('42', 'Test', 'Solo'));
+    final song = TransientTrack(
+      owner: Object(),
+      historyAccount: account,
+      title: 'Test',
+      artist: 'Solo',
+      durationMs: 60000,
+      musicRow: row,
+      resolve: (_) => throw StateError('no network'),
+    );
+    memory.trackOnly = (id) => id == senseTrackId(song);
+    await deck.open([song], 0);
+    deck.playSeconds(60);
+    deck.end();
+    expect(memory.week.platformDays, isEmpty);
+    memory.platformFavorite('cloud:other', 'Other', true, owner: 'other');
+    await deck.jump(0);
+    deck.playSeconds(32);
+    memory.purgeCloud(keepAccounts: {'mine'});
+    expect(memory.events.single.id, senseTrackId(song));
+    expect(memory.sample?.heardMs, greaterThan(0));
+    memory.trackOnly = null;
+    deck.end();
+    expect(memory.week.platformDays, {'Solo': 1});
+    await reopen();
+    expect(memory.week.platformDays, {'Solo': 1});
+    await memory.clear();
+    expect(memory.week.platformDays, isEmpty);
+    expect(memory.totals, isEmpty);
   });
 
   test(

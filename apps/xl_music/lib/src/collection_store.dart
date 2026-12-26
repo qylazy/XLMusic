@@ -9,7 +9,9 @@ import 'collection_data.dart';
 import 'accounts.dart';
 import 'cloud_track_reference.dart';
 import 'cloud_library.dart';
+import 'desktop_platform.dart';
 import 'library.dart';
+import 'local_audio.dart';
 import 'playback.dart';
 import 'unified_music.dart';
 
@@ -34,7 +36,10 @@ final class CollectionStore extends ChangeNotifier {
     this.library, {
     this.historyAccount,
     this.pluginByName,
-  }) : _file = CollectionFile(root) {
+  }) : audio = hasDesktopWorkspace && library is LocalLibrary && root != null
+           ? LocalAudioIndex(root)
+           : null,
+       _file = CollectionFile(root) {
     deck.addListener(_observeDeck);
     deck.position.addListener(_observePosition);
     _observeDeck();
@@ -42,6 +47,7 @@ final class CollectionStore extends ChangeNotifier {
 
   final Deck deck;
   final Library library;
+  final LocalAudioIndex? audio;
   final String? Function(CloudSource)? historyAccount;
   final PluginPlatform? Function(String)? pluginByName;
   final CollectionFile _file;
@@ -54,9 +60,14 @@ final class CollectionStore extends ChangeNotifier {
   List<LibraryTrack> _allTracks = const [];
   Map<String, List<LibraryTrack>> _albums = const {};
   Map<String, List<LibraryTrack>> _artists = const {};
+  // These immutable views depend only on local paths and the current catalog.
+  // Position, search and history writes must not remap every playlist.
+  List<LibraryTrack>? _resolvedFavorites;
+  List<LocalPlaylist>? _resolvedPlaylists;
 
   List<LibraryTrack> get allTracks => _allTracks;
-  List<LibraryTrack> get favorites => _resolve(_data.favorites);
+  List<LibraryTrack> get favorites =>
+      _resolvedFavorites ??= _resolve(_data.favorites);
   List<LibraryTrack> get history => _resolve(_data.history);
   List<String> get searchHistory => List.unmodifiable(_data.searchHistory);
 
@@ -93,13 +104,38 @@ final class CollectionStore extends ChangeNotifier {
         ? 0
         : utf8.encode(jsonEncode(_data.history)).length,
   );
-  List<MusicRow> get historyRows => [
-    for (final key in _data.history)
-      if (_tracks[key] case final track?)
-        LocalMusicRow(track)
-      else
-        ?_visibleCloudHistory(key),
-  ];
+  // Decode immutable references once, but always re-check ownership. A plugin
+  // can be removed or reinstalled without a write to the collection file.
+  final _historyIndex = <String, ({CloudMusicRow row, String account})>{};
+
+  ({CloudMusicRow row, String account})? _historyRecord(String key) {
+    if (!key.startsWith(_cloudHistoryPrefix)) return null;
+    final cached = _historyIndex[key];
+    if (cached != null) return cached;
+    final record = _decodeCloudHistory(key, pluginByName);
+    if (record != null && record.row.source.platform is AccountPlatform) {
+      _historyIndex[key] = record;
+    }
+    return record;
+  }
+
+  List<MusicRow> get historyRows {
+    final owners = <CloudSource, String?>{};
+    final rows = <MusicRow>[];
+    for (final key in _data.history) {
+      if (_tracks[key] case final track?) {
+        rows.add(LocalMusicRow(track));
+      } else if (_historyRecord(key) case final record?) {
+        final source = record.row.source;
+        final owner = owners.putIfAbsent(
+          source,
+          () => historyAccount?.call(source),
+        );
+        if (owner == record.account) rows.add(record.row);
+      }
+    }
+    return rows;
+  }
 
   CloudMusicRow? _visibleCloudHistory(String key) {
     final record = _decodeCloudHistory(key, pluginByName);
@@ -112,11 +148,12 @@ final class CollectionStore extends ChangeNotifier {
 
   Map<String, List<LibraryTrack>> get albums => _albums;
   Map<String, List<LibraryTrack>> get artists => _artists;
-  List<LocalPlaylist> get playlists => List<LocalPlaylist>.unmodifiable(
-    _data.playlists.map(
-      (list) => LocalPlaylist._(list.id, list.name, _resolve(list.paths)),
-    ),
-  );
+  List<LocalPlaylist> get playlists =>
+      _resolvedPlaylists ??= List<LocalPlaylist>.unmodifiable(
+        _data.playlists.map(
+          (list) => LocalPlaylist._(list.id, list.name, _resolve(list.paths)),
+        ),
+      );
 
   // A local bookmark contains display metadata and the account fingerprint,
   // never an audio URL or a credential. Do not write to the remote library.
@@ -165,13 +202,25 @@ final class CollectionStore extends ChangeNotifier {
     if (reference == null) return;
     final ref = '$_cloudHistoryPrefix${jsonEncode(reference)}';
     if (ref.length > 8192) throw StateError('曲目信息过长，无法收藏');
+    final feedback = onBookmarkChanged;
+    final generation = historyGeneration;
+    bool? liked;
     await _edit((data) {
       if (historyAccount?.call(row.source) != owner) return data;
       final paths = {...data.favorites};
       paths.removeWhere((e) => _visibleCloudHistory(e)?.key == row.key);
-      if (paths.length == data.favorites.length) paths.add(ref);
+      liked = paths.length == data.favorites.length;
+      if (liked!) paths.add(ref);
       return data.copyWith(favorites: paths);
     });
+    if (!_disposed &&
+        liked != null &&
+        generation != null &&
+        generation == historyGeneration &&
+        identical(feedback, onBookmarkChanged) &&
+        historyAccount?.call(row.source) == owner) {
+      feedback?.call(row.source, row.item, liked!);
+    }
   }
 
   bool canBookmarkTrack(TransientTrack track) {
@@ -190,6 +239,7 @@ final class CollectionStore extends ChangeNotifier {
       _restored && !_suspendHistory && historyEnabled ? _historyEpoch : null;
   Future<void> Function()? onHistoryCleared;
   void Function(LibraryTrack, CollectionFeedback)? onFeedback;
+  void Function(CloudSource, AccountItem, bool)? onBookmarkChanged;
   bool get lookupLocalCovers => _data.lookupLocalCovers;
 
   Future<void> setLookupLocalCovers(bool value) => _edit(
@@ -279,7 +329,10 @@ final class CollectionStore extends ChangeNotifier {
     }
 
     _tracks = tracks;
+    _resolvedFavorites = null;
+    _resolvedPlaylists = null;
     _allTracks = List<LibraryTrack>.unmodifiable(tracks.values);
+    audio?.sync(_allTracks);
     _albums = _freezeGroups(albums);
     _artists = _freezeGroups(artists);
     _notify();
@@ -497,13 +550,17 @@ final class CollectionStore extends ChangeNotifier {
     if (!enabled) {
       _historyEpoch++;
       _suspendHistory = true;
+      if (!_disposed) notifyListeners();
     }
     return _edit((data) {
       return enabled == data.historyEnabled
           ? data
           : data.copyWith(historyEnabled: enabled);
     }).whenComplete(() {
-      if (edit == _preferenceEdits) _suspendHistory = false;
+      if (edit == _preferenceEdits && _suspendHistory) {
+        _suspendHistory = false;
+        if (!_disposed) notifyListeners();
+      }
     });
   }
 
@@ -589,7 +646,7 @@ final class CollectionStore extends ChangeNotifier {
           ...data.history.where((entry) {
             if (entry == dataKey) return false;
             if (current is! TransientTrack) return true;
-            final previous = _decodeCloudHistory(entry, pluginByName);
+            final previous = _historyRecord(entry);
             return previous?.row.key != current.musicRow?.key ||
                 previous?.account != current.historyAccount;
           }),
@@ -608,15 +665,32 @@ final class CollectionStore extends ChangeNotifier {
         final updated = edit(_data);
         if (identical(updated, _data)) return;
         await _file.write(updated);
-        _data = updated;
+        _replaceData(updated);
         _notify();
       });
+
+  void _replaceData(CollectionData updated) {
+    if (!identical(updated.favorites, _data.favorites)) {
+      _resolvedFavorites = null;
+      _indexedFavorites = null;
+      _bookmarkIndex.clear();
+    }
+    if (!identical(updated.playlists, _data.playlists)) {
+      _resolvedPlaylists = null;
+    }
+    if (!identical(updated.history, _data.history) &&
+        _historyIndex.isNotEmpty) {
+      final kept = updated.history.toSet();
+      _historyIndex.removeWhere((key, _) => !kept.contains(key));
+    }
+    _data = updated;
+  }
 
   Future<void> _enqueue(Future<void> Function() operation) {
     if (_disposed) return Future<void>.value();
     final next = _pending.then((_) async {
       if (!_restored) {
-        _data = await _file.read();
+        _replaceData(await _file.read());
         _restored = true;
       }
       await operation();
@@ -632,6 +706,8 @@ final class CollectionStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _historyIndex.clear();
+    audio?.dispose();
     deck.removeListener(_observeDeck);
     deck.position.removeListener(_observePosition);
     super.dispose();

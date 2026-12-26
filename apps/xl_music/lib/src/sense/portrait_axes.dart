@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'evidence.dart';
+import 'question_rules.dart';
 import 'recommend.dart';
 
 const portraitAxes = {
@@ -116,16 +118,8 @@ class PortraitCorpus {
         }
         final support = ids(item['support']), counter = ids(item['against']);
         if (support.isEmpty || support.any(counter.contains)) continue;
-        final artists = <String>{};
-        var direct = false;
-        for (final id in support) {
-          final r = rows[id]!;
-          if (r.containsKey('answer')) direct = true;
-          if (r['artist'] case final String artist) {
-            artists.add(artist.toLowerCase());
-          }
-          if (r['group'] case final String group) artists.add(group);
-        }
+        if (support.any((id) => rows[id]!['trackOnly'] == true)) continue;
+        final direct = support.any((id) => rows[id]!.containsKey('answer'));
         if (!direct &&
             key != 'avoid' &&
             key != 'explore' &&
@@ -154,27 +148,35 @@ class PortraitCorpus {
             }
           }
         }
+        // Count positive credits for the *same* attribute. Three unrelated
+        // artists, or a playlist plus one tagged song, cannot prove a style.
+        final credits = <String, Set<String>>{};
+        for (final id in support) {
+          final row = rows[id]!;
+          if (row['favorite'] != true && !row.containsKey('plays')) continue;
+          final artist = row['artist'] ?? row['group'];
+          if (artist is! String || !individualArtist(artist)) continue;
+          final labels = key == 'scene'
+              ? (row['contexts'] as Map? ?? {}).keys
+              : (row['tags'] as List? ?? []).where(
+                  (t) => senseLabelGroups[key]?.contains(t) ?? false,
+                );
+          for (final label in labels.whereType<String>()) {
+            (credits[label] ??= {}).add(artist.toLowerCase());
+          }
+        }
         final strong =
-            artists.length >= 3 &&
-            counter.isEmpty &&
-            support.where((id) {
-                  final row = rows[id]!;
-                  return row['favorite'] == true || row.containsKey('plays');
-                }).length >=
-                3 &&
-            (support.any(
-                  (id) => (rows[id]!['tags'] as List? ?? []).any(
-                    (v) => senseLabelGroups[key]?.contains(v) ?? false,
-                  ),
-                ) ||
-                key == 'scene');
+            counter.isEmpty && credits.values.any((a) => a.length >= 3);
         result[key] = TasteAxis(
           key,
           text,
           trust: strong ? AxisTrust.supported : AxisTrust.tentative,
           sources: support.map(describe).take(6).toList(),
           against: counter.map(describe).take(6).toList(),
-          question: safe(question) ? question : '',
+          question:
+              safe(question) && simpleQuestionText(question, english: english)
+              ? question
+              : '',
         );
       }
     }
@@ -186,7 +188,7 @@ class PortraitCorpus {
       final groups = <String, List<String>>{};
       for (final e in rows.entries) {
         final row = e.value;
-        if (row['less'] == true) continue;
+        if (row['less'] == true || row['trackOnly'] == true) continue;
         if (row['favorite'] != true &&
             !row.containsKey('plays') &&
             !row.containsKey('answer')) {
@@ -220,7 +222,7 @@ class PortraitCorpus {
         sources: top.value.take(6).map(describe).toList(),
         against: contrary.take(6).map((e) => describe(e.key)).toList(),
         question: _t(
-          '你想持续多听「${top.key}」，还是最近恰好常听？',
+          '你平时也喜欢「${top.key}」，还是只有最近常听？',
           'Is ${top.key} a lasting interest or a recent one?',
         ),
       );

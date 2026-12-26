@@ -1,25 +1,7 @@
 {
-  "manifest": {
-    "apiVersion": 2,
-    "id": "org.xlmusic.sense",
-    "name": "XL Sense",
-    "version": "1.0.0",
-    "hosts": [],
-    "permissions": [
-      "ui.extend",
-      "recommend.rank"
-    ],
-    "contributes": [
-      {
-        "slot": "navigation",
-        "op": "add",
-        "id": "sense",
-        "label": "XL Sense",
-        "icon": "radio",
-        "position": 1,
-        "command": "open.sense"
-      }
-    ]
-  },
-  "code": "({ candidates }) => {\n  // Keep the strongest match first. Diversify locally within a short window\n  // so a weak match cannot displace a much better one.\n  const remaining = candidates.map((_, i) => i)\n  const order           = []\n  while (remaining.length) {\n    const last = order.slice(-2).map(i => candidates[i].artist)\n    const explore = order.length % 5 === 4\n    const best = candidates[remaining[0]].score\n    let index = 0\n    let penalty = Infinity\n    remaining.slice(0, order.length ? 6 : 1).forEach((id, offset) => {\n      const c = candidates[id]\n      const cost = offset + Math.max(0, best - c.score) / 100 +\n        (last.includes(c.artist) ? 6 : 0) + (c.recent ? 2 : 0) +\n        (explore && c.familiar ? 4 : 0)\n      if (cost < penalty) { index = offset; penalty = cost }\n    })\n    order.push(remaining.splice(index, 1)[0])\n  }\n  return { order }\n}"
+  "payload": "{\n  \"manifest\": {\n    \"apiVersion\": 2,\n    \"id\": \"org.xlmusic.sense\",\n    \"name\": \"XL Sense\",\n    \"version\": \"1.0.0\",\n    \"hosts\": [],\n    \"permissions\": [\n      \"ui.extend\",\n      \"recommend.rank\"\n    ],\n    \"contributes\": [\n      {\n        \"slot\": \"navigation\",\n        \"op\": \"add\",\n        \"id\": \"sense\",\n        \"label\": \"XL Sense\",\n        \"icon\": \"radio\",\n        \"position\": 1,\n        \"command\": \"open.sense\"\n      }\n    ]\n  },\n  \"code\": \"({ candidates }) => {\\n  // Keep the strongest match first. Diversify locally within a short window\\n  // so a weak match cannot displace a much better one.\\n  const remaining = candidates.map((_, i) => i)\\n  const order           = []\\n  while (remaining.length) {\\n    const last = order.slice(-2).map(i => candidates[i].artist)\\n    const explore = order.length % 5 === 4\\n    const best = candidates[remaining[0]].score\\n    let index = 0\\n    let penalty = Infinity\\n    remaining.slice(0, order.length ? 6 : 1).forEach((id, offset) => {\\n      const c = candidates[id]\\n      const cost = offset + Math.max(0, best - c.score) / 100 +\\n        (last.includes(c.artist) ? 6 : 0) + (c.recent ? 2 : 0) +\\n        (explore && c.familiar ? 4 : 0)\\n      if (cost < penalty) { index = offset; penalty = cost }\\n    })\\n    order.push(remaining.splice(index, 1)[0])\\n  }\\n  return { order }\\n}\"\n}\n",
+  "signature": {
+    "publicKey": "/VPbLuNaaEGZd2Jbkb65xJyLESrsV/zAyR7NPO8f6gY=",
+    "value": "XGMhUMRSqyg6Onv+Wm1zvlKc6bSiNgYDppeNmMlPR58p8aQ868rZtVot4JUKWV5PuqPGiJ/bgHBV24CjMO15Cw=="
+  }
 }

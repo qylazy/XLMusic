@@ -42,6 +42,40 @@ void main() {
   tearDown(() async => temp.delete(recursive: true));
 
   test(
+    'only the verified Sense package and its exact legacy payload are official',
+    () async {
+      final package = File(
+        p.join(
+          root.path,
+          'apps',
+          'xl_music',
+          'assets',
+          'plugins',
+          'sense.xlplugin',
+        ),
+      );
+      final signed = await store.inspect(package);
+      expect(signed.publisherKey, isNotNull);
+      expect(signed.signatureStatus, SourceSignatureStatus.official);
+      final envelope = jsonDecode(await package.readAsString());
+      final original = envelope['payload'] as String;
+      await source.writeAsString(original);
+      expect(
+        (await store.inspect(source)).signatureStatus,
+        SourceSignatureStatus.official,
+      );
+      await source.writeAsString('$original ');
+      expect(
+        (await store.inspect(source)).signatureStatus,
+        SourceSignatureStatus.unsigned,
+      );
+      envelope['payload'] = '$original ';
+      await source.writeAsString(jsonEncode(envelope));
+      await expectLater(store.inspect(source), throwsA(isA<FormatException>()));
+    },
+  );
+
+  test(
     'native platform identities stay reserved for every package type',
     () async {
       final examples = Directory(p.join(root.path, 'sdk', 'examples'));

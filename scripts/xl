@@ -36,7 +36,10 @@ case "${1:-help}" in
     export FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR="${CARGO_TARGET_DIR:-$root/target}/debug"
     (cd packages/core_bridge && dart test --reporter expanded)
     (cd packages/lyrics && dart test --reporter expanded)
-    (cd apps/xl_music && flutter test --no-pub --reporter expanded test tool/layout_test.dart)
+    # Bound the number of test runners on busy Macs. Worker subprocesses use
+    # real deadlines even when the Flutter test clock is stopped.
+    (cd apps/xl_music && flutter test --no-pub --reporter expanded \
+      ${XL_TEST_JOBS:+"--concurrency=$XL_TEST_JOBS"} test tool/layout_test.dart)
     ;;
   audio-check)
     cargo test --locked -p xl-library --test library -- --include-ignored

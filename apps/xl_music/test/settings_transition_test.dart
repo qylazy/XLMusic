@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -30,7 +31,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = compact
           ? const Size(320, 640)
-          : const Size(1300, 850);
+          : const Size(1700, 850);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       if (compact) {
@@ -64,6 +65,27 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      if (compact) {
+        expect(find.text('Add your music'), findsOneWidget);
+        expect(find.text('Add music'), findsWidgets);
+      } else {
+        await appLanguage.select(AppLanguage.english);
+        addTearDown(() => appLanguage.select(AppLanguage.chinese));
+        await tester.pumpAndSettle();
+        expect(find.text('Add your music'), findsOneWidget);
+        for (final (page, title) in [
+          ('favorites', 'No favorites yet'),
+          ('history', 'Recently played'),
+          ('plugins', 'Plugins'),
+        ]) {
+          await tester.tap(find.byKey(ValueKey('nav-$page')));
+          await tester.pumpAndSettle();
+          expect(find.text(title), findsWidgets);
+        }
+        await appLanguage.select(AppLanguage.chinese);
+        await tester.pumpAndSettle();
+        expect(find.text('插件中心'), findsWidgets);
+      }
       await tester.tap(find.byKey(const ValueKey('nav-settings')));
       await tester.pumpAndSettle();
       // The scroll viewport must not cut off shadows at the card margins.
@@ -78,6 +100,34 @@ void main() {
       expect(bounds.right, greaterThan(size.width));
       expect(bounds.top, 0);
       expect(bounds.bottom, size.height);
+      if (!compact) {
+        final rect = tester.getRect(settings);
+        final cards = tester.getRect(
+          find.byKey(const ValueKey('settings-card-columns')),
+        );
+        final position = tester
+            .state<ScrollableState>(
+              find
+                  .descendant(of: settings, matching: find.byType(Scrollable))
+                  .first,
+            )
+            .position;
+        expect(rect.left, lessThan(cards.left - 100));
+        expect(rect.right, greaterThan(cards.right + 100));
+        for (final x in [rect.left + 8, rect.right - 8]) {
+          final before = position.pixels;
+          await tester.sendEventToBinding(
+            PointerScrollEvent(
+              position: Offset(x, rect.center.dy),
+              scrollDelta: const Offset(0, 100),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(position.pixels, greaterThan(before));
+        }
+        position.jumpTo(0);
+        await tester.pumpAndSettle();
+      }
       final skip = find.byKey(const ValueKey('settings-skip-on-failure'));
       await tester.ensureVisible(skip);
       await tester.pumpAndSettle();

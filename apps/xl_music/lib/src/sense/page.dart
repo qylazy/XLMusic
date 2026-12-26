@@ -1,16 +1,19 @@
 import 'dart:async' show Timer;
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 
+import '../desktop_platform.dart';
 import '../accounts.dart' show AccountOperation;
 import '../ai/ai_connections.dart' show AiConnections, AiException, AiProvider;
 import '../app_language.dart';
 import '../cloud_collection_art.dart';
 import '../design.dart';
 import '../motion.dart';
+import '../local_mix_ui.dart';
+import '../local_audio_ui.dart' show LocalEmpty;
+import '../local_mix.dart' show localTempoTrend;
 import '../music_row_ui.dart';
 import '../playback_popover.dart';
 import '../settings_group.dart';
@@ -27,7 +30,7 @@ import 'portrait_axes.dart';
 import 'progress_ui.dart';
 import 'recommend.dart';
 
-part 'mac_page.dart';
+part 'desktop_page.dart';
 part 'axes_ui.dart';
 part 'daily_ui.dart';
 part 'listening_ui.dart';
@@ -38,16 +41,18 @@ part 'options_ui.dart';
 part 'seed_widgets.dart';
 
 class SensePage extends StatefulWidget {
-  const SensePage({required this.controller, super.key});
+  const SensePage({required this.controller, this.addMusic, super.key});
   final SenseController controller;
+  final Future<void> Function(bool folder)? addMusic;
   @override
   State<SensePage> createState() => _SensePageState.forPlatform();
 }
 
 abstract class _SensePageState extends State<SensePage> {
   _SensePageState();
-  factory _SensePageState.forPlatform() =>
-      Platform.isMacOS ? _MacSensePageState() : _StandardSensePageState();
+  factory _SensePageState.forPlatform() => hasDesktopWorkspace
+      ? _DesktopSensePageState()
+      : _StandardSensePageState();
 
   final _input = TextEditingController();
   final _inputFocus = FocusNode();
@@ -117,11 +122,11 @@ abstract class _SensePageState extends State<SensePage> {
       },
     );
     final key = c.canDaily
-        ? '${now.year}-${now.month}-${now.day}-${c.daily.personalized}'
-        : 'local';
+        ? '${now.year}-${now.month}-${now.day}-${c.daily.personalized}-${c.sourceRevision}'
+        : 'local-${c.sourceRevision}';
     if (_started == key || c.busy) return;
     _started = key;
-    if ((key == 'local' && (c.generated || c.notice != null)) || _typing) {
+    if ((!c.canDaily && (c.generated || c.notice != null)) || _typing) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -139,7 +144,10 @@ abstract class _SensePageState extends State<SensePage> {
 
   bool _preparing = false;
   SenseTarget? _approvedMixTarget, _approvedEditorTarget;
-  bool _ai = true, _search = Platform.isMacOS, _refresh = false, _radio = false;
+  bool _ai = true,
+      _search = hasDesktopWorkspace,
+      _refresh = false,
+      _radio = false;
   SenseController get c => widget.controller;
 
   Widget trackTitle(MusicRow row, bool active) {
@@ -186,7 +194,7 @@ abstract class _SensePageState extends State<SensePage> {
   }
 
   String _usage(SenseRun run) {
-    if (run.fallback && c.activity != null && run.tokens > 0) {
+    if (run.fallback && run.tokens > 0) {
       return '${run.model ?? "AI"} · ${t("本次 AI 用量", "AI usage")} ${run.estimated ? "≈" : ""}${run.tokens} tokens';
     }
     final source = run.fallback || (run.model == null && !c.showingDaily)
@@ -214,18 +222,28 @@ abstract class _SensePageState extends State<SensePage> {
     FocusScope.of(context).unfocus();
     final prior = c.activity;
     final repeatRequest =
-        remix && prior != null && !prior.similarShortcut && _ai && _aiAvailable;
+        remix &&
+        prior != null &&
+        !prior.similarShortcut &&
+        !prior.discoverShortcut &&
+        _ai &&
+        _aiAvailable;
     final interpret = repeatRequest || (template == null && _typing);
     SenseTarget? mixTarget;
     final editor =
-        (interpret || template?.mode == SenseMode.similar) && Platform.isMacOS;
+        hasDesktopWorkspace &&
+        (interpret ||
+            template?.mode == SenseMode.similar ||
+            template?.mode == SenseMode.discover &&
+                _search &&
+                c.canSearchPlatforms);
     final initialText = _input.text.trim();
     final request = repeatRequest ? prior.request : initialText;
     if ((editor || !interpret) && _ai && _aiAvailable) {
       if (_preparing) return;
       final ai = c.ai!;
       final provider = ai.selected;
-      if (Platform.isMacOS && ai.state(provider).model.isEmpty) {
+      if (hasDesktopWorkspace && ai.state(provider).model.isEmpty) {
         // Cold start restores only the configured flag. Resolve the actual
         // endpoint and model before asking for consent and pinning the target.
         _preparing = true;
@@ -308,7 +326,7 @@ abstract class _SensePageState extends State<SensePage> {
       search: (!remix || editor) && c.connected && _search ? _approve : null,
     );
     if (!mounted ||
-        (Platform.isMacOS && c.activity != null) ||
+        (hasDesktopWorkspace && c.activity != null) ||
         !_short ||
         identical(previous, c.results) ||
         c.results.isEmpty) {
@@ -658,8 +676,7 @@ class _StandardSensePageState extends _SensePageState {
                   ),
                   if (c.generated) SizedBox(key: _previewStart, height: 14),
                   if (c.notice case final warning?) _Note(warning),
-                  if (c.missing.isNotEmpty)
-                    _Note(c.missingSummary),
+                  if (c.missing.isNotEmpty) _Note(c.missingSummary),
                   if (!c.busy &&
                       selected.isEmpty &&
                       (c.generated || c.notice != null)) ...[

@@ -15,7 +15,7 @@ const rank = (...candidates) => ({ action: 'rank', candidates })
 
 test('the SDK rebuilds the bundled XL Sense package without extra grants', () => {
   const packed = execFileSync(process.execPath, [join(examples, 'sense.mts')], { encoding: 'utf8' })
-  assert.equal(packed, readFileSync(file, 'utf8'))
+  assert.equal(packed, JSON.parse(readFileSync(file, 'utf8')).payload)
   assert.deepEqual(JSON.parse(packed).manifest, {
     apiVersion: 2, id: 'org.xlmusic.sense', name: 'XL Sense', version: '1.0.0', hosts: [],
     permissions: ['ui.extend', 'recommend.rank'],

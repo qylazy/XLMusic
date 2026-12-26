@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -14,6 +15,7 @@ import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'accounts/models.dart' show MusicPlatform;
 import 'cloud_track_reference.dart';
+import 'desktop_platform.dart';
 import 'diagnostic_log.dart';
 import 'mac_audio_fallback.dart';
 import 'unified_music.dart';
@@ -150,6 +152,27 @@ abstract class Deck extends ChangeNotifier {
   }
 
   Future<void> open(List<LibraryTrack> items, int start);
+
+  // A mix belongs to queue occurrences, not to file paths. A later manual
+  // insert of the same track must not inherit the recommendation.
+  final _mixScenes = Expando<Map<int, String>>();
+  final _chosen = Expando<int>();
+  String? get recommendationScene => _mixScenes[tracks]?[index];
+  bool get automaticSelection =>
+      recommendationScene != null && _chosen[tracks] != index;
+
+  Future<void> openRecommendations(
+    List<LibraryTrack> items,
+    int start, {
+    String scene = '',
+    bool pickedTrack = false,
+  }) {
+    final mix = List<LibraryTrack>.unmodifiable(items);
+    _mixScenes[mix] = {for (var i = 0; i < mix.length; i++) i: scene};
+    if (pickedTrack) _chosen[mix] = start;
+    return open(mix, start);
+  }
+
   Future<void> toggle();
   Future<void> jump(int index);
   Future<void> seek(Duration value);
@@ -165,10 +188,43 @@ abstract class Deck extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> queueLocalMix(
+    LibraryTrack anchor,
+    List<LibraryTrack> items,
+  ) async {
+    if (!identical(current, anchor)) throw StateError('当前歌曲已切换');
+    final paths = items.map((t) => t.path).toSet();
+    final old = _mixScenes[tracks];
+    final keep = [
+      for (int i = index + 1; i < tracks.length; i++)
+        if (!paths.contains(tracks[i].path)) i,
+    ];
+    tracks = List.unmodifiable([
+      ...tracks.take(index + 1),
+      ...items,
+      for (final i in keep) tracks[i],
+    ]);
+    _mixScenes[tracks] = {
+      for (var i = 0; i <= index; i++) i: ?old?[i],
+      for (var i = 0; i < items.length; i++) index + 1 + i: '',
+      for (final (i, from) in keep.indexed)
+        index + 1 + items.length + i: ?old?[from],
+    };
+    notifyListeners();
+  }
+
   Future<void> playNext(LibraryTrack track) async {
+    final old = _mixScenes[tracks];
     final queue = tracks.toList();
-    queue.insert(queue.isEmpty ? 0 : index + 1, track);
+    final at = queue.isEmpty ? 0 : index + 1;
+    queue.insert(at, track);
     tracks = List.unmodifiable(queue);
+    if (old != null) {
+      _mixScenes[tracks] = {
+        for (final entry in old.entries)
+          (entry.key >= at ? entry.key + 1 : entry.key): entry.value,
+      };
+    }
     notifyListeners();
   }
 
@@ -178,6 +234,7 @@ abstract class Deck extends ChangeNotifier {
     List<LibraryTrack> items, {
     bool Function()? stillValid,
     int limit = 1000,
+    String? recommendationScene,
   }) async {
     if (_ends.isClosed ||
         current == null ||
@@ -190,16 +247,25 @@ abstract class Deck extends ChangeNotifier {
       items.take(limit - tracks.length),
     );
     final start = tracks.length;
+    final existing = _mixScenes[tracks];
     final updated = tracks = List<LibraryTrack>.unmodifiable([
       ...tracks,
       ...added,
     ]);
+    _mixScenes[updated] = {
+      ...?existing,
+      if (recommendationScene != null)
+        for (var i = start; i < tracks.length; i++) i: recommendationScene,
+    };
     notifyListeners();
     return QueueAppend._(added, () async {
       if (_ends.isClosed || !identical(tracks, updated)) return 0;
       final keep = max(start, index + 1);
       if (keep >= tracks.length) return 0;
       tracks = List.unmodifiable(updated.take(keep));
+      _mixScenes[tracks] = {
+        for (var i = 0; i < keep; i++) i: ?_mixScenes[updated]?[i],
+      };
       notifyListeners();
       return updated.length - keep;
     }, () => identical(tracks, updated) && index + 1 < tracks.length);
@@ -280,7 +346,8 @@ class NativeDeck extends PlaybackDeck {
 
   Player get player => (_output as _MpvOutput).player;
   AudioSession? _session;
-  _MediaSession? _mediaSession;
+  SystemMediaSession? _mediaSession;
+  SystemMediaSession? get mediaSession => _mediaSession;
 
   static Future<NativeDeck> create({
     bool systemSession = true,
@@ -288,7 +355,7 @@ class NativeDeck extends PlaybackDeck {
   }) async {
     MediaKit.ensureInitialized();
     final output = await _MpvOutput.create();
-    final deck = NativeDeck._(output, root: Platform.isMacOS ? root : null);
+    final deck = NativeDeck._(output, root: hasDesktopWorkspace ? root : null);
     try {
       await deck.restorePlaybackState();
       if (systemSession &&
@@ -334,7 +401,7 @@ class NativeDeck extends PlaybackDeck {
       );
     }
     await AudioService.init(
-      builder: () => _mediaSession = _MediaSession(this),
+      builder: () => _mediaSession = SystemMediaSession(this),
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'com.xinglanzhenke.xlmusic.playback',
         androidNotificationChannelName: '音乐播放',
@@ -360,14 +427,90 @@ class NativeDeck extends PlaybackDeck {
 
 /// Publishes transport controls and position anchors on state changes. The
 /// system advances the position between anchors while the deck is playing.
-class _MediaSession extends BaseAudioHandler {
-  _MediaSession(this.deck) {
+class SystemMediaSession extends BaseAudioHandler {
+  SystemMediaSession(this.deck) {
     deck.addListener(_publish);
   }
 
   final PlaybackDeck deck;
+  Future<Uint8List?> Function(LibraryTrack)? _loader;
+  LibraryTrack? _coverTrack;
+  File? _cover;
+  Uint8List? _thumbnail;
+  int _revision = 0;
+
+  Uint8List? get thumbnail =>
+      identical(deck.current, _coverTrack) ? _thumbnail : null;
+
+  void setCoverLoader(Future<Uint8List?> Function(LibraryTrack)? loader) {
+    _loader = loader;
+    _resetCover();
+    _publish();
+  }
+
+  void _resetCover() {
+    _revision++;
+    _coverTrack = null;
+    _thumbnail = null;
+    final previous = _cover;
+    _cover = null;
+    if (previous != null) unawaited(_removeCover(previous.parent));
+  }
+
+  static Future<void> _removeCover(Directory directory) async {
+    try {
+      await directory.delete(recursive: true);
+    } on FileSystemException {
+      // The system may have purged this temporary directory.
+    }
+  }
+
+  Future<void> _loadCover(LibraryTrack track, int revision) async {
+    Directory? staging;
+    try {
+      final bytes = await _loader!(track);
+      if (bytes == null || revision != _revision) return;
+      // Only publish a bounded first frame, never a remote URL or an audio path.
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 320,
+        targetHeight: 320,
+        allowUpscaling: false,
+      );
+      final ByteData? data;
+      try {
+        final frame = await codec.getNextFrame();
+        try {
+          data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+        } finally {
+          frame.image.dispose();
+        }
+      } finally {
+        codec.dispose();
+      }
+      if (data == null || revision != _revision) return;
+      final png = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
+      staging = await Directory.systemTemp.createTemp('xl-now-playing-');
+      final file = await File(p.join(staging.path, 'cover.png'))
+          .writeAsBytes(png);
+      if (revision != _revision || !identical(deck.current, track)) return;
+      _cover = file;
+      staging = null;
+      _thumbnail = png;
+      _publish();
+    } catch (error) {
+      debugPrint('Now Playing artwork unavailable: ${error.runtimeType}');
+    } finally {
+      if (staging != null) await _removeCover(staging);
+    }
+  }
 
   void detach() {
+    _loader = null;
+    _resetCover();
     deck.removeListener(_publish);
     mediaItem.add(null);
     playbackState.add(PlaybackState());
@@ -375,6 +518,13 @@ class _MediaSession extends BaseAudioHandler {
 
   void _publish() {
     final track = deck.current;
+    if (!identical(track, _coverTrack)) {
+      _resetCover();
+      _coverTrack = track;
+      if (track != null && _loader != null) {
+        unawaited(_loadCover(track, _revision));
+      }
+    }
     if (track == null) {
       mediaItem.add(null);
       playbackState.add(PlaybackState());
@@ -382,13 +532,15 @@ class _MediaSession extends BaseAudioHandler {
     }
     final item = MediaItem(
       id: track.path,
+      artUri: _cover?.uri,
       title: track.title,
       artist: track.artist,
       album: track.album,
       duration: deck.duration,
     );
     final previous = mediaItem.value;
-    if (previous?.id != item.id ||
+    if (previous?.artUri != item.artUri ||
+        previous?.id != item.id ||
         previous?.duration != item.duration ||
         previous?.title != item.title ||
         previous?.artist != item.artist ||

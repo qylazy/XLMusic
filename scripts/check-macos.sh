@@ -58,9 +58,23 @@ xcrun swiftc -parse-as-library "$sdk/Receiver.swift" "$sdk/Panel.swift" \
 "$work/overlay-tests" "$work/panel-pngs"
 
 cd "$root/apps/xl_music"
+printf '\n== Local audio analysis, synthetic tones and pulses ==\n'
+xcrun swiftc -O macos/Runner/LocalAudioAnalysis.swift tool/local_audio_test.swift \
+  -o "$work/local-audio-test"
+"$work/local-audio-test"
+
 if [[ -f tool/mac_audio_fallback_test.dart ]]; then
   printf '\n== AudioToolbox fallback, decode only ==\n'
-  dart --packages="$packages" tool/mac_audio_fallback_test.dart
+  if command -v ffmpeg >/dev/null 2>&1; then
+    # Supply the optional compatibility cases without needing a real song.
+    mkdir "$work/tones"
+    ffmpeg -v error -nostdin -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=1' \
+      -ac 2 -c:a pcm_s16be "$work/tones/compat.caf" \
+      -ac 2 -c:a eac3 -b:a 192k "$work/tones/compat.eac3"
+    dart --packages="$packages" tool/mac_audio_fallback_test.dart "$work/tones"
+  else
+    dart --packages="$packages" tool/mac_audio_fallback_test.dart
+  fi
 else
   printf '\nSkipping AudioToolbox fallback test (entry not present).\n'
 fi
@@ -76,10 +90,16 @@ test_files=(
   test/collection_store_test.dart
   test/cover_store_test.dart
   test/music_workspace_ui_test.dart
+  test/local_learning_replay_test.dart
+  test/sense_daily_sources_test.dart
+  test/sense_learning_replay_test.dart
+  test/sense_memory_test.dart
+  tool/sense_performance_test.dart
 )
 if [[ -f tool/mac_performance_test.dart ]]; then
   test_files+=(tool/mac_performance_test.dart)
 else
   printf 'Skipping offscreen performance test (entry not present).\n'
 fi
-flutter --no-version-check --suppress-analytics test --no-pub --reporter expanded "${test_files[@]}"
+flutter --no-version-check --suppress-analytics test --no-pub --reporter expanded \
+  ${XL_TEST_JOBS:+"--concurrency=$XL_TEST_JOBS"} "${test_files[@]}"

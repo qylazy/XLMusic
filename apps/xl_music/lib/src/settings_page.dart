@@ -17,6 +17,8 @@ import 'desktop_lyrics_settings.dart';
 import 'desktop_controls.dart';
 import 'diagnostic_log.dart';
 import 'local_cover_lookup.dart';
+import 'lyric_readings.dart';
+import 'lyric_source_names.dart';
 import 'lyrics_controller.dart';
 import 'motion.dart';
 import 'player_preferences.dart';
@@ -27,6 +29,7 @@ import 'sources.dart';
 import 'theme_switcher.dart';
 import 'track_art.dart';
 import 'updates.dart';
+import 'update_card.dart';
 import 'update_controller.dart';
 
 part 'settings_controls.dart';
@@ -50,7 +53,6 @@ class SettingsPage extends StatefulWidget {
     this.desktopLyrics,
     required this.unavailableShortcuts,
     required this.setGlobalShortcut,
-    required this.onAbout,
     this.aiConnections,
     this.sense,
     this.updates,
@@ -71,7 +73,6 @@ class SettingsPage extends StatefulWidget {
   final ValueNotifier<Set<PlayerCommand>> unavailableShortcuts;
   final Future<void> Function(PlayerCommand, ShortcutBinding?)
   setGlobalShortcut;
-  final VoidCallback onAbout;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -400,7 +401,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 key: const ValueKey('settings-lyric-priority'),
                 selection: widget.lyrics.preferredSource,
                 values: [null, ...widget.lyrics.installedSources],
-                label: (source) => source?.label ?? _text('自动匹配', 'Automatic'),
+                menuWidth: languageOf(context) == AppLanguage.english
+                    ? 230
+                    : 174,
+                label: (source) =>
+                    source?.labelFor(context) ?? _text('自动匹配', 'Automatic'),
                 onSelect: (source) => guard(
                   context,
                   () => widget.lyrics.setPreferredSource(source),
@@ -442,6 +447,25 @@ class _SettingsPageState extends State<SettingsPage> {
                   key: ValueKey(key),
                   value: value,
                   onChanged: (next) => guard(context, () => update(next)),
+                ),
+              ),
+            if (display.romanization)
+              SettingRow(
+                icon: Icons.record_voice_over_outlined,
+                title: _text('缺少中文注音时', 'Missing Chinese romanization'),
+                trailing: SettingChoice<ReadingMode>(
+                  selection: widget.lyrics.readingMode,
+                  values: ReadingMode.values,
+                  label: (mode) => switch (mode) {
+                    ReadingMode.automatic => _text('自动识别', 'Automatic'),
+                    ReadingMode.jyutping => _text('粤拼', 'Jyutping'),
+                    ReadingMode.pinyin => _text('普通话拼音', 'Pinyin'),
+                    ReadingMode.sourceOnly => _text('不补全', 'Leave blank'),
+                  },
+                  onSelect: (mode) => guard(
+                    context,
+                    () => widget.lyrics.setDisplay(readingMode: mode),
+                  ),
                 ),
               ),
             SettingRow(
@@ -491,27 +515,18 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         SettingRow(
-          icon: Icons.info_outline_rounded,
-          title: _text('关于与更新', 'About and updates'),
-          description: 'v${Updates.version}',
-          trailing: widget.updates == null
-              ? null
-              : ListenableBuilder(
-                  listenable: widget.updates!,
-                  builder: (context, _) {
-                    final latest = widget.updates?.release;
-                    return latest == null
-                        ? const Icon(Icons.chevron_right_rounded)
-                        : Text(
-                            'v${latest.version}',
-                            style: TextStyle(
-                              color: context.palette.accent,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          );
-                  },
-                ),
-          onTap: widget.onAbout,
+          icon: Icons.policy_outlined,
+          title: _text('开源许可', 'Open-source licenses'),
+          description: _text(
+            'GPL-3.0 及第三方许可',
+            'GPL-3.0 and third-party licenses',
+          ),
+          onTap: () => showLicensePage(
+            context: context,
+            applicationName: 'XLMusic',
+            applicationVersion: Updates.version,
+            applicationLegalese: 'XLMusic · GPL-3.0-only',
+          ),
         ),
       ],
     );
@@ -523,55 +538,61 @@ class _SettingsPageState extends State<SettingsPage> {
       title: _text('设置', 'Settings'),
       wide: true,
       children: [
-        LayoutBuilder(
-          builder: (context, bounds) {
-            if (bounds.maxWidth < 680) {
-              return Column(
-                children: [
-                  appearance,
-                  startup,
-                  playback,
-                  lyrics,
-                  if (ai != null) AiSettingsCard(connections: ai),
-                  ?memoryCard,
-                  shortcuts,
-                  library,
-                  tools,
-                ],
-              );
-            }
-            return Row(
-              key: const ValueKey('settings-card-columns'),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 16,
-              children: [
-                Expanded(
-                  child: Column(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LayoutBuilder(
+              builder: (context, bounds) {
+                if (bounds.maxWidth < 680) {
+                  return Column(
                     children: [
                       appearance,
-                      lyrics,
-                      if (ai != null && memoryCard != null)
-                        AiSettingsCard(connections: ai),
-                      shortcuts,
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    children: [
                       startup,
                       playback,
-                      if (ai != null && memoryCard == null)
-                        AiSettingsCard(connections: ai),
+                      lyrics,
+                      if (ai != null) AiSettingsCard(connections: ai),
                       ?memoryCard,
+                      shortcuts,
                       library,
                       tools,
                     ],
-                  ),
-                ),
-              ],
-            );
-          },
+                  );
+                }
+                return Row(
+                  key: const ValueKey('settings-card-columns'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 16,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        children: [
+                          appearance,
+                          lyrics,
+                          if (ai != null && memoryCard != null)
+                            AiSettingsCard(connections: ai),
+                          shortcuts,
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          startup,
+                          playback,
+                          if (ai != null && memoryCard == null)
+                            AiSettingsCard(connections: ai),
+                          ?memoryCard,
+                          library,
+                          tools,
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            UpdateCard(widget.updates),
+          ],
         ),
       ],
     );
@@ -609,15 +630,22 @@ class _SettingsLayout extends StatelessWidget {
       header: true,
       child: Text(title, style: Theme.of(context).textTheme.headlineMedium),
     );
-    return Align(
-      alignment: Alignment.topCenter,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: wide ? 1160 : 760),
-        child: Column(
+    // Keep the viewport full width so wheel and trackpad input in either
+    // gutter reaches the same scroll position as input above the cards.
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final margin = pageSidePadding(MediaQuery.sizeOf(context).width);
+        final inset =
+            ((bounds.maxWidth - (wide ? 1160 : 760)) / 2).clamp(
+              margin,
+              double.infinity,
+            ) +
+            4;
+        return Column(
           children: [
             if (onBack != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 8, 4, 12),
+                padding: EdgeInsets.fromLTRB(inset, 8, inset, 12),
                 child: Row(
                   spacing: 8,
                   children: [
@@ -639,7 +667,7 @@ class _SettingsLayout extends StatelessWidget {
                     wide ? 'settings-main-scroll' : 'settings-storage-scroll',
                   ),
                   primary: false,
-                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+                  padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
                   children: [
                     if (onBack == null) ...[
                       heading,
@@ -651,8 +679,8 @@ class _SettingsLayout extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
+        );
+      },
     );
   }
 }

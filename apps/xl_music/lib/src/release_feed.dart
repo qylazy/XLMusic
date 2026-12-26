@@ -43,10 +43,11 @@ final class AvailableUpdate {
     required this.digest,
   });
   final String version, notes, name, signature, digest;
-  final int build, length, assetId;
+  final int build, length;
+  final int? assetId;
 
   Map<String, Object> installArguments({String? url}) => {
-    if (url == null) 'assetId': assetId else 'url': url,
+    if (url == null) 'assetId': assetId! else 'url': url,
     'version': version,
     'build': build,
     'length': length,
@@ -103,6 +104,21 @@ final class GitHubReleaseFeed implements UpdateFeed {
     if (private && !validToken(token)) {
       throw const UpdateException(UpdateIssue.credential);
     }
+    try {
+      return await _attempt(token, task);
+    } on UpdateException catch (error) {
+      // Retry only idempotent public reads, never a rejected signature or an
+      // HTTP rate limit. Each attempt opens a fresh connection.
+      if (private || error.issue != UpdateIssue.network) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      return _attempt(null, task);
+    }
+  }
+
+  Future<T> _attempt<T>(
+    String? token,
+    Future<T> Function(_Download) task,
+  ) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8)
       ..autoUncompress = false
@@ -112,6 +128,16 @@ final class GitHubReleaseFeed implements UpdateFeed {
           .timeout(const Duration(seconds: 25));
     } on UpdateException {
       rethrow;
+    } on ManifestHttpException catch (error) {
+      if (error.status == 429) {
+        throw const UpdateException(UpdateIssue.rateLimit);
+      }
+      if (error.status == 404) {
+        throw const UpdateException(UpdateIssue.noRelease);
+      }
+      if (error.status == 403) throw _permission;
+      if (error.status >= 500) throw _network;
+      throw _invalidAsset;
     } on IOException {
       throw _network;
     } on TimeoutException {
@@ -132,14 +158,16 @@ final class GitHubReleaseFeed implements UpdateFeed {
   Future<AvailableUpdate?> latest(String? token) => _request(token, (
     download,
   ) async {
-    final raw = await download.latest();
-    if (raw['draft'] != false ||
-        raw['prerelease'] != false ||
-        raw['assets'] is! List) {
+    // Public releases have a stable download URL independent of the REST quota.
+    final raw = private ? await download.latest() : null;
+    if (raw != null &&
+        (raw['draft'] != false ||
+            raw['prerelease'] != false ||
+            raw['assets'] is! List)) {
       throw _invalidAsset;
     }
     Map<String, dynamic> asset(String name) {
-      final matches = (raw['assets'] as List)
+      final matches = (raw!['assets'] as List)
           .whereType<Map<String, dynamic>>()
           .where((a) => a['name'] == name);
       if (matches.length != 1) throw _invalidAsset;
@@ -154,12 +182,20 @@ final class GitHubReleaseFeed implements UpdateFeed {
       return a;
     }
 
-    final metadata = asset('xlmusic-update.json');
-    final bytes = await download.manifest(
-      metadata['id'] as int,
-      metadata['size'] as int,
-    );
-    final manifest = utf8.decode(bytes);
+    final String manifest;
+    if (private) {
+      final metadata = asset('xlmusic-update.json');
+      manifest = utf8.decode(
+        await download.manifest(metadata['id'] as int, metadata['size'] as int),
+      );
+    } else {
+      manifest = await Updates.fetchManifest(
+        Uri.https(
+          'github.com',
+          '/$repository/releases/latest/download/xlmusic-update.json',
+        ),
+      );
+    }
     final ReleaseInfo? info;
     try {
       info = await checkRelease(
@@ -178,7 +214,7 @@ final class GitHubReleaseFeed implements UpdateFeed {
     ) as Map<String, dynamic>;
     if (payload['repo'] != repository ||
         info.version != payload['version'] ||
-        raw['tag_name'] != 'v${info.version}' ||
+        (raw != null && raw['tag_name'] != 'v${info.version}') ||
         !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(info.version)) {
       throw _invalidAsset;
     }
@@ -191,16 +227,17 @@ final class GitHubReleaseFeed implements UpdateFeed {
         !RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(zip|dmg)$').hasMatch(name)) {
       throw _invalidAsset;
     }
-    final remote = asset(name);
+    final remote = private ? asset(name) : null;
     final digest = signed['sha256'] as String;
-    final reported = remote['digest'];
+    final reported = remote?['digest'];
     if (reported != null && reported != 'sha256:$digest') throw _invalidAsset;
     if (signed['sparkle'] case {
       'build': int build,
       'length': int length,
       'signature': String signature,
     }) {
-      if (length != remote['size'] ||
+      if (length <= 0 ||
+          (remote != null && length != remote['size']) ||
           length > 2147483648 ||
           build <= (int.tryParse(current.split('+').last) ?? 0) ||
           signature.length != 88 ||
@@ -214,7 +251,7 @@ final class GitHubReleaseFeed implements UpdateFeed {
         build: build,
         length: length,
         signature: signature,
-        assetId: remote['id'] as int,
+        assetId: remote?['id'] as int?,
         digest: digest,
       );
     }
@@ -226,8 +263,8 @@ final class GitHubReleaseFeed implements UpdateFeed {
     AvailableUpdate release,
     String? token,
   ) async {
-    // IDs are immutable on GitHub. A replaced release must never be installed
-    // without showing its updated notes to the user first.
+    // Revalidate the signed contents (and the asset ID for private repos)
+    // so a replacement cannot be installed under previously reviewed notes.
     final fresh = await latest(token);
     if (fresh == null ||
         fresh.assetId != release.assetId ||
@@ -241,7 +278,10 @@ final class GitHubReleaseFeed implements UpdateFeed {
       throw _invalidAsset;
     }
     if (private) return fresh.installArguments();
-    final url = await _request(null, (d) => d.publicRedirect(fresh.assetId));
+    final url = await _request(
+      null,
+      (d) => d.publicRedirect(fresh.version, fresh.name),
+    );
     return fresh.installArguments(url: url);
   }
 }
@@ -256,12 +296,16 @@ final class _Download {
 
   Future<HttpClientResponse> _get(Uri url, {bool binary = false}) async {
     final api = url.host == GitHubReleaseFeed._api;
+    final publicAsset =
+        token == null &&
+        url.host == 'github.com' &&
+        url.path.startsWith('/$repo/releases/download/');
     if (url.scheme != 'https' ||
         url.authority != url.host ||
         url.hasFragment ||
         (api
             ? !url.path.startsWith('/repos/$repo/releases')
-            : !GitHubReleaseFeed._cdns.contains(url.host))) {
+            : !publicAsset && !GitHubReleaseFeed._cdns.contains(url.host))) {
       throw _invalidAsset;
     }
     final request = await client.getUrl(url);
@@ -363,7 +407,11 @@ final class _Download {
     return result;
   }
 
-  Future<String> publicRedirect(int id) async =>
-      (await _location(await _get(_uri('assets/$id'), binary: true)))
-          .toString();
+  Future<String> publicRedirect(String version, String name) async {
+    final url = Uri.https(
+      'github.com',
+      '/$repo/releases/download/v$version/$name',
+    );
+    return (await _location(await _get(url, binary: true))).toString();
+  }
 }

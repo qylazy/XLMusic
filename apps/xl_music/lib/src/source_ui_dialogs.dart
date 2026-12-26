@@ -371,6 +371,23 @@ class _SignatureVerificationCard extends StatelessWidget {
       Color tone,
       Color bg,
     ) = switch (status) {
+      SourceSignatureStatus.official => (
+        Icons.verified_rounded,
+        tr(context, '官方插件', 'Official plugin'),
+        publisherKey == null
+            ? tr(
+                context,
+                '文件指纹与 XLMusic 旧版内置插件一致。',
+                'Matches the bundled plugin from an earlier XLMusic release.',
+              )
+            : tr(
+                context,
+                '已验证 XLMusic 插件发布签名。',
+                'Verified the XLMusic plugin signature.',
+              ),
+        p.accentInk,
+        p.accentSoft,
+      ),
       SourceSignatureStatus.trusted => (
         Icons.verified_rounded,
         tr(context, '签名有效 · 可信发布者', 'Valid signature · Trusted publisher'),
@@ -674,20 +691,24 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
                 controller: _titleController,
                 autofocus: true,
                 textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(labelText: '歌名'),
+                decoration: InputDecoration(
+                  labelText: tr(context, '歌名', 'Song title'),
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: _artistController,
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _submit(),
-                decoration: const InputDecoration(labelText: '歌手（选填）'),
+                decoration: InputDecoration(
+                  labelText: tr(context, '歌手（选填）', 'Artist (optional)'),
+                ),
               ),
               const SizedBox(height: 14),
               Row(
                 children: [
                   Text(
-                    '请求音质',
+                    tr(context, '请求音质', 'Audio quality'),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -696,7 +717,9 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    widget.primary.qualities != null ? '插件声明档位' : '默认档位',
+                    widget.primary.qualities != null
+                        ? tr(context, '插件声明档位', 'Plugin options')
+                        : tr(context, '默认档位', 'Default options'),
                     style: TextStyle(fontSize: 11, color: p.subtle),
                   ),
                 ],
@@ -737,7 +760,7 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                '失败换源授权',
+                                tr(context, '失败换源授权', 'Allow fallback sources'),
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
@@ -747,8 +770,16 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
                               const SizedBox(height: 2),
                               Text(
                                 hasOthers
-                                    ? '默认仅使用当前音源。开启后仅在主音源失败时按顺序尝试已批准的备用源。'
-                                    : '当前仅启用 1 个音源，不会自动切换其他音源。',
+                                    ? tr(
+                                        context,
+                                        '默认仅使用当前音源。开启后仅在主音源失败时按顺序尝试已批准的备用源。',
+                                        'Try approved alternatives in order only if the main source fails.',
+                                      )
+                                    : tr(
+                                        context,
+                                        '当前仅启用 1 个音源，不会自动切换其他音源。',
+                                        'Only one source is enabled. No fallback is available.',
+                                      ),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: p.muted,
@@ -784,7 +815,11 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
                           ),
                         ),
                         child: Text(
-                          '换源时将向下方已勾选音源发送歌名、歌手与同一档位「$_quality」（宿主不自动降档，每次切换前重新校验权限与域名白名单）。',
+                          tr(
+                            context,
+                            '换源时将向下方已勾选音源发送歌名、歌手与同一档位「$_quality」（宿主不自动降档，每次切换前重新校验权限与域名白名单）。',
+                            'Selected sources receive the same title, artist, and quality ($_quality). Permissions and domains are checked before each attempt.',
+                          ),
                           style: TextStyle(
                             fontSize: 11.5,
                             color: p.ink,
@@ -830,7 +865,7 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
               const SizedBox(height: 10),
               Semantics(
                 toggled: _useSystemProxy,
-                label: '本次允许使用系统代理',
+                label: tr(context, '本次允许使用系统代理', 'Use system proxy this time'),
                 child: Material(
                   color: Colors.transparent,
                   child: InkWell(
@@ -888,7 +923,11 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
                                   crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     Text(
-                                      '本次允许使用系统代理',
+                                      tr(
+                                        context,
+                                        '本次允许使用系统代理',
+                                        'Use system proxy this time',
+                                      ),
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
@@ -896,7 +935,7 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
                                       ),
                                     ),
                                     Text(
-                                      '仅本次有效',
+                                      tr(context, '仅本次有效', 'Once only'),
                                       style: TextStyle(
                                         fontSize: 10.5,
                                         color: _useSystemProxy
@@ -915,7 +954,11 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  '默认关闭；只在遇到 Fake-IP（198.18.0.0/15）等解析受限情况时连接系统设置中的本机代理，代理可获知访问域名。',
+                                  tr(
+                                    context,
+                                    '默认关闭；只在遇到 Fake-IP（198.18.0.0/15）等解析受限情况时连接系统设置中的本机代理，代理可获知访问域名。',
+                                    'Off by default. For restricted DNS such as Fake IP (198.18.0.0/15), the configured local proxy may see requested domains.',
+                                  ),
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: p.muted,
@@ -938,14 +981,18 @@ class _ResolveTrackDialogState extends State<_ResolveTrackDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
+          child: Text(tr(context, '取消', 'Cancel')),
         ),
         FilledButton(
           onPressed: _submit,
           child: Text(
             _allowFallback && approvedCount > 0
-                ? '获取并播放（含 $approvedCount 备用源）'
-                : '获取并播放',
+                ? tr(
+                    context,
+                    '获取并播放（含 $approvedCount 备用源）',
+                    'Play ($approvedCount backups)',
+                  )
+                : tr(context, '获取并播放', 'Fetch and play'),
           ),
         ),
       ],
@@ -1060,7 +1107,11 @@ class _FallbackSourceOption extends StatelessWidget {
                     ),
                     if (!supportsQuality)
                       Text(
-                        '不支持当前音质（将跳过）',
+                        tr(
+                          context,
+                          '不支持当前音质（将跳过）',
+                          'Quality unavailable · Skipped',
+                        ),
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w600,
@@ -1081,7 +1132,7 @@ class _FallbackSourceOption extends StatelessWidget {
           ),
           if (total > 1) ...[
             IconButton(
-              tooltip: '上移优先级',
+              tooltip: tr(context, '上移优先级', 'Move up'),
               visualDensity: VisualDensity.compact,
               constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
               padding: EdgeInsets.zero,
@@ -1095,7 +1146,7 @@ class _FallbackSourceOption extends StatelessWidget {
               ),
             ),
             IconButton(
-              tooltip: '下移优先级',
+              tooltip: tr(context, '下移优先级', 'Move down'),
               visualDensity: VisualDensity.compact,
               constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
               padding: EdgeInsets.zero,
@@ -1138,7 +1189,9 @@ Future<void> _showFetchAttemptsDialog(
         contentPadding: tight ? const EdgeInsets.fromLTRB(20, 8, 20, 12) : null,
         actionsPadding: tight ? const EdgeInsets.fromLTRB(16, 0, 16, 12) : null,
         title: Text(
-          result != null ? '「$title」解析记录' : '「$title」获取失败',
+          result != null
+              ? tr(context, '「$title」解析记录', 'Attempts for “$title”')
+              : tr(context, '「$title」获取失败', 'Could not fetch “$title”'),
           style: TextStyle(fontSize: tight ? 16 : 18),
         ),
         content: ConstrainedBox(
@@ -1156,7 +1209,11 @@ Future<void> _showFetchAttemptsDialog(
               children: [
                 if (result != null) ...[
                   Text(
-                    '成功来源：${result.source.name} · 请求音质：${sourceQualityLabel(result.quality)} · ${result.fromCache ? '使用音频缓存' : '新获取并缓存'}',
+                    tr(
+                      context,
+                      '成功来源：${result.source.name} · 请求音质：${sourceQualityLabel(result.quality)} · ${result.fromCache ? '使用音频缓存' : '新获取并缓存'}',
+                      'Source: ${result.source.name} · Quality: ${sourceQualityLabel(result.quality)} · ${result.fromCache ? "Cached" : "Downloaded"}',
+                    ),
                     style: TextStyle(
                       fontSize: 12.5,
                       color: p.accentInk,
@@ -1181,7 +1238,7 @@ Future<void> _showFetchAttemptsDialog(
         actions: [
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('知道了'),
+            child: Text(tr(context, '知道了', 'Got it')),
           ),
         ],
       );
@@ -1204,17 +1261,17 @@ class _AttemptRow extends StatelessWidget {
     ) = switch (attempt.status) {
       SourceAttemptStatus.succeeded => (
         Icons.check_circle_outline_rounded,
-        '成功',
+        tr(context, '成功', 'Success'),
         p.accentInk,
       ),
       SourceAttemptStatus.skipped => (
         Icons.skip_next_rounded,
-        '跳过',
+        tr(context, '跳过', 'Skipped'),
         p.accentWarm,
       ),
       SourceAttemptStatus.failed => (
         Icons.error_outline_rounded,
-        '失败',
+        tr(context, '失败', 'Failed'),
         p.danger,
       ),
     };
@@ -1285,18 +1342,33 @@ Future<bool?> _showUninstallSourceDialog(
   builder: (dialogContext) {
     final p = dialogContext.palette;
     final signedNote = source.publisherKey != null
-        ? '将保留发布者公钥绑定，防止其他签名的插件冒用该标识。'
+        ? tr(
+            context,
+            '将保留发布者公钥绑定，防止其他签名的插件冒用该标识。',
+            'The publisher key remains linked to prevent another publisher from taking over the ID.',
+          )
         : '';
     return AlertDialog(
-      title: Text('卸载${source.kind(context)}？'),
+      title: Text(
+        tr(
+          context,
+          '卸载${source.kind(context)}？',
+          'Uninstall ${source.kind(context)}?',
+        ),
+      ),
       content: Text(
-        '将移除「${source.name}」${source.hasAudio ? '及其音频缓存' : ''}。'
-        '${source.contributes.isEmpty ? '' : '该插件对界面的改动会一并撤销。'}${signedNote.isEmpty ? '' : '\n$signedNote'}',
+        tr(
+          dialogContext,
+          '将移除「${source.name}」${source.hasAudio ? '及其音频缓存' : ''}。'
+              '${source.contributes.isEmpty ? '' : '该插件对界面的改动会一并撤销。'}${signedNote.isEmpty ? '' : '\n$signedNote'}',
+          'Remove “${source.name}”${source.hasAudio ? " and its cached audio" : ""}?'
+              '${source.contributes.isEmpty ? "" : " This also removes its interface changes."}${signedNote.isEmpty ? "" : "\n$signedNote"}',
+        ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
+          child: Text(tr(context, '取消', 'Cancel')),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -1304,7 +1376,7 @@ Future<bool?> _showUninstallSourceDialog(
             foregroundColor: p.onDanger,
           ),
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('卸载'),
+          child: Text(tr(context, '卸载', 'Uninstall')),
         ),
       ],
     );
@@ -1319,12 +1391,18 @@ Future<bool?> _showUninstallBrokenDialog(
   builder: (dialogContext) {
     final p = dialogContext.palette;
     return AlertDialog(
-      title: const Text('卸载异常插件？'),
-      content: Text('将移除异常安装项「${issue.id}」并清理其音频缓存。\n原因：${issue.message}'),
+      title: Text(tr(context, '卸载异常插件？', 'Remove broken plugin?')),
+      content: Text(
+        tr(
+          context,
+          '将移除异常安装项「${issue.id}」并清理其音频缓存。\n原因：${issue.message}',
+          'Remove “${issue.id}” and its audio cache?\nReason: ${issue.message}',
+        ),
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
+          child: Text(tr(context, '取消', 'Cancel')),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -1332,7 +1410,7 @@ Future<bool?> _showUninstallBrokenDialog(
             foregroundColor: p.onDanger,
           ),
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('确认移除'),
+          child: Text(tr(context, '确认移除', 'Remove')),
         ),
       ],
     );
@@ -1348,16 +1426,28 @@ Future<bool?> _showClearCacheDialog(
   builder: (dialogContext) {
     final p = dialogContext.palette;
     return AlertDialog(
-      title: Text(sourceLabel != null ? '清理音源缓存？' : '清理全部音源缓存？'),
+      title: Text(
+        sourceLabel != null
+            ? tr(context, '清理音源缓存？', 'Clear audio cache?')
+            : tr(context, '清理全部音源缓存？', 'Clear all audio caches?'),
+      ),
       content: Text(
         sourceLabel != null
-            ? '将删除「$sourceLabel」的已缓存音频文件，不影响你的本地曲库和已安装插件。'
-            : '将删除所有音源插件的已缓存音频文件，不影响你的本地曲库和已安装插件。',
+            ? tr(
+                context,
+                '将删除「$sourceLabel」的已缓存音频文件，不影响你的本地曲库和已安装插件。',
+                'Delete cached audio for “$sourceLabel”? Your library and plugins will stay intact.',
+              )
+            : tr(
+                context,
+                '将删除所有音源插件的已缓存音频文件，不影响你的本地曲库和已安装插件。',
+                'Delete cached audio for all sources? Your library and plugins will stay intact.',
+              ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('取消'),
+          child: Text(tr(context, '取消', 'Cancel')),
         ),
         FilledButton(
           style: FilledButton.styleFrom(
@@ -1365,7 +1455,7 @@ Future<bool?> _showClearCacheDialog(
             foregroundColor: p.onDanger,
           ),
           onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('清理'),
+          child: Text(tr(context, '清理', 'Clear')),
         ),
       ],
     );

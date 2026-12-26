@@ -17,21 +17,18 @@ extension PortraitAnalysis on SenseController {
   Object get analysisGuard => (portraitGuard, memory.platformLearning);
 
   ProfileSnapshot captureProfile() => ProfileSnapshot._(analysisGuard, {
-    if (learning)
-      for (final a in interactions.current)
-        if (a.scope == LearningScope.permanent) a,
+    if (learning) ..._effectiveAnswers(permanent: true),
   });
 
   /// Session choices and seven-day experiments must not become durable traits.
   List<Map<String, Object>> get profileAnswers => [
     if (learning)
-      for (final answer in interactions.current)
-        if (answer.scope == LearningScope.permanent)
-          {
-            'answer': answer.text,
-            if (answer.tag.isNotEmpty) 'tags': [answer.tag],
-            if (answer.less) 'less': true,
-          },
+      for (final answer in _effectiveAnswers(permanent: true))
+        {
+          'answer': answer.text,
+          if (answer.tag.isNotEmpty) 'tags': [answer.tag],
+          if (answer.less) 'less': true,
+        },
     for (final n in journal.entries)
       if (n.locked && n.until == null)
         {
@@ -197,7 +194,7 @@ extension PortraitAnalysis on SenseController {
       axisInstructions,
       'findings 只填 evidence 中选中的 id 字符串，必须包含 controls 中 prefer 和 less 对应的证据。无适用项填 []。禁止照抄示例或杜撰编号。无可验证判断时 status 填 insufficient，findings 和 axes 留空。',
       'summary 和 next 必填，各不超过 500 字，正文不出现编号。question 为澄清问题或 null。',
-      if (request.named) 'choices 最多三个简短回答，directions 仅从 allowed 选最多两个标签，均可留空。',
+      if (request.named) 'trackOnly 不外推。追问只用日常语言，不考记忆或乐理。choices 给两三个易选的回答，directions 仅从 allowed 选最多两个标签，均可留空。',
       if (data['focus'] != null) '仅复核 focus 指定维度。',
       jsonEncode(data),
     ].join('\n');

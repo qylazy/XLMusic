@@ -17,6 +17,7 @@ import 'src/artwork_disk_cache.dart';
 import 'src/design.dart';
 import 'src/diagnostic_log.dart';
 import 'src/desktop_controls.dart';
+import 'src/desktop_platform.dart';
 import 'src/player_preferences.dart';
 import 'src/home.dart';
 import 'src/sense/page.dart' show SenseOverlayHost;
@@ -24,13 +25,33 @@ import 'src/library.dart';
 import 'src/playback.dart';
 import 'src/sources.dart';
 import 'src/updates.dart';
+import 'src/windows_verification.dart';
 
 final _root = getApplicationSupportDirectory();
 const _window = MethodChannel('com.xinglanzhenke.xlmusic/window');
 final _titlebarInset = ValueNotifier<double>(0);
 
-Future<void> main() async {
+Future<void> main([List<String> arguments = const []]) async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isWindows &&
+      arguments.length == 1 &&
+      arguments.single == '--verify-package') {
+    return verifyWindowsPackage((library, deck, sources) {
+      runApp(
+        ProviderScope(
+          overrides: [
+            servicesProvider.overrideWith(
+              (ref) async => (library: library, deck: deck, sources: sources),
+            ),
+          ],
+          child: MusicApp(
+            preferences: PlayerPreferences(),
+            desktop: DesktopControls(),
+          ),
+        ),
+      );
+    });
+  }
   appLanguage.observeSystem(binding);
   final previousFlutterError = FlutterError.onError;
   FlutterError.onError = (details) {
@@ -57,9 +78,13 @@ Future<void> main() async {
       'assets/licenses/qmweb-sign.txt',
     );
     yield LicenseEntryWithLineBreaks(['qmweb-sign'], license);
+    yield LicenseEntryWithLineBreaks([
+      'rime-cantonese',
+      'python-pinyin',
+    ], await rootBundle.loadString('assets/licenses/lyric-readings.txt'));
   });
   final preferences = PlayerPreferences();
-  final desktop = Platform.isMacOS ? DesktopControls() : null;
+  final desktop = hasDesktopWorkspace ? DesktopControls() : null;
   try {
     final root = await _root;
     diagnosticLog.configure(root);
@@ -76,7 +101,7 @@ Future<void> main() async {
     // The service provider reports application directory errors in the UI.
     debugPrint('读取本机设置失败 · $error');
   }
-  if (Platform.isMacOS) {
+  if (hasDesktopWorkspace) {
     _window.setMethodCallHandler((call) async {
       if (call.method == 'titlebarInset') {
         _updateTitlebarInset(call.arguments);
@@ -132,7 +157,7 @@ final servicesProvider = FutureProvider<Services>((ref) async {
     );
     rethrow;
   }
-  final lifecycle = Platform.isMacOS
+  final lifecycle = hasDesktopWorkspace
       ? AppLifecycleListener(
           onExitRequested: () async {
             try {

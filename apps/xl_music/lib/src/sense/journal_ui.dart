@@ -629,7 +629,7 @@ class _SeedState extends State<_SeedDialog> {
                 ? _axisLabel(context, widget.focus!)
                 : result == null
                 ? c.journal.portrait.isEmpty
-                      ? t('初始化音乐记忆', 'Build music memory')
+                      ? t('生成音乐画像', 'Build music profile')
                       : t('更新音乐画像', 'Update profile')
                 : t('聊聊你的音乐', 'Your music taste'),
           ),
@@ -1034,7 +1034,11 @@ Future<void> _editNote(
       builder: (ctx, update) => AlertDialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
         scrollable: true,
-        title: Text(t('编辑长期偏好', 'Edit preference')),
+        title: Text(
+          old == null
+              ? t('确认长期偏好', 'Confirm preference')
+              : t('编辑长期偏好', 'Edit preference'),
+        ),
         content: SizedBox(
           width: 360,
           child: Column(
@@ -1090,6 +1094,19 @@ Future<void> _editNote(
                       onSelected: (_) => update(() => less = v),
                     ),
                 ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                less
+                    ? t(
+                        '只减少推荐，不会移除收藏。保存后可随时修改。',
+                        'Fewer recommendations. Favorites stay saved. Change this at any time.',
+                      )
+                    : t(
+                        '选歌时会优先考虑，自动学习不会改动这条偏好。',
+                        'Prioritized in future picks. Learning won’t override it.',
+                      ),
+                style: TextStyle(fontSize: 12, color: ctx.palette.muted),
               ),
             ],
           ),
@@ -1161,7 +1178,7 @@ class _MemoryHubDialog extends StatelessWidget {
         child: LayoutBuilder(
           builder: (ctx, box) {
             final wide = box.maxWidth >= 760;
-            final compact = box.maxWidth < (Platform.isMacOS ? 760 : 620);
+            final compact = box.maxWidth < (hasDesktopWorkspace ? 760 : 620);
             final pad = box.maxWidth < 420 ? 12.0 : 22.0;
             return ListenableBuilder(
               listenable: Listenable.merge([
@@ -1176,6 +1193,9 @@ class _MemoryHubDialog extends StatelessWidget {
                 final notes = j.entries;
                 final hasPortrait = j.portrait.isNotEmpty;
                 final activity =
+                    (c.learning &&
+                        c.store.audio != null &&
+                        c.memory.events.isNotEmpty) ||
                     c.trends.isNotEmpty ||
                     c.changes.isNotEmpty ||
                     c.book.rules.isNotEmpty;
@@ -1240,7 +1260,7 @@ class _MemoryHubDialog extends StatelessWidget {
                                     ),
                                   ),
                                   if (showSettingsEntries) ...[
-                                    if (Platform.isMacOS)
+                                    if (hasDesktopWorkspace)
                                       action(
                                         'sense-memory-daily',
                                         Icons.insights_rounded,
@@ -1340,102 +1360,118 @@ class _MemoryHubDialog extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Icon(Icons.auto_awesome_rounded, size: 18, color: p.accentInk),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  t('音乐画像', 'Music profile'),
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: p.ink,
-                  ),
-                ),
-              ),
-              if (hasPortrait)
-                PopupMenuButton<String>(
-                  tooltip: t('画像选项', 'Profile options'),
-                  padding: EdgeInsets.zero,
-                  style: IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    minimumSize: const Size.square(26),
-                    fixedSize: const Size.square(26),
-                  ),
-                  icon: Icon(Icons.more_horiz_rounded, color: p.muted),
-                  onSelected: (_) async {
-                    final ok = await _confirm(
-                      ctx,
-                      t('移除 AI 画像？', 'Remove AI profile?'),
-                      t(
-                        '同时移除画像生成的偏好，保留手动设置和收听记录。',
-                        'This also removes profile suggestions. Manual preferences and listening history are kept.',
-                      ),
-                      t('移除', 'Remove'),
-                    );
-                    if (ok && ctx.mounted) {
-                      await guard(ctx, () => j.confirm([], portrait: ''));
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'remove',
-                      child: Text(
-                        t(
-                          '移除 AI 画像及其偏好',
-                          'Remove AI profile and its preferences',
-                        ),
-                        style: TextStyle(color: p.danger),
-                      ),
+          _LearningStatus(c),
+          if (c.hasModel || hasPortrait) ...[
+            Divider(height: 30, color: p.line),
+            Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded, size: 18, color: p.accentInk),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    t('音乐画像', 'Music profile'),
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: p.ink,
                     ),
-                  ],
+                  ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (hasPortrait)
-            _ProfileText(key: ValueKey(j.portrait), text: j.portrait)
-          else
-            Text(
-              t(
-                '从收藏和听歌记录生成音乐画像。',
-                'Build a profile from your favorites and plays.',
-              ),
-              style: TextStyle(fontSize: 14, height: 1.5, color: p.muted),
+                if (hasPortrait)
+                  PopupMenuButton<String>(
+                    tooltip: t('画像选项', 'Profile options'),
+                    padding: EdgeInsets.zero,
+                    style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      minimumSize: const Size.square(26),
+                      fixedSize: const Size.square(26),
+                    ),
+                    icon: Icon(Icons.more_horiz_rounded, color: p.muted),
+                    onSelected: (_) async {
+                      final ok = await _confirm(
+                        ctx,
+                        t('移除 AI 画像？', 'Remove AI profile?'),
+                        t(
+                          '同时移除画像生成的偏好，保留手动设置和收听记录。',
+                          'This also removes profile suggestions. Manual preferences and listening history are kept.',
+                        ),
+                        t('移除', 'Remove'),
+                      );
+                      if (ok && ctx.mounted) {
+                        await guard(ctx, () => j.confirm([], portrait: ''));
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'remove',
+                        child: Text(
+                          t(
+                            '移除 AI 画像及其偏好',
+                            'Remove AI profile and its preferences',
+                          ),
+                          style: TextStyle(color: p.danger),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
             ),
-          const SizedBox(height: 16),
-          Wrap(
-            spacing: 14,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              FilledButton.icon(
-                style: actionButtonStyle,
-                onPressed: () => _seed(ctx, c),
-                icon: Icon(
-                  hasPortrait
-                      ? Icons.refresh_rounded
-                      : Icons.auto_awesome_outlined,
-                  size: 17,
-                ),
-                label: Text(
-                  hasPortrait
-                      ? t('更新音乐画像', 'Update profile')
-                      : t('初始化音乐记忆', 'Build music memory'),
+            const SizedBox(height: 12),
+            if (hasPortrait && j.corrected)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  t(
+                    '你修正过偏好，选歌时已停用下面的旧摘要。',
+                    'This summary is no longer used for picks after your correction.',
+                  ),
+                  style: TextStyle(color: p.accentInk, fontSize: 13),
                 ),
               ),
-              if (hasPortrait) PortraitUpdateTime(j.portraitUpdatedAt),
-            ],
-          ),
-          if (hasPortrait) ...[const SizedBox(height: 14), _AxesView(c)],
-          if (c.learning || c.interactions.current.isNotEmpty)
-            _LearningSettings(c),
+            if (hasPortrait)
+              _ProfileText(key: ValueKey(j.portrait), text: j.portrait)
+            else
+              Text(
+                t(
+                  '让 AI 总结你的听歌习惯。确认后才会保存。',
+                  'Let AI summarize your listening. Review before saving.',
+                ),
+                style: TextStyle(fontSize: 14, height: 1.5, color: p.muted),
+              ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 14,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.icon(
+                  style: actionButtonStyle,
+                  onPressed: () => _seed(ctx, c),
+                  icon: Icon(
+                    hasPortrait
+                        ? Icons.refresh_rounded
+                        : Icons.auto_awesome_outlined,
+                    size: 17,
+                  ),
+                  label: Text(
+                    hasPortrait
+                        ? t('更新音乐画像', 'Update profile')
+                        : t('生成音乐画像', 'Build music profile'),
+                  ),
+                ),
+                if (hasPortrait) PortraitUpdateTime(j.portraitUpdatedAt),
+              ],
+            ),
+            if (hasPortrait) ...[const SizedBox(height: 14), _AxesView(c)],
+          ],
           if (activity) ...[
             Divider(height: 38, color: p.line),
             _RecentListening(c),
           ],
-          if (j.failed)
+          if (!hasPortrait && !c.hasModel && activity)
+            const SizedBox(height: 8),
+          if (c.learning) _LearningSettings(c),
+          if (j.failed || c.memory.writeFailed || c.interactions.failed)
             Text(
               t('记忆文件读写失败，请检查文件格式和权限。', 'Check file format and permissions.'),
               style: TextStyle(color: p.danger),
@@ -1453,6 +1489,8 @@ class _MemoryHubDialog extends StatelessWidget {
   ) {
     final p = ctx.palette;
     String t(String zh, String en) => tr(ctx, zh, en);
+    final answers = c.interactions.current.toList();
+    final active = c.activeAnswers;
     return Material(
       color: wide ? p.panelMuted : p.panel,
       child: Padding(
@@ -1464,10 +1502,7 @@ class _MemoryHubDialog extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    t(
-                      '长期偏好 · ${notes.length}',
-                      'Preferences · ${notes.length}',
-                    ),
+                    t('推荐偏好', 'Preferences'),
                     style: TextStyle(
                       color: p.ink,
                       fontSize: 17,
@@ -1492,27 +1527,74 @@ class _MemoryHubDialog extends StatelessWidget {
             _PreferenceInput(c),
             const SizedBox(height: 10),
             Expanded(
-              child: notes.isEmpty
-                  ? Center(
-                      child: SingleChildScrollView(
-                        child: Text(
-                          t('输入「多听粤语」或「少听摇滚」', 'Try “prefer Adele”'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: p.muted, height: 1.5),
+              child: ListView(
+                key: const PageStorageKey('memory-preferences'),
+                primary: false,
+                padding: const EdgeInsets.only(bottom: 14),
+                children: [
+                  if (answers.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      t(
+                        '我的回答 · ${answers.length}',
+                        'My answers · ${answers.length}',
+                      ),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: p.ink,
+                      ),
+                    ),
+                    _AnswerRow(
+                      c,
+                      answers.first,
+                      active.contains(answers.first),
+                    ),
+                    if (answers.length > 1)
+                      ExpansionTile(
+                        key: const PageStorageKey('sense-learning-answers'),
+                        tilePadding: EdgeInsets.zero,
+                        title: Text(
+                          t('更早的回答', 'Earlier replies'),
+                          style: TextStyle(fontSize: 13, color: p.muted),
+                        ),
+                        children: [
+                          for (final a in answers.skip(1))
+                            _AnswerRow(c, a, active.contains(a)),
+                        ],
+                      ),
+                    if (notes.isNotEmpty) Divider(height: 28, color: p.line),
+                  ],
+                  if (notes.isEmpty && answers.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 22),
+                      child: Text(
+                        t(
+                          '还没有歌手或风格偏好。可以告诉我「多听粤语」或「少听摇滚」。',
+                          'No artist or style preferences yet. Try “prefer Adele”.',
+                        ),
+                        style: TextStyle(
+                          color: p.muted,
+                          height: 1.55,
+                          fontSize: 13,
                         ),
                       ),
                     )
-                  : ListView.separated(
-                      key: const PageStorageKey('memory-preferences'),
-                      primary: false,
-                      padding: const EdgeInsets.only(bottom: 14),
-                      itemCount: notes.length,
-                      separatorBuilder: (_, _) =>
-                          Divider(height: 1, color: p.line),
-                      itemBuilder: (ctx, index) {
-                        return _note(ctx, notes[index]);
-                      },
-                    ),
+                  else if (notes.isNotEmpty) ...[
+                    if (answers.isNotEmpty)
+                      Text(
+                        t('歌手与风格', 'Artists & styles'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: p.ink,
+                        ),
+                      ),
+                    for (final note in notes) ...[
+                      _note(ctx, note),
+                      Divider(height: 1, color: p.line),
+                    ],
+                  ],
+                ],
+              ),
             ),
           ],
         ),
@@ -1523,6 +1605,7 @@ class _MemoryHubDialog extends StatelessWidget {
   Widget _note(BuildContext ctx, TasteNote n) {
     final p = ctx.palette;
     final j = c.journal;
+    final support = j.supportFor(n);
     String t(String zh, String en) => tr(ctx, zh, en);
     return ListTile(
       dense: true,
@@ -1551,7 +1634,20 @@ class _MemoryHubDialog extends StatelessWidget {
                   'AI · 有效至 ${n.until!.toLocal().toString().split(' ').first}',
                   'AI · Until ${n.until!.toLocal().toString().split(' ').first}',
                 )
-              : t('自动推断', 'Inferred'),
+              : j.fromPortrait(n)
+              ? t('来自画像', 'From profile')
+              : c.learning
+              ? t('本地学习', 'Learned locally')
+              : t('已暂停使用', 'Paused'),
+          if (support != null) ...[
+            t('${support.days} 天', '${support.days} days'),
+            if (n.tag)
+              t('${support.artists} 位歌手', '${support.artists} artists'),
+            t(
+              '${support.platform ? "至少 " : ""}${support.works} 首',
+              '${support.platform ? "≥ " : ""}${support.works} tracks',
+            ),
+          ],
         ].join(' · '),
         style: TextStyle(color: p.muted, fontSize: 12),
       ),

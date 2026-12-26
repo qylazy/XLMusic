@@ -1,6 +1,10 @@
 //! Local, synchronous library API. Run imports on a worker, never the UI thread.
 //! The database belongs to this crate. Audio files are only opened for reading.
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub mod acoustic;
+pub mod artwork;
+pub mod feature_cache;
 mod formats;
 mod scan;
 

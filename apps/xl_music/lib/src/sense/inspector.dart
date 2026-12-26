@@ -11,8 +11,12 @@ import 'progress_ui.dart';
 import 'recommend.dart';
 import 'profile.dart';
 
-Future<void> showSenseInspector(BuildContext context, SenseController c) =>
-    showDialog<void>(context: context, builder: (_) => _Inspector(c));
+Future<void> showSenseInspector(
+  BuildContext context,
+  SenseController c, {
+  bool ranking = false,
+}) =>
+    showDialog<void>(context: context, builder: (_) => _Inspector(c, ranking));
 
 String _stamp(DateTime value) {
   final date = value.toLocal();
@@ -23,8 +27,9 @@ String _stamp(DateTime value) {
 String _signed(double n) => '${n > 0 ? '+' : ''}${n.toStringAsFixed(2)}';
 
 class _Inspector extends StatefulWidget {
-  const _Inspector(this.c);
+  const _Inspector(this.c, this.ranking);
   final SenseController c;
+  final bool ranking;
   @override
   State<_Inspector> createState() => _InspectorState();
 }
@@ -48,6 +53,7 @@ class _InspectorState extends State<_Inspector> {
         height: 690,
         child: DefaultTabController(
           length: 4,
+          initialIndex: widget.ranking ? 3 : 0,
           child: Column(
             children: [
               Padding(
@@ -123,14 +129,16 @@ class _InspectorState extends State<_Inspector> {
                     c.budget,
                   ]),
                   builder: (_, _) {
-                    final catalog = c.inspectionCatalog();
-                    final songs = catalog.songs();
+                    // Do not hash a whole library or compute taste scores
+                    // just to show a saved mix's source and token totals.
+                    late final catalog = c.inspectionCatalog();
+                    late final songs = catalog.songs();
                     return TabBarView(
                       children: [
-                        _activity(catalog),
-                        _taste(catalog, songs),
-                        _rules(catalog, songs),
-                        _ranking(),
+                        Builder(builder: (_) => _activity(catalog)),
+                        Builder(builder: (_) => _taste(catalog, songs)),
+                        Builder(builder: (_) => _rules(catalog, songs)),
+                        Builder(builder: (_) => _ranking()),
                       ],
                     );
                   },
@@ -292,6 +300,8 @@ class _InspectorState extends State<_Inspector> {
                 ),
                 t('进度推进 ${sample.advances} 次', '${sample.advances} advances'),
                 if (sample.recommended) t('来自推荐', 'Recommended'),
+                if (sample.automatic && !sample.recommended)
+                  t('队列续播', 'Queue advance'),
                 if (sample.scene.isNotEmpty) sample.scene,
                 if (sample.seeked) t('已跳过拖动时长', 'Seek excluded'),
                 t('结束后结算', 'Pending track end'),
@@ -302,6 +312,7 @@ class _InspectorState extends State<_Inspector> {
 
   Widget _activity(SenseCatalog catalog) {
     final events = c.memory.events;
+    final week = c.memory.week;
     final log = c.memory.decisions;
     final sessions = <String, int>{};
     for (final event in events) {
@@ -311,6 +322,33 @@ class _InspectorState extends State<_Inspector> {
       'events-$_recent',
       [
         _live(),
+        if (c.learning &&
+            !_recent &&
+            (events.isNotEmpty || week.platformDays.isNotEmpty))
+          _row(
+            t('近 7 天的收听依据', 'Last 7 days of listening'),
+            [
+              t(
+                '本机 · 主动点播 ${week.localPicks} 次，队列续播 ${week.localAutomatic} 次，推荐续播 ${week.localRecommended} 次，早跳 ${week.localSkipped} 次。',
+                'Local · ${week.localPicks} picks, ${week.localAutomatic} queue advances, ${week.localRecommended} automatic recommendations, ${week.localSkipped} early skips.',
+              ),
+              if (week.localUnknown > 0)
+                t(
+                  '另有 ${week.localUnknown} 次旧播放无法确认来源，未算入主动点播。',
+                  '${week.localUnknown} older plays with unknown origin do not count as picks.',
+                ),
+              if (week.platformDays.isNotEmpty)
+                c.memory.platformLearning
+                    ? t(
+                        '平台 · 主动点播过 ${week.platformDays.length} 位歌手。按天汇总，无法还原播放次数。',
+                        'Streaming · ${week.platformDays.length} artists chosen. Daily summaries are not play counts.',
+                      )
+                    : t(
+                        '平台 · 本次运行主动点播过 ${week.platformDays.length} 位歌手。',
+                        'Streaming · ${week.platformDays.length} artists chosen this session.',
+                      ),
+            ].join('\n'),
+          ),
         Wrap(
           spacing: 8,
           children: [
@@ -339,8 +377,8 @@ class _InspectorState extends State<_Inspector> {
                   'Two advances are required. Listen for 30 s, or finish with at least 80% heard. Early skips require 2 to under 15 s, less than 25%, and no seek.',
                 )
               : t(
-                  '右侧为原始权重。同一天反复收藏只保留最后一次。推荐曲听完的权重减半。',
-                  'Raw weights at right. The last daily favorite wins. Recommended completions carry half weight.',
+                  '右侧是原始记录分。取消收藏撤回原加分。自动续播只轻微影响单曲，推荐播放用于去重，均不推断歌手或风格偏好。',
+                  'Raw scores at right. Unsaving retracts the bonus. Queue advances only weakly affect a track. Recommended plays inform repetition control. Neither teaches artist or style preferences.',
                 ),
         ),
       ],
@@ -367,6 +405,14 @@ class _InspectorState extends State<_Inspector> {
           [
             _stamp(e.time),
             _action(e.reason),
+            if (e.isPlay)
+              e.recommended
+                  ? t('推荐播放', 'Recommended')
+                  : e.unknownOrigin
+                  ? t('旧记录 · 来源未知', 'Legacy · origin unknown')
+                  : e.automatic
+                  ? t('队列续播', 'Queue advance')
+                  : t('主动点播', 'Direct play'),
             t('第 ${sessions[e.session]} 段', 'Session ${sessions[e.session]}'),
             if (e.scene.isNotEmpty) e.scene,
             e.id.startsWith('cloud:') ? t('平台', 'Platform') : t('本地', 'Local'),
@@ -408,6 +454,28 @@ class _InspectorState extends State<_Inspector> {
               SelectableText(trace.$2.prompt),
             ],
           ),
+        if (c.learning &&
+            c.memory.platformLearning &&
+            c.memory.week.platformDays.isNotEmpty)
+          _row(
+            t(
+              '平台主动点播 · 近 7 天',
+              'Artists chosen on streaming services · 7 days',
+            ),
+            [
+              t(
+                '同一歌手每天计一次。仅供近期选歌参考，手动偏好和排除条件优先。',
+                'Counted once per artist per day. Explicit preferences and exclusions take priority.',
+              ),
+              c.memory.week.platformDays.entries
+                  .take(8)
+                  .map(
+                    (e) =>
+                        t('${e.key} · ${e.value} 天', '${e.key} · ${e.value}d'),
+                  )
+                  .join('   '),
+            ].join('\n'),
+          ),
 
         _note(
           c.memory.sampling
@@ -420,8 +488,8 @@ class _InspectorState extends State<_Inspector> {
                   'Learning paused. Showing retained preferences.',
                 ),
           t(
-            '用当前曲库和标签计算。正值越高越偏好，负值降低推荐机会。近期与长期权重分别每 7 天和 90 天减半。早跳只影响这首歌，同一场景累计 3 天后才计入负偏好。',
-            'Uses loaded tracks and tags. Higher values indicate preference. Recent and long-term weights halve every 7 and 90 days. Early skips only affect the track, with negative evidence after three days in this context.',
+            '根据当前曲库和标签计算。近期与长期影响分别每 7 天和 30 天减半。近 7 天同一场景或时段有 3 天早跳，才会进一步降低这首歌的优先级。',
+            'Based on loaded tracks and tags. Short and long-term weights halve every 7 and 30 days. Early skips on three days within a week in this context lower only this track.',
           ),
         ),
         Wrap(
@@ -459,8 +527,8 @@ class _InspectorState extends State<_Inspector> {
           _row(
             t('还没有这类偏好', 'No preferences here yet'),
             t(
-              '收藏一首歌，或完整听完后再查看。标签偏好还需要歌曲有对应标签。',
-              'Favorite a song or finish a listen. Tag preferences also require tagged tracks.',
+              '试试主动点播或收藏。风格判断需要至少 3 位歌手的不同作品带有同一标签。',
+              'Pick or save a song. Styles require distinct works from at least three artists with the same tag.',
             ),
           ),
       ],
@@ -553,6 +621,9 @@ class _InspectorState extends State<_Inspector> {
   };
 
   Widget _ranking() {
+    final savedPlatform = c.daily.ids
+        .where((id) => id.startsWith('cloud:'))
+        .length;
     final runs = [
       if (c.previewRun case final r?) (t('最近预览', 'Latest preview'), r),
       if (c.refillRun case final r?) (t('最近续播', 'Latest refill'), r),
@@ -563,6 +634,44 @@ class _InspectorState extends State<_Inspector> {
       primary: false,
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
       children: [
+        if (c.daily.sources case final report? when c.showingDaily)
+          _note(
+            c.previewRun == null
+                ? t('今日歌单 · 已从本机恢复', 'Today’s mix · Saved on this Mac')
+                : t('今日歌单来源', 'Where today’s mix came from'),
+            [
+              if (report.feeds == 0)
+                t('本次没有可用的平台每日歌单。', 'No platform daily playlist was available.')
+              else
+                t(
+                  '已读取 ${report.feeds - report.failed} / ${report.feeds} 个平台推荐源，返回 ${report.received} 首。',
+                  'Read ${report.feeds - report.failed} of ${report.feeds} feeds, returning ${report.received} tracks.',
+                ),
+              t(
+                '合并已载入曲库并筛选去重后，平台歌曲剩 ${report.eligible} 首。',
+                '${report.eligible} platform tracks remained after merging and filtering the library.',
+              ),
+              if (report.total > 0)
+                t(
+                  '交给 AI 排序的 ${report.total} 首中，平台 ${report.sent} 首，本机 ${report.total - report.sent} 首。',
+                  'Sent ${report.total} candidates for ranking · ${report.sent} streaming and ${report.total - report.sent} local.',
+                ),
+              if (report.searched > 0)
+                t(
+                  '另按歌名和歌手联网核对 ${report.searched} 首，匹配 ${report.verified} 首。',
+                  'Verified ${report.verified} of ${report.searched} additional suggestions.',
+                ),
+              if (report.unanswered > 0)
+                t(
+                  '有 ${report.unanswered} 首未能完成平台搜索。',
+                  'Search failed for ${report.unanswered} suggestions.',
+                ),
+              t(
+                '生成时选入平台 $savedPlatform 首，本机 ${c.daily.ids.length - savedPlatform} 首。',
+                'Saved mix · $savedPlatform streaming and ${c.daily.ids.length - savedPlatform} local.',
+              ),
+            ].join('\n'),
+          ),
         _note(
           t(
             '今日 AI 解析 · ${budget.calls} 次',
@@ -589,7 +698,9 @@ class _InspectorState extends State<_Inspector> {
             margin: const EdgeInsets.only(bottom: 12),
           ),
         if (c.notice case final notice?) _row(t('运行提示', 'Status'), notice),
-        if (runs.isEmpty && !c.busy)
+        if (runs.isEmpty &&
+            !c.busy &&
+            !(c.showingDaily && c.daily.sources != null))
           _row(
             t('本次运行暂无推荐记录', 'No rankings this session'),
             t(
@@ -604,6 +715,8 @@ class _InspectorState extends State<_Inspector> {
 
   Iterable<Widget> _run(String name, SenseRun run) sync* {
     final stats = run.stats;
+    final daily = c.showingDaily && identical(run, c.previewRun);
+    final extra = daily ? c.daily.sources?.verified ?? 0 : 0;
     final intent = describeIntent(run.intent, english: c.english);
     final model = run.fallback
         ? t('AI 回退到本地解析', 'AI fallback to local')
@@ -626,10 +739,15 @@ class _InspectorState extends State<_Inspector> {
       );
     }
     yield _row(
-      t(
-        '候选 ${stats.candidates}  →  筛选后 ${stats.eligible}  →  选中 ${run.order.length}',
-        'Pool ${stats.candidates}  →  Eligible ${stats.eligible}  →  Picks ${run.order.length}',
-      ),
+      extra > 0
+          ? t(
+              '原候选 ${stats.candidates}  →  符合 ${stats.eligible} · 另核实 $extra 首  →  选中 ${run.order.length}',
+              'Pool ${stats.candidates} → ${stats.eligible} eligible + $extra verified → ${run.order.length} picks',
+            )
+          : t(
+              '候选 ${stats.candidates}  →  筛选后 ${stats.eligible}  →  选中 ${run.order.length}',
+              'Pool ${stats.candidates}  →  Eligible ${stats.eligible}  →  Picks ${run.order.length}',
+            ),
       [
         t(
           '本地 ${run.local} · 平台 ${stats.candidates - run.local} · 关联行为 ${stats.history}/${run.events}',
@@ -647,10 +765,15 @@ class _InspectorState extends State<_Inspector> {
     if (run.order.isEmpty) return;
     yield _row(
       t('排序插件 · ${run.plugin}', 'Ranker · ${run.plugin}'),
-      t(
-        '右侧为本地总分。先按曲风、偏好与曲库线索评分，再平衡歌手和新歌比例，最后交给插件排序。',
-        'Local score at right. Artist spacing and discovery are balanced before the plugin orders the tracks.',
-      ),
+      daily
+          ? t(
+              '右侧是本机初选得分。插件调整候选顺序后，AI 再结合音乐记忆选歌，最后核对版本、排除条件和来源。',
+              'Scores reflect the initial local ranking. AI uses music memory after plugin ranking. Version, exclusion and source checks shape the saved mix.',
+            )
+          : t(
+              '右侧为本地总分。先按曲风、偏好与曲库线索评分，再平衡歌手和新歌比例，最后交给插件排序。',
+              'Local score at right. Artist spacing and discovery are balanced before the plugin orders the tracks.',
+            ),
     );
     for (final (i, item) in run.order.indexed) {
       final p = item.pick;

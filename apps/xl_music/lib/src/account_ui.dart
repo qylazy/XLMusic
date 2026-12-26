@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_language.dart';
+
 import 'accounts/models.dart' hide AccountPage;
 import 'design.dart';
 import 'motion.dart';
@@ -10,7 +12,10 @@ import 'motion.dart';
 const spotifyRedirectUriExample = 'http://127.0.0.1:8000/callback';
 
 /// Only used when this build did not register the Soda QR provider.
-const sodaClientOnlyNote = '当前版本不支持扫码登录。登录在官方客户端内完成，XLMusic 无法读取该客户端的歌单或登录状态。';
+String get sodaClientOnlyNote => appLanguage.value.text(
+  '当前版本不支持扫码登录。登录在官方客户端内完成，XLMusic 无法读取该客户端的歌单或登录状态。',
+  'Sign in with the official app. QR sign-in is unavailable, and XLMusic cannot read playlists or sign-in status from that app.',
+);
 
 /// Visual identity and truthful capability boundary copy for each supported
 /// music platform.
@@ -34,44 +39,64 @@ final class AccountPlatformMeta {
       icon: Icons.extension_rounded,
       lightTint: _badgeColor(color),
       darkTint: _badgeColor(color),
-      limitNote: '由本地平台插件提供',
+      limitNote: appLanguage.value.text(
+        '由本地平台插件提供',
+        'Provided by the local plugin',
+      ),
     ),
-    AccountPlatform.apple => const AccountPlatformMeta(
+    AccountPlatform.apple => AccountPlatformMeta(
       icon: Icons.music_note_rounded,
       lightTint: Color(0xffd6456b),
       darkTint: Color(0xfff385a2),
-      limitNote: '系统授权不返回 Apple 账号标识。当前无法单独读取 Apple Music 的「我喜欢的」。未授权或 MusicKit 不可用时，可在隔离官网手动同步可见歌单与曲目。',
+      limitNote: appLanguage.value.text(
+        '系统授权不返回 Apple 账号标识。当前无法单独读取 Apple Music 的「我喜欢的」。未授权或 MusicKit 不可用时，可在隔离官网手动同步可见歌单与曲目。',
+        'MusicKit does not return an Apple ID or a separate favorites list. You can sync visible playlists in the isolated browser.',
+      ),
     ),
-    AccountPlatform.spotify => const AccountPlatformMeta(
+    AccountPlatform.spotify => AccountPlatformMeta(
       icon: Icons.graphic_eq_rounded,
       lightTint: Color(0xff138a5e),
       darkTint: Color(0xff4cd99c),
-      limitNote: '采用官方 OAuth PKCE 本机回调授权，申请 user-library-read（读取已喜欢歌曲）与个人歌单读取权限；播放控制依赖当前活动或显式选中的 Spotify Connect 设备。',
+      limitNote: appLanguage.value.text(
+        '采用官方 OAuth PKCE 本机回调授权，申请 user-library-read（读取已喜欢歌曲）与个人歌单读取权限；播放控制依赖当前活动或显式选中的 Spotify Connect 设备。',
+        'OAuth PKCE uses a local callback for favorites and playlists. Playback uses the active or selected Spotify Connect device.',
+      ),
     ),
-    AccountPlatform.netease => const AccountPlatformMeta(
+    AccountPlatform.netease => AccountPlatformMeta(
       icon: Icons.album_rounded,
       lightTint: Color(0xffc94343),
       darkTint: Color(0xfff07f7f),
-      limitNote:
-          '通过原生隔离官网窗口登录与浏览；仅在手动点击同步时只读读取当前可见昵称、歌单与曲目，网页会话不等同于 API 授权或远程控播。',
+      limitNote: appLanguage.value.text(
+        '通过原生隔离官网窗口登录与浏览；仅在手动点击同步时只读读取当前可见昵称、歌单与曲目，网页会话不等同于 API 授权或远程控播。',
+        'Manual sync reads the visible name, playlists, and tracks. Web sign-in does not grant API or remote playback access.',
+      ),
     ),
-    AccountPlatform.qq => const AccountPlatformMeta(
+    AccountPlatform.qq => AccountPlatformMeta(
       icon: Icons.queue_music_rounded,
       lightTint: Color(0xff1e8a64),
       darkTint: Color(0xff5cd4a6),
-      limitNote: '通过原生隔离官网窗口登录与浏览；站内登录态仅保留在隔离会话中，仅在手动同步时只读读取页面可见曲库，不采集凭据或私钥。',
+      limitNote: appLanguage.value.text(
+        '通过原生隔离官网窗口登录与浏览；站内登录态仅保留在隔离会话中，仅在手动同步时只读读取页面可见曲库，不采集凭据或私钥。',
+        'Sign-in stays in an isolated browser. Manual sync reads the visible library without collecting credentials or keys.',
+      ),
     ),
-    AccountPlatform.kugou => const AccountPlatformMeta(
+    AccountPlatform.kugou => AccountPlatformMeta(
       icon: Icons.headphones_rounded,
       lightTint: Color(0xff2573d6),
       darkTint: Color(0xff6ea8fe),
-      limitNote: '通过原生隔离官网窗口登录与浏览；仅在手动同步且个人页已展示可识别收藏区时读取可见条目，不提供接口控播或后台轮询。',
+      limitNote: appLanguage.value.text(
+        '通过原生隔离官网窗口登录与浏览；仅在手动同步且个人页已展示可识别收藏区时读取可见条目，不提供接口控播或后台轮询。',
+        'Manual sync reads visible favorites on your profile. No background polling or playback controls.',
+      ),
     ),
-    AccountPlatform.soda => const AccountPlatformMeta(
+    AccountPlatform.soda => AccountPlatformMeta(
       icon: Icons.bubble_chart_rounded,
       lightTint: Color(0xff725cd6),
       darkTint: Color(0xffafa4f8),
-      limitNote: '用抖音扫码后，可只读查看喜欢的歌曲、个人歌单和推荐歌单。XLMusic 与汽水音乐客户端的登录状态相互独立。',
+      limitNote: appLanguage.value.text(
+        '用抖音扫码后，可只读查看喜欢的歌曲、个人歌单和推荐歌单。XLMusic 与汽水音乐客户端的登录状态相互独立。',
+        'Scan with Douyin for read-only access to favorites and playlists. This session is separate from Soda Music.',
+      ),
     ),
   };
 }
@@ -262,75 +287,91 @@ class AccountStatusPill extends StatelessWidget {
 }) {
   final caps = state.capabilities;
   if (!state.installed) {
-    return ('未安装', AccountBadgeTone.neutral, Icons.radio_button_unchecked);
+    return (
+      appLanguage.value.text('未安装', 'Not installed'),
+      AccountBadgeTone.neutral,
+      Icons.radio_button_unchecked,
+    );
   }
   if (!state.enabled) {
     return (
-      '已安装 · 已停用',
+      appLanguage.value.text('已安装 · 已停用', 'Installed · Disabled'),
       AccountBadgeTone.neutral,
       Icons.power_settings_new_rounded,
     );
   }
 
   if (state.platform == AccountPlatform.soda && !hasQrLogin) {
-    return ('仅本机客户端', AccountBadgeTone.neutral, Icons.open_in_new_rounded);
+    return (
+      appLanguage.value.text('仅本机客户端', 'Local app only'),
+      AccountBadgeTone.neutral,
+      Icons.open_in_new_rounded,
+    );
   }
 
   if (state.platform == AccountPlatform.spotify &&
       (spotifyClientId == null || spotifyClientId.isEmpty)) {
-    return ('待配置 Client ID', AccountBadgeTone.warm, Icons.key_rounded);
+    return (
+      appLanguage.value.text('待配置 Client ID', 'Client ID required'),
+      AccountBadgeTone.warm,
+      Icons.key_rounded,
+    );
   }
 
   if (hasQrLogin) {
     return switch (state.authorization) {
       AccountAuthorization.authorized => (
-        '已授权',
+        appLanguage.value.text('已授权', 'Authorized'),
         AccountBadgeTone.accent,
         Icons.verified_user_rounded,
       ),
       AccountAuthorization.authorizing => (
-        '扫码中…',
+        appLanguage.value.text('扫码中…', 'Scanning…'),
         AccountBadgeTone.accent,
         Icons.qr_code_scanner_rounded,
       ),
       AccountAuthorization.unavailable => (
-        '会话待恢复',
+        appLanguage.value.text('会话待恢复', 'Restore session'),
         AccountBadgeTone.warm,
         Icons.sync_problem_rounded,
       ),
-      _ => ('未登录', AccountBadgeTone.neutral, Icons.qr_code_2_rounded),
+      _ => (
+        appLanguage.value.text('未登录', 'Signed out'),
+        AccountBadgeTone.neutral,
+        Icons.qr_code_2_rounded,
+      ),
     };
   }
 
   if (state.platform == AccountPlatform.apple) {
     return switch (state.authorization) {
       AccountAuthorization.authorized => (
-        '已授权',
+        appLanguage.value.text('已授权', 'Authorized'),
         AccountBadgeTone.accent,
         Icons.verified_user_rounded,
       ),
       AccountAuthorization.authorizing => (
-        '授权中…',
+        appLanguage.value.text('授权中…', 'Authorizing…'),
         AccountBadgeTone.accent,
         Icons.sync_rounded,
       ),
       AccountAuthorization.denied => (
-        '未授权（已拒绝）',
+        appLanguage.value.text('未授权（已拒绝）', 'Access denied'),
         AccountBadgeTone.warm,
         Icons.gpp_maybe_rounded,
       ),
       AccountAuthorization.restricted => (
-        '受系统限制',
+        appLanguage.value.text('受系统限制', 'Restricted'),
         AccountBadgeTone.warm,
         Icons.admin_panel_settings_outlined,
       ),
       AccountAuthorization.unavailable => (
-        'MusicKit 不可用',
+        appLanguage.value.text('MusicKit 不可用', 'MusicKit unavailable'),
         AccountBadgeTone.warm,
         Icons.info_outline_rounded,
       ),
       AccountAuthorization.signedOut => (
-        '未授权',
+        appLanguage.value.text('未授权', 'Not authorized'),
         AccountBadgeTone.neutral,
         Icons.lock_open_rounded,
       ),
@@ -340,42 +381,46 @@ class AccountStatusPill extends StatelessWidget {
   if (!caps.canAuthorize) {
     if (caps.canOpenWebsite) {
       return (
-        '仅隔离官网',
+        appLanguage.value.text('仅隔离官网', 'Isolated browser only'),
         AccountBadgeTone.secondary,
         Icons.open_in_browser_rounded,
       );
     }
-    return ('无开放登录', AccountBadgeTone.warm, Icons.block_rounded);
+    return (
+      appLanguage.value.text('无开放登录', 'No public sign-in'),
+      AccountBadgeTone.warm,
+      Icons.block_rounded,
+    );
   }
 
   return switch (state.authorization) {
     AccountAuthorization.authorized => (
-      '已授权',
+      appLanguage.value.text('已授权', 'Authorized'),
       AccountBadgeTone.accent,
       Icons.verified_user_rounded,
     ),
     AccountAuthorization.authorizing => (
-      '授权中…',
+      appLanguage.value.text('授权中…', 'Authorizing…'),
       AccountBadgeTone.accent,
       Icons.sync_rounded,
     ),
     AccountAuthorization.denied => (
-      '未授权（已拒绝）',
+      appLanguage.value.text('未授权（已拒绝）', 'Access denied'),
       AccountBadgeTone.warm,
       Icons.gpp_maybe_rounded,
     ),
     AccountAuthorization.restricted => (
-      '受系统限制',
+      appLanguage.value.text('受系统限制', 'Restricted'),
       AccountBadgeTone.warm,
       Icons.admin_panel_settings_outlined,
     ),
     AccountAuthorization.unavailable => (
-      '当前环境不可用',
+      appLanguage.value.text('当前环境不可用', 'Unavailable'),
       AccountBadgeTone.warm,
       Icons.info_outline_rounded,
     ),
     AccountAuthorization.signedOut => (
-      '未登录授权',
+      appLanguage.value.text('未登录授权', 'Signed out'),
       AccountBadgeTone.neutral,
       Icons.lock_open_rounded,
     ),
@@ -411,60 +456,140 @@ class AccountPermissionStrip extends StatelessWidget {
         isSpotify && (spotifyClientId == null || spotifyClientId!.isEmpty);
 
     final (authText, authTone) = sodaWithoutQr
-        ? ('登录：仅在客户端', AccountBadgeTone.neutral)
+        ? (
+            tr(context, '登录：仅在客户端', 'Sign-in: app only'),
+            AccountBadgeTone.neutral,
+          )
         : isApple && (!state.installed || !state.enabled)
-        ? ('登录：启用后检测 MusicKit', AccountBadgeTone.neutral)
+        ? (
+            tr(
+              context,
+              '登录：启用后检测 MusicKit',
+              'Sign-in: enable to check MusicKit',
+            ),
+            AccountBadgeTone.neutral,
+          )
         : isApple && state.authorization == AccountAuthorization.unavailable
-        ? ('登录：MusicKit 不可用', AccountBadgeTone.warm)
+        ? (
+            tr(context, '登录：MusicKit 不可用', 'Sign-in: MusicKit unavailable'),
+            AccountBadgeTone.warm,
+          )
         : spotifyMissingClient
-        ? ('登录：需先配置 Client ID', AccountBadgeTone.warm)
+        ? (
+            tr(context, '登录：需先配置 Client ID', 'Sign-in: Client ID required'),
+            AccountBadgeTone.warm,
+          )
         : !caps.canAuthorize
-        ? ('登录：仅站内隔离会话', AccountBadgeTone.secondary)
+        ? (
+            tr(context, '登录：仅站内隔离会话', 'Sign-in: isolated web session'),
+            AccountBadgeTone.secondary,
+          )
         : activeAuthorized
-        ? ('登录：已授权', AccountBadgeTone.accent)
+        ? (
+            tr(context, '登录：已授权', 'Sign-in: authorized'),
+            AccountBadgeTone.accent,
+          )
         : state.authorization == AccountAuthorization.authorizing
-        ? ('登录：等待确认', AccountBadgeTone.accent)
+        ? (tr(context, '登录：等待确认', 'Sign-in: waiting'), AccountBadgeTone.accent)
         : state.authorization == AccountAuthorization.denied
-        ? ('登录：已拒绝', AccountBadgeTone.warm)
+        ? (tr(context, '登录：已拒绝', 'Sign-in: denied'), AccountBadgeTone.warm)
         : state.authorization == AccountAuthorization.restricted
-        ? ('登录：受系统限制', AccountBadgeTone.warm)
-        : ('登录：未授权', AccountBadgeTone.neutral);
+        ? (
+            tr(context, '登录：受系统限制', 'Sign-in: restricted'),
+            AccountBadgeTone.warm,
+          )
+        : (
+            tr(context, '登录：未授权', 'Sign-in: not authorized'),
+            AccountBadgeTone.neutral,
+          );
 
     final (readText, readTone) = isApple && (!state.installed || !state.enabled)
-        ? ('读取歌单：启用并授权后可用', AccountBadgeTone.neutral)
+        ? (
+            tr(context, '读取歌单：启用并授权后可用', 'Playlists: enable and authorize'),
+            AccountBadgeTone.neutral,
+          )
         : spotifyMissingClient
-        ? ('读取歌单：配置并授权后可用', AccountBadgeTone.neutral)
+        ? (
+            tr(context, '读取歌单：配置并授权后可用', 'Playlists: configure and authorize'),
+            AccountBadgeTone.neutral,
+          )
         : !caps.canReadPlaylists
         ? (caps.canOpenWebsite
               ? (isApple
-                    ? ('读取歌单：可降级官网只读', AccountBadgeTone.secondary)
-                    : ('读取歌单：官网手动只读', AccountBadgeTone.secondary))
-              : ('读取歌单：不支持', AccountBadgeTone.neutral))
+                    ? (
+                        tr(
+                          context,
+                          '读取歌单：可降级官网只读',
+                          'Playlists: read-only web fallback',
+                        ),
+                        AccountBadgeTone.secondary,
+                      )
+                    : (
+                        tr(
+                          context,
+                          '读取歌单：官网手动只读',
+                          'Playlists: manual web sync',
+                        ),
+                        AccountBadgeTone.secondary,
+                      ))
+              : (
+                  tr(context, '读取歌单：不支持', 'Playlists: unavailable'),
+                  AccountBadgeTone.neutral,
+                ))
         : activeAuthorized
-        ? ('读取歌单：已就绪', AccountBadgeTone.accent)
+        ? (tr(context, '读取歌单：已就绪', 'Playlists: ready'), AccountBadgeTone.accent)
         : state.installed && state.enabled
-        ? ('读取歌单：需先授权', AccountBadgeTone.warm)
-        : ('读取歌单：启用并授权后可用', AccountBadgeTone.neutral);
+        ? (
+            tr(context, '读取歌单：需先授权', 'Playlists: authorization required'),
+            AccountBadgeTone.warm,
+          )
+        : (
+            tr(context, '读取歌单：启用并授权后可用', 'Playlists: enable and authorize'),
+            AccountBadgeTone.neutral,
+          );
 
     final (playText, playTone) = isApple && (!state.installed || !state.enabled)
-        ? ('播放权限：启用并授权后可用', AccountBadgeTone.neutral)
+        ? (
+            tr(context, '播放权限：启用并授权后可用', 'Playback: enable and authorize'),
+            AccountBadgeTone.neutral,
+          )
         : spotifyMissingClient
-        ? ('播放权限：配置并授权后可用', AccountBadgeTone.neutral)
+        ? (
+            tr(context, '播放权限：配置并授权后可用', 'Playback: configure and authorize'),
+            AccountBadgeTone.neutral,
+          )
         : hasQrLogin && state.platform.allows('audio.resolve')
         ? (
-            activeAuthorized ? '播放权限：按单曲授权' : '播放权限：需先授权',
+            activeAuthorized
+                ? tr(context, '播放权限：按单曲授权', 'Playback: per track')
+                : tr(context, '播放权限：需先授权', 'Playback: permission required'),
             activeAuthorized ? AccountBadgeTone.accent : AccountBadgeTone.warm,
           )
         : !caps.canControlPlayback
-        ? ('播放权限：不支持接口控播', AccountBadgeTone.neutral)
+        ? (
+            tr(context, '播放权限：不支持接口控播', 'Playback: no API controls'),
+            AccountBadgeTone.neutral,
+          )
         : activeAuthorized
         ? (
-            isApple ? '播放权限：系统播放器' : '播放权限：Spotify Connect',
+            isApple
+                ? tr(context, '播放权限：系统播放器', 'Playback: system player')
+                : tr(
+                    context,
+                    '播放权限：Spotify Connect',
+                    'Playback: Spotify Connect',
+                  ),
             AccountBadgeTone.accent,
           )
         : state.installed && state.enabled
-        ? ('播放权限：需先授权', AccountBadgeTone.warm)
-        : ('播放权限：启用并授权后可用', AccountBadgeTone.neutral);
+        ? (
+            tr(context, '播放权限：需先授权', 'Playback: permission required'),
+            AccountBadgeTone.warm,
+          )
+        : (
+            tr(context, '播放权限：启用并授权后可用', 'Playback: enable and authorize'),
+            AccountBadgeTone.neutral,
+          );
 
     return Wrap(
       spacing: 6,
@@ -626,17 +751,31 @@ List<String> effectiveAccountHosts(AccountState state) {
 String? describeAccountHostScope(AccountState state) {
   if (state.platform == AccountPlatform.soda &&
       state.capabilities.canAuthorize) {
-    return '用于抖音扫码、账号验证和曲库读取。搜索关键词发送至汽水曲库服务，点播时连接音频服务。';
+    return appLanguage.value.text(
+      '用于抖音扫码、账号验证和曲库读取。搜索关键词发送至汽水曲库服务，点播时连接音频服务。',
+      'Douyin sign-in, verification, and library access. Searches go to Soda Music. Playback connects to its audio service.',
+    );
   }
   if (!state.capabilities.canOpenWebsite) return null;
   return switch (state.platform) {
-    AccountPlatform.netease =>
+    AccountPlatform.netease => appLanguage.value.text(
       '用于网易云扫码、网易易盾安全验证、曲库和封面。点播时连接 m 加数字开头的 music.126.net 音频域名。',
-    AccountPlatform.qq => '用于手机 QQ 或微信扫码、QQ 互联授权、曲库与点播。QQ 登录窗口从 imgcache.qq.com 和 qq-web.cdn-go.cn 加载界面资源。',
+      'NetEase QR, Yidun verification, library, and covers. Playback uses m-numbered music.126.net hosts.',
+    ),
+    AccountPlatform.qq => appLanguage.value.text(
+      '用于手机 QQ 或微信扫码、QQ 互联授权、曲库与点播。QQ 登录窗口从 imgcache.qq.com 和 qq-web.cdn-go.cn 加载界面资源。',
+      'QQ or WeChat sign-in, QQ Connect, library, and playback. The login page loads assets from imgcache.qq.com and qq-web.cdn-go.cn.',
+    ),
     AccountPlatform.kugou =>
       state.capabilities.canAuthorize
-          ? '用于酷狗扫码、云收藏、歌曲搜索、封面与点播。官网会话独立。'
-          : '用于访问隔离官网，网页会话与本机客户端相互独立。',
+          ? appLanguage.value.text(
+              '用于酷狗扫码、云收藏、歌曲搜索、封面与点播。官网会话独立。',
+              'KuGou sign-in, favorites, search, artwork, and playback. The web session is separate.',
+            )
+          : appLanguage.value.text(
+              '用于访问隔离官网，网页会话与本机客户端相互独立。',
+              'The isolated browser uses a separate session from the desktop client.',
+            ),
     _ => null,
   };
 }
@@ -651,7 +790,10 @@ class AccountHostChips extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.palette;
     if (hosts.isEmpty) {
-      return Text('无外部接口域名', style: TextStyle(fontSize: 11.5, color: p.subtle));
+      return Text(
+        tr(context, '无外部接口域名', 'No external domains'),
+        style: TextStyle(fontSize: 11.5, color: p.subtle),
+      );
     }
     return Wrap(
       spacing: 6,
@@ -754,7 +896,7 @@ class AccountNoticeBanner extends StatelessWidget {
           ),
           const SizedBox(width: 6),
           IconButton(
-            tooltip: '关闭提示',
+            tooltip: tr(context, '关闭提示', 'Dismiss'),
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints.tightFor(width: 26, height: 26),
@@ -820,7 +962,17 @@ Future<AccountQrConsentChoice> showAccountQrConsentDialog(
         ),
         title: _accountDialogTitle(
           state.platform,
-          isSoda ? '启用「${caps.name}」并抖音扫码登录？' : '启用「${caps.name}」并扫码登录？',
+          isSoda
+              ? tr(
+                  context,
+                  '启用「${caps.name}」并抖音扫码登录？',
+                  'Enable ${caps.name} and scan with Douyin?',
+                )
+              : tr(
+                  context,
+                  '启用「${caps.name}」并扫码登录？',
+                  'Enable ${caps.name} and sign in by QR code?',
+                ),
           tight,
         ),
         content: DefaultTextStyle.merge(
@@ -852,28 +1004,64 @@ Future<AccountQrConsentChoice> showAccountQrConsentDialog(
                         _DialogScopeLine(
                           supported: true,
                           label: isSoda
-                              ? '请用已登录的官方抖音 App 扫码。可只读查看喜欢的歌曲、个人歌单和推荐歌单。'
+                              ? tr(
+                                  context,
+                                  '请用已登录的官方抖音 App 扫码。可只读查看喜欢的歌曲、个人歌单和推荐歌单。',
+                                  'Scan with the Douyin app to view favorites and playlists. Read-only access.',
+                                )
                               : isQq
-                              ? '用手机 QQ 或微信扫码。如需继续授权或重新登录，请按 QQ 互联窗口的提示操作。'
-                              : '应用内扫码登录，查看个人歌单与曲目。',
+                              ? tr(
+                                  context,
+                                  '用手机 QQ 或微信扫码。如需继续授权或重新登录，请按 QQ 互联窗口的提示操作。',
+                                  'Scan with QQ or WeChat. Follow any additional steps in QQ Connect.',
+                                )
+                              : tr(
+                                  context,
+                                  '应用内扫码登录，查看个人歌单与曲目。',
+                                  'Scan to view your playlists and tracks.',
+                                ),
                         ),
                         const SizedBox(height: 4),
                         _DialogScopeLine(
                           supported: true,
                           label: isSoda
-                              ? '登录凭据保存在 macOS 钥匙串，可随时退出并清除。与本机汽水音乐客户端的登录状态相互独立。'
+                              ? tr(
+                                  context,
+                                  '登录凭据保存在 macOS 钥匙串，可随时退出并清除。与本机汽水音乐客户端的登录状态相互独立。',
+                                  'Credentials stay in macOS Keychain. Sign out to remove them. The Soda Music app has a separate session.',
+                                )
                               : isNetease
-                              ? '登录凭据保存在 macOS 钥匙串。如需网易易盾验证，可在隔离窗口完成。'
+                              ? tr(
+                                  context,
+                                  '登录凭据保存在 macOS 钥匙串。如需网易易盾验证，可在隔离窗口完成。',
+                                  'Credentials stay in macOS Keychain. Complete any Yidun verification in the isolated window.',
+                                )
                               : isQq
-                              ? '登录凭据保存在 macOS 钥匙串，可随时退出并清除。'
-                              : '凭据保存在 macOS 钥匙串，可随时退出或卸载清理',
+                              ? tr(
+                                  context,
+                                  '登录凭据保存在 macOS 钥匙串，可随时退出并清除。',
+                                  'Credentials stay in macOS Keychain. Sign out to remove them.',
+                                )
+                              : tr(
+                                  context,
+                                  '凭据保存在 macOS 钥匙串，可随时退出或卸载清理',
+                                  'Credentials stay in macOS Keychain until you sign out or uninstall.',
+                                ),
                         ),
                         const SizedBox(height: 4),
                         _DialogScopeLine(
                           supported: state.platform.allows('audio.resolve'),
                           label: isQq || isNetease
-                              ? '查看喜欢、歌单与每日推荐，按账号权限点播。默认匿名加载封面缩略图。'
-                              : '支持歌曲及歌手搜索，可播放平台提供的完整直连音频。收藏仅保存在本机。',
+                              ? tr(
+                                  context,
+                                  '查看喜欢、歌单与每日推荐，按账号权限点播。默认匿名加载封面缩略图。',
+                                  'Browse favorites, playlists, and daily picks. Playback depends on access. Artwork loads anonymously by default.',
+                                )
+                              : tr(
+                                  context,
+                                  '支持歌曲及歌手搜索，可播放平台提供的完整直连音频。收藏仅保存在本机。',
+                                  'Search songs and artists. Only full track links are playable. Favorites stay on this device.',
+                                ),
                         ),
                       ],
                     ),
@@ -881,7 +1069,11 @@ Future<AccountQrConsentChoice> showAccountQrConsentDialog(
                   if (hosts.isNotEmpty) ...[
                     SizedBox(height: tight ? 9 : 11),
                     Text(
-                      '允许访问的官方域名（${hosts.length}）',
+                      tr(
+                        context,
+                        '允许访问的官方域名（${hosts.length}）',
+                        'Allowed service domains (${hosts.length})',
+                      ),
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -911,13 +1103,13 @@ Future<AccountQrConsentChoice> showAccountQrConsentDialog(
           TextButton(
             onPressed: () =>
                 Navigator.of(dialogContext).pop(AccountQrConsentChoice.cancel),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           TextButton(
             onPressed: () =>
                 Navigator.of(dialogContext)
                     .pop(AccountQrConsentChoice.installOnly),
-            child: const Text('仅安装'),
+            child: Text(tr(context, '仅安装', 'Install only')),
           ),
           FilledButton.icon(
             key: const ValueKey('account-qr-consent-confirm'),
@@ -925,7 +1117,7 @@ Future<AccountQrConsentChoice> showAccountQrConsentDialog(
                 Navigator.of(dialogContext)
                     .pop(AccountQrConsentChoice.installEnableAndScan),
             icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
-            label: const Text('确认并扫码'),
+            label: Text(tr(context, '确认并扫码', 'Confirm and scan')),
           ),
         ],
       );
@@ -952,23 +1144,70 @@ Future<AccountInstallChoice> showAccountInstallDialog(
       state.platform == AccountPlatform.spotify;
 
   final authScopeLabel = switch (state.platform) {
-    AccountPlatform.apple => '启用后由 macOS MusicKit 发起系统授权（安装与启用均不会自动弹窗）',
-    AccountPlatform.spotify => '配置公开 Client ID 后支持官方 OAuth PKCE 授权',
-    AccountPlatform.soda => '此版本仅可打开本机汽水音乐客户端',
-    _ => '不提供 API 登录授权（登录操作留在官方隔离窗口内完成）',
+    AccountPlatform.apple => tr(
+      context,
+      '启用后由 macOS MusicKit 发起系统授权（安装与启用均不会自动弹窗）',
+      'Request MusicKit access manually after enabling the plugin.',
+    ),
+    AccountPlatform.spotify => tr(
+      context,
+      '配置公开 Client ID 后支持官方 OAuth PKCE 授权',
+      'Enter a public Client ID to use OAuth PKCE.',
+    ),
+    AccountPlatform.soda => tr(
+      context,
+      '此版本仅可打开本机汽水音乐客户端',
+      'This build can only open the Soda Music app.',
+    ),
+    _ => tr(
+      context,
+      '不提供 API 登录授权（登录操作留在官方隔离窗口内完成）',
+      'Sign in in the isolated browser. No API authorization.',
+    ),
   };
   final readScopeLabel = switch (state.platform) {
-    AccountPlatform.apple =>
+    AccountPlatform.apple => tr(
+      context,
       'MusicKit 授权后可在「歌单」查看个人歌单、曲目和平台提供的推荐歌单。默认匿名加载封面缩略图。',
-    AccountPlatform.spotify => 'PKCE 授权含 user-library-read（读取已喜欢歌曲）与个人歌单读取权限，登录后可在「我喜欢的」「歌单」直接查看（暂不含推荐歌单）',
-    AccountPlatform.soda => '无法从本机客户端同步曲库',
-    _ => '不支持 API 读库；仅在手动点击同步时只读读取当前官网可见条目',
+      'MusicKit provides playlists, tracks, and recommendations. Artwork loads anonymously by default.',
+    ),
+    AccountPlatform.spotify => tr(
+      context,
+      'PKCE 授权含 user-library-read（读取已喜欢歌曲）与个人歌单读取权限，登录后可在「我喜欢的」「歌单」直接查看（暂不含推荐歌单）',
+      'PKCE requests liked tracks and private playlists. Recommendations are unavailable.',
+    ),
+    AccountPlatform.soda => tr(
+      context,
+      '无法从本机客户端同步曲库',
+      'Cannot sync the local player library.',
+    ),
+    _ => tr(
+      context,
+      '不支持 API 读库；仅在手动点击同步时只读读取当前官网可见条目',
+      'Only manual sync reads visible items. No API library access.',
+    ),
   };
   final playScopeLabel = switch (state.platform) {
-    AccountPlatform.apple => 'MusicKit 授权后可由系统播放器执行播放、暂停与继续',
-    AccountPlatform.spotify => 'PKCE 授权后可控制活动或选中的 Spotify Connect 设备',
-    AccountPlatform.soda => '不支持接口播放控制',
-    _ => '不支持接口远程控播（播放留在官方网页内完成）',
+    AccountPlatform.apple => tr(
+      context,
+      'MusicKit 授权后可由系统播放器执行播放、暂停与继续',
+      'MusicKit controls system playback, pause, and resume.',
+    ),
+    AccountPlatform.spotify => tr(
+      context,
+      'PKCE 授权后可控制活动或选中的 Spotify Connect 设备',
+      'PKCE controls the active or selected Spotify Connect device.',
+    ),
+    AccountPlatform.soda => tr(
+      context,
+      '不支持接口播放控制',
+      'No API playback controls',
+    ),
+    _ => tr(
+      context,
+      '不支持接口远程控播（播放留在官方网页内完成）',
+      'Playback stays on the website.',
+    ),
   };
 
   final approved = await showDialog<AccountInstallChoice>(
@@ -982,7 +1221,11 @@ Future<AccountInstallChoice> showAccountInstallDialog(
         ),
         title: _accountDialogTitle(
           state.platform,
-          '安装「${caps.name}」账号插件？',
+          tr(
+            context,
+            '安装「${caps.name}」账号插件？',
+            'Install the ${caps.name} account plugin?',
+          ),
           tight,
         ),
         content: DefaultTextStyle.merge(
@@ -1017,7 +1260,7 @@ Future<AccountInstallChoice> showAccountInstallDialog(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '能力与边界',
+                          tr(context, '能力与边界', 'Features and access'),
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -1043,10 +1286,18 @@ Future<AccountInstallChoice> showAccountInstallDialog(
                         _DialogScopeLine(
                           supported: caps.canOpenWebsite,
                           label: caps.canOpenWebsite
-                              ? '可在原生隔离 HTTPS 窗口打开官方网页'
+                              ? tr(
+                                  context,
+                                  '可在原生隔离 HTTPS 窗口打开官方网页',
+                                  'Open the website in an isolated HTTPS window',
+                                )
                               : state.platform == AccountPlatform.soda
-                              ? '无内置官网隔离窗口；启用后可手动打开本机官方签名版客户端'
-                              : '无内置官网隔离窗口',
+                              ? tr(
+                                  context,
+                                  '无内置官网隔离窗口；启用后可手动打开本机官方签名版客户端',
+                                  'No isolated browser. Launch the signed desktop app after enabling.',
+                                )
+                              : tr(context, '无内置官网隔离窗口', 'No isolated browser'),
                         ),
                       ],
                     ),
@@ -1064,7 +1315,7 @@ Future<AccountInstallChoice> showAccountInstallDialog(
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    '允许访问的官方域名',
+                    tr(context, '允许访问的官方域名', 'Allowed service domains'),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
@@ -1087,8 +1338,16 @@ Future<AccountInstallChoice> showAccountInstallDialog(
                   const SizedBox(height: 12),
                   Text(
                     supportsNativeApi
-                        ? '「安装插件」仅保存本地配置。「启用并连接」会直接进入授权或设置。'
-                        : '安装仅写入本机配置，之后仍需手动开启开关才会生效。',
+                        ? tr(
+                            context,
+                            '「安装插件」仅保存本地配置。「启用并连接」会直接进入授权或设置。',
+                            'Install saves local settings. Enable and connect starts authorization or setup.',
+                          )
+                        : tr(
+                            context,
+                            '安装仅写入本机配置，之后仍需手动开启开关才会生效。',
+                            'Installation saves local settings. Enable the plugin when ready.',
+                          ),
                     style: TextStyle(
                       fontSize: 12,
                       color: p.muted,
@@ -1104,13 +1363,13 @@ Future<AccountInstallChoice> showAccountInstallDialog(
           TextButton(
             onPressed: () =>
                 Navigator.of(dialogContext).pop(AccountInstallChoice.cancel),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           if (supportsNativeApi)
             TextButton(
               onPressed: () =>
                   Navigator.of(dialogContext).pop(AccountInstallChoice.install),
-              child: const Text('安装插件'),
+              child: Text(tr(context, '安装插件', 'Install plugin')),
             ),
           FilledButton(
             onPressed: () => Navigator.of(dialogContext).pop(
@@ -1118,7 +1377,11 @@ Future<AccountInstallChoice> showAccountInstallDialog(
                   ? AccountInstallChoice.connect
                   : AccountInstallChoice.install,
             ),
-            child: Text(supportsNativeApi ? '启用并连接' : '安装插件'),
+            child: Text(
+              supportsNativeApi
+                  ? tr(context, '启用并连接', 'Enable and connect')
+                  : tr(context, '安装插件', 'Install plugin'),
+            ),
           ),
         ],
       );
@@ -1176,15 +1439,25 @@ Future<bool> showAccountUninstallDialog(
     builder: (dialogContext) {
       final p = dialogContext.palette;
       return AlertDialog(
-        title: Text('卸载「${caps.name}」账号插件？'),
+        title: Text(
+          tr(
+            context,
+            '卸载「${caps.name}」账号插件？',
+            'Uninstall the ${caps.name} account plugin?',
+          ),
+        ),
         content: Text(
-          '卸载将移除本机配置并清理该平台的本机授权令牌与隔离网页会话。本地音乐文件与独立歌词源不受影响。',
+          tr(
+            context,
+            '卸载将移除本机配置并清理该平台的本机授权令牌与隔离网页会话。本地音乐文件与独立歌词源不受影响。',
+            'This removes settings, access tokens, and isolated web sessions for this service. Local music and lyrics sources are unaffected.',
+          ),
           style: TextStyle(color: p.muted, fontSize: 13.5, height: 1.55),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
+            child: Text(tr(context, '取消', 'Cancel')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
@@ -1192,7 +1465,7 @@ Future<bool> showAccountUninstallDialog(
               foregroundColor: p.onDanger,
             ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('确认卸载'),
+            child: Text(tr(context, '确认卸载', 'Uninstall')),
           ),
         ],
       );
@@ -1256,13 +1529,22 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
   Future<void> _submit({bool connect = false}) async {
     final trimmed = _input.text.trim();
     if (trimmed.isEmpty) {
-      setState(() => _localValidation = '请输入 32 位十六进制公开 Client ID，或点击“清除配置”。');
+      setState(
+        () => _localValidation = tr(
+          context,
+          '请输入 32 位十六进制公开 Client ID，或点击“清除配置”。',
+          'Enter a 32-digit hexadecimal Client ID or clear the configuration.',
+        ),
+      );
       return;
     }
     if (!RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(trimmed)) {
       setState(
-        () => _localValidation =
-            'Client ID 应为 32 位十六进制字符（在 Spotify Developer Dashboard 获取）。',
+        () => _localValidation = tr(
+          context,
+          'Client ID 应为 32 位十六进制字符（在 Spotify Developer Dashboard 获取）。',
+          'Get a 32-digit hexadecimal Client ID from the Spotify Developer Dashboard.',
+        ),
       );
       return;
     }
@@ -1294,7 +1576,7 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'Spotify OAuth PKCE 配置',
+                  tr(context, 'Spotify OAuth PKCE 配置', 'Spotify OAuth PKCE'),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -1303,7 +1585,9 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
                 ),
               ),
               AccountStatusPill(
-                label: hasId ? '已配置 Client ID' : '未配置',
+                label: hasId
+                    ? tr(context, '已配置 Client ID', 'Client ID configured')
+                    : tr(context, '未配置', 'Not configured'),
                 tone: hasId ? AccountBadgeTone.accent : AccountBadgeTone.warm,
                 compact: true,
               ),
@@ -1311,7 +1595,11 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
           ),
           const SizedBox(height: 6),
           Text(
-            '在 Spotify 开发者面板登记下方回调地址，再填写公开的 Client ID。无需 Client Secret。',
+            tr(
+              context,
+              '在 Spotify 开发者面板登记下方回调地址，再填写公开的 Client ID。无需 Client Secret。',
+              'Register this callback URL in the Spotify Developer Dashboard. Enter the public Client ID only. No client secret is needed.',
+            ),
             style: TextStyle(fontSize: 12, color: p.muted, height: 1.45),
           ),
           const SizedBox(height: 8),
@@ -1366,7 +1654,11 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
                         : Icons.content_copy_rounded,
                     size: 13.5,
                   ),
-                  label: Text(_copiedRedirect ? '已复制' : '复制'),
+                  label: Text(
+                    _copiedRedirect
+                        ? tr(context, '已复制', 'Copied')
+                        : tr(context, '复制', 'Copy'),
+                  ),
                 ),
               ],
             ),
@@ -1375,7 +1667,9 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
             key: const ValueKey('spotify-developer-dashboard'),
             onPressed: widget.busy ? null : widget.onDashboard,
             icon: const Icon(Icons.open_in_new_rounded, size: 15),
-            label: const Text('打开 Spotify 开发者面板'),
+            label: Text(
+              tr(context, '打开 Spotify 开发者面板', 'Spotify Developer Dashboard'),
+            ),
           ),
           const SizedBox(height: 6),
           TextField(
@@ -1391,7 +1685,11 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
             ),
             decoration: InputDecoration(
               labelText: 'Spotify Client ID',
-              hintText: '输入 32 位十六进制 Client ID',
+              hintText: tr(
+                context,
+                '输入 32 位十六进制 Client ID',
+                '32-digit hexadecimal Client ID',
+              ),
               errorText: _localValidation,
               isDense: true,
             ),
@@ -1406,7 +1704,11 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
           ),
           const SizedBox(height: 10),
           Text(
-            '将申请读取已喜欢歌曲（user-library-read）、个人歌单和控制 Spotify Connect 的权限。',
+            tr(
+              context,
+              '将申请读取已喜欢歌曲（user-library-read）、个人歌单和控制 Spotify Connect 的权限。',
+              'Requests access to liked songs, private playlists, and Spotify Connect controls.',
+            ),
             style: TextStyle(fontSize: 11.8, color: p.muted, height: 1.5),
           ),
           const SizedBox(height: 10),
@@ -1417,7 +1719,7 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
               if (widget.onConnect != null)
                 FilledButton(
                   onPressed: widget.busy ? null : () => _submit(connect: true),
-                  child: const Text('保存并连接'),
+                  child: Text(tr(context, '保存并连接', 'Save and connect')),
                 ),
               TactilePress(
                 enabled: !widget.busy,
@@ -1434,7 +1736,7 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
                     ),
                   ),
                   onPressed: widget.busy ? null : _submit,
-                  child: const Text('保存 Client ID'),
+                  child: Text(tr(context, '保存 Client ID', 'Save Client ID')),
                 ),
               ),
               if (hasId)
@@ -1455,7 +1757,7 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
                           setState(() => _localValidation = null);
                           await widget.onClear();
                         },
-                  child: const Text('清除配置'),
+                  child: Text(tr(context, '清除配置', 'Clear settings')),
                 ),
               TextButton.icon(
                 style: TextButton.styleFrom(
@@ -1470,7 +1772,7 @@ class _AccountSpotifyConfigPanelState extends State<AccountSpotifyConfigPanel> {
                 ),
                 onPressed: widget.busy ? null : widget.onOpenAccessSettings,
                 icon: const Icon(Icons.open_in_new_rounded, size: 14),
-                label: const Text('管理应用授权'),
+                label: Text(tr(context, '管理应用授权', 'Manage access')),
               ),
             ],
           ),
@@ -1631,7 +1933,7 @@ class AccountLibraryDrawer extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'PKCE 授权权限说明',
+                            tr(context, 'PKCE 授权权限说明', 'PKCE permissions'),
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
@@ -1640,9 +1942,15 @@ class AccountLibraryDrawer extends StatelessWidget {
                           ),
                           const SizedBox(height: 3.5),
                           Text(
-                            '• user-library-read：读取已喜欢歌曲（登录后在「我喜欢的」展示）\n'
-                            '• playlist-read-private：读取个人歌单与曲目（登录后在「歌单」展示）\n'
-                            '• user-read/modify-playback-state：读取与控制 Spotify Connect 活动设备',
+                            tr(
+                              context,
+                              '• user-library-read：读取已喜欢歌曲（登录后在「我喜欢的」展示）\n'
+                                  '• playlist-read-private：读取个人歌单与曲目（登录后在「歌单」展示）\n'
+                                  '• user-read/modify-playback-state：读取与控制 Spotify Connect 活动设备',
+                              '• user-library-read — Read liked songs for Favorites\n'
+                                  '• playlist-read-private — Read private playlists and tracks\n'
+                                  '• user-read/modify-playback-state — View and control the active Spotify Connect device',
+                            ),
                             style: TextStyle(
                               fontSize: 11.5,
                               color: p.muted,
@@ -1720,7 +2028,17 @@ class _PlaybackControlSection extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    isSpotify ? 'Spotify Connect 播放控制' : 'Apple Music 系统播放器控制',
+                    isSpotify
+                        ? tr(
+                            context,
+                            'Spotify Connect 播放控制',
+                            'Spotify Connect controls',
+                          )
+                        : tr(
+                            context,
+                            'Apple Music 系统播放器控制',
+                            'Apple Music controls',
+                          ),
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
@@ -1745,7 +2063,7 @@ class _PlaybackControlSection extends StatelessWidget {
                   ),
                   onPressed: busy ? null : onResume,
                   icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                  label: const Text('继续'),
+                  label: Text(tr(context, '继续', 'Resume')),
                 ),
               ),
               TactilePress(
@@ -1764,7 +2082,7 @@ class _PlaybackControlSection extends StatelessWidget {
                   ),
                   onPressed: busy ? null : onPause,
                   icon: const Icon(Icons.pause_rounded, size: 16),
-                  label: const Text('暂停'),
+                  label: Text(tr(context, '暂停', 'Pause')),
                 ),
               ),
               if (isSpotify)
@@ -1781,7 +2099,11 @@ class _PlaybackControlSection extends StatelessWidget {
                   ),
                   onPressed: busy || loadingDevices ? null : onRefreshDevices,
                   icon: const Icon(Icons.refresh_rounded, size: 15),
-                  label: Text(loadingDevices ? '刷新中…' : '刷新设备'),
+                  label: Text(
+                    loadingDevices
+                        ? tr(context, '刷新中…', 'Refreshing…')
+                        : tr(context, '刷新设备', 'Refresh devices'),
+                  ),
                 ),
             ],
           ),
@@ -1790,8 +2112,16 @@ class _PlaybackControlSection extends StatelessWidget {
             if (devices.isEmpty)
               Text(
                 loadingDevices
-                    ? '正在获取 Spotify Connect 设备…'
-                    : '未发现可控设备。请先在 Mac 或其他设备打开 Spotify，再点击“刷新设备”。',
+                    ? tr(
+                        context,
+                        '正在获取 Spotify Connect 设备…',
+                        'Loading Spotify Connect devices…',
+                      )
+                    : tr(
+                        context,
+                        '未发现可控设备。请先在 Mac 或其他设备打开 Spotify，再点击“刷新设备”。',
+                        'Open Spotify on a device, then refresh devices.',
+                      ),
                 style: TextStyle(fontSize: 11.8, color: p.muted, height: 1.45),
               )
             else
@@ -1800,7 +2130,11 @@ class _PlaybackControlSection extends StatelessWidget {
                 runSpacing: 6,
                 children: [
                   _DeviceChip(
-                    label: '自动（当前活动设备）',
+                    label: tr(
+                      context,
+                      '自动（当前活动设备）',
+                      'Automatic (active device)',
+                    ),
                     selected: selectedDeviceId == null,
                     active: false,
                     onTap: busy ? null : () => onSelectDevice(null),
@@ -1817,7 +2151,11 @@ class _PlaybackControlSection extends StatelessWidget {
           ] else ...[
             const SizedBox(height: 4),
             Text(
-              '点击下方曲目的播放按钮后，由 macOS 系统 MusicKit 播放器执行播放；支持暂停与继续。',
+              tr(
+                context,
+                '点击下方曲目的播放按钮后，由 macOS 系统 MusicKit 播放器执行播放；支持暂停与继续。',
+                'Play, pause, and resume tracks through the macOS MusicKit player.',
+              ),
               style: TextStyle(fontSize: 11.8, color: p.muted, height: 1.4),
             ),
           ],
@@ -1874,7 +2212,7 @@ class _DeviceChip extends StatelessWidget {
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 210),
               child: Text(
-                active ? '$label · 活动中' : label,
+                active ? tr(context, '$label · 活动中', '$label · Active') : label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -1931,7 +2269,11 @@ class _PlaylistPane extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  '歌单（${playlists.length}${hasMore ? '+' : ''}）',
+                  tr(
+                    context,
+                    '歌单（${playlists.length}${hasMore ? '+' : ''}）',
+                    'Playlists (${playlists.length}${hasMore ? '+' : ''})',
+                  ),
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -1951,7 +2293,11 @@ class _PlaylistPane extends StatelessWidget {
                   ),
                 ),
                 onPressed: busy || loading ? null : onRefresh,
-                child: Text(loading ? '加载中…' : '刷新歌单'),
+                child: Text(
+                  loading
+                      ? tr(context, '加载中…', 'Loading…')
+                      : tr(context, '刷新歌单', 'Refresh playlists'),
+                ),
               ),
             ],
           ),
@@ -1968,7 +2314,13 @@ class _PlaylistPane extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
-                loading ? '正在读取授权歌单…' : '暂无可读歌单，点击“刷新歌单”重新获取。',
+                loading
+                    ? tr(context, '正在读取授权歌单…', 'Loading authorized playlists…')
+                    : tr(
+                        context,
+                        '暂无可读歌单，点击“刷新歌单”重新获取。',
+                        'No playlists available. Refresh to try again.',
+                      ),
                 style: TextStyle(fontSize: 12, color: p.muted),
               ),
             )
@@ -1999,7 +2351,11 @@ class _PlaylistPane extends StatelessWidget {
                         ),
                       ),
                       onPressed: busy || loading ? null : onLoadMore,
-                      child: Text(loading ? '正在加载…' : '加载更多歌单'),
+                      child: Text(
+                        loading
+                            ? tr(context, '正在加载…', 'Loading…')
+                            : tr(context, '加载更多歌单', 'More playlists'),
+                      ),
                     ),
                   ),
                 ],
@@ -2051,8 +2407,12 @@ class _TrackPane extends StatelessWidget {
         children: [
           Text(
             selectedPlaylist == null
-                ? '曲目列表'
-                : '曲目 · ${selectedPlaylist!.name}',
+                ? tr(context, '曲目列表', 'Tracks')
+                : tr(
+                    context,
+                    '曲目 · ${selectedPlaylist!.name}',
+                    'Tracks · ${selectedPlaylist!.name}',
+                  ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -2076,7 +2436,11 @@ class _TrackPane extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
-                '选择左侧任意歌单查看其中的曲目。',
+                tr(
+                  context,
+                  '选择左侧任意歌单查看其中的曲目。',
+                  'Select a playlist to see its tracks.',
+                ),
                 style: TextStyle(fontSize: 12, color: p.muted),
               ),
             )
@@ -2084,7 +2448,9 @@ class _TrackPane extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Text(
-                loading ? '正在读取歌单曲目…' : '该歌单中暂无可显示曲目。',
+                loading
+                    ? tr(context, '正在读取歌单曲目…', 'Loading tracks…')
+                    : tr(context, '该歌单中暂无可显示曲目。', 'No tracks to show.'),
                 style: TextStyle(fontSize: 12, color: p.muted),
               ),
             )
@@ -2115,7 +2481,11 @@ class _TrackPane extends StatelessWidget {
                         ),
                       ),
                       onPressed: busy || loading ? null : onLoadMore,
-                      child: Text(loading ? '正在加载…' : '加载更多曲目'),
+                      child: Text(
+                        loading
+                            ? tr(context, '正在加载…', 'Loading…')
+                            : tr(context, '加载更多曲目', 'More tracks'),
+                      ),
                     ),
                   ),
                 ],
@@ -2258,7 +2628,7 @@ class _InlineLibraryError extends StatelessWidget {
               ),
             ),
             onPressed: busy ? null : onRetry,
-            child: const Text('重试'),
+            child: Text(tr(context, '重试', 'Retry')),
           ),
         ],
       ),
@@ -2329,7 +2699,11 @@ class _TrackItemRowState extends State<_TrackItemRow> {
             if (widget.showPlayButton) ...[
               const SizedBox(width: 6),
               IconButton(
-                tooltip: '播放「${widget.track.name}」',
+                tooltip: tr(
+                  context,
+                  '播放「${widget.track.name}」',
+                  'Play “${widget.track.name}”',
+                ),
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints.tightFor(

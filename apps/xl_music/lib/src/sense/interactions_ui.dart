@@ -6,6 +6,82 @@ String _scopeText(BuildContext ctx, LearningScope s) => switch (s) {
   LearningScope.permanent => tr(ctx, '长期', 'Long term'),
 };
 
+String _choiceDetail(
+  BuildContext context,
+  LearningPrompt prompt,
+  LearningChoice choice,
+) {
+  if (prompt.topic == LearningTopic.compare) return '';
+  String t(String zh, String en) => tr(context, zh, en);
+  final scope = _scopeText(context, choice.scope ?? prompt.scope);
+  final impact = switch (choice.effect) {
+    LearningEffect.onlyTrack => t('仅这首', 'Track only'),
+    LearningEffect.track => t('多推荐', 'More'),
+    LearningEffect.fewer => t('少推荐', 'Less'),
+    LearningEffect.artist => t('多听这位歌手', 'More by artist'),
+    LearningEffect.tag =>
+      choice.less
+          ? t('少听 ${choice.tag}', 'Less ${choice.tag}')
+          : t('多听 ${choice.tag}', 'More ${choice.tag}'),
+    LearningEffect.note => t('仅作备注', 'Note'),
+    _ => '',
+  };
+  return choice.effect == LearningEffect.pass
+      ? t('不记录', 'Not saved')
+      : '$impact · $scope';
+}
+
+String _learningEffect(
+  BuildContext context,
+  SenseController c,
+  LearningAnswer a, {
+  bool superseded = false,
+}) {
+  String t(String zh, String en) => tr(context, zh, en);
+  if (!c.learning) return t('学习已暂停，回答已保留', 'Saved while learning is off');
+  if (c.excludedAnswer(a)) {
+    return t('排除条件优先，这条回答暂不生效', 'An exclusion takes priority');
+  }
+  final subject = a.artist.isNotEmpty ? a.artist : a.tag;
+  if (subject.isNotEmpty &&
+      c.journal.entries.any(
+        (n) =>
+            n.locked &&
+            n.scene.isEmpty &&
+            n.tag == a.tag.isNotEmpty &&
+            n.value.toLowerCase() == subject.toLowerCase(),
+      )) {
+    return t('以锁定的偏好为准', 'Your locked preference takes priority');
+  }
+  if (superseded) return t('以较新的回答为准', 'A newer answer takes priority');
+  if (subject.isNotEmpty) {
+    return a.less
+        ? t('少推荐 $subject', 'Less $subject')
+        : t('多推荐 $subject', 'More $subject');
+  }
+  if (a.onlySong) {
+    return t('只记这首，不推断歌手或风格', 'Only this track, no artist or genre preference');
+  }
+  if (a.votes.isNotEmpty) {
+    if (a.votes.values.every((v) => v == 0)) {
+      return t('已恢复普通排序', 'Track rating cleared');
+    }
+    return a.votes.values.any((v) => v < 0)
+        ? t('降低歌曲优先级', 'Lower track priority')
+        : t('提高歌曲优先级', 'Higher track priority');
+  }
+  return t('只作备注，授权后供 AI 参考', 'Note only, for authorized AI mixes');
+}
+
+// Old answers store the question and choice in one string. Separate them
+// for display only. A scope-only edit must preserve the original votes.
+({String question, String answer}) _answerParts(String text) {
+  final split = text.lastIndexOf(' → ');
+  return split < 0
+      ? (question: '', answer: text)
+      : (question: text.substring(0, split), answer: text.substring(split + 3));
+}
+
 Future<void> _aiQuestion(
   BuildContext context,
   SenseController c,
@@ -23,7 +99,8 @@ Future<void> _aiQuestion(
   );
   if (!accepted || !context.mounted) return;
   try {
-    await c.askFollowUp(target, a);
+    final status = await c.askFollowUp(target, a);
+    if (status != null && context.mounted) message(context, status);
   } on AiException catch (e) {
     if (context.mounted) message(context, t(e.message, e.english));
   } on FormatException {
@@ -43,8 +120,23 @@ Future<void> _writeLearning(
   LearningAnswer? replace,
 }) async {
   String t(String zh, String en) => tr(context, zh, en);
-  var text = replace?.text ?? '';
+  final initial = _answerParts(replace?.text ?? '');
+  var text = initial.answer;
   var scope = replace?.scope ?? q.scope;
+  bool unchanged() => replace != null && text.trim() == initial.answer;
+  String preview() {
+    if (text.trim().isEmpty) {
+      return t(
+        '比如「多听爵士」或「少听摇滚」。请勿填写隐私信息。',
+        'Try “prefer jazz” or “less rock”. Avoid private details.',
+      );
+    }
+    final order = unchanged() ? replace! : c.previewAnswer(text.trim(), scope);
+    return '${_learningEffect(context, c, order)} · ${_scopeText(context, scope)}';
+  }
+
+  bool canSave() =>
+      unchanged() || text.trim().isNotEmpty && text.trim().length <= 400;
   final result = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
@@ -57,6 +149,14 @@ Future<void> _writeLearning(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (initial.question.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    initial.question,
+                    style: TextStyle(color: ctx.palette.muted),
+                  ),
+                ),
               TextFormField(
                 initialValue: text,
                 onChanged: (v) => refresh(() => text = v),
@@ -64,7 +164,10 @@ Future<void> _writeLearning(
                 minLines: 2,
                 maxLines: 5,
                 decoration: InputDecoration(
-                  hintText: t('喜欢这种旋律，但不太喜欢这种唱腔…', 'I like the melody, but…'),
+                  hintText: t(
+                    '比如，最近喜欢轻快的歌',
+                    'For example, I like upbeat songs lately',
+                  ),
                 ),
               ),
               Wrap(
@@ -79,12 +182,12 @@ Future<void> _writeLearning(
                 ],
               ),
               const SizedBox(height: 8),
-              Text(
-                t(
-                  '用于后续选歌，请勿填隐私信息。',
-                  'Used for future mixes. Avoid private info.',
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  preview(),
+                  style: TextStyle(fontSize: 12, color: ctx.palette.muted),
                 ),
-                style: TextStyle(fontSize: 12, color: ctx.palette.muted),
               ),
             ],
           ),
@@ -96,15 +199,11 @@ Future<void> _writeLearning(
           ),
           if (c.hasModel && c.budget.enabled)
             TextButton(
-              onPressed: text.trim().isEmpty
-                  ? null
-                  : () => Navigator.pop(ctx, true),
+              onPressed: !canSave() ? null : () => Navigator.pop(ctx, true),
               child: Text(t('保存并追问', 'Save & ask AI')),
             ),
           FilledButton(
-            onPressed: text.trim().isEmpty
-                ? null
-                : () => Navigator.pop(ctx, false),
+            onPressed: !canSave() ? null : () => Navigator.pop(ctx, false),
             child: Text(t('保存', 'Save')),
           ),
         ],
@@ -115,7 +214,11 @@ Future<void> _writeLearning(
   final host = Navigator.of(context).overlay!;
   if (replace != null) {
     if (!c.interactions.current.contains(replace)) return;
-    await c.reviseAnswer(replace, text.trim(), scope);
+    await c.reviseAnswer(
+      replace,
+      unchanged() ? replace.text : text.trim(),
+      scope,
+    );
   } else {
     if (c.pendingQuestion != q) return;
     await c.answerLearning(q, -1, written: text, scope: scope);
@@ -160,7 +263,17 @@ class _TimedLearningCardState extends State<_TimedLearningCard> {
   Widget build(BuildContext context) => MouseRegion(
     onEnter: (_) => timer?.cancel(),
     onExit: (_) => arm(),
-    child: _LearningPanel(widget.c, widget.q, compact: true),
+    child: Focus(
+      canRequestFocus: false,
+      onFocusChange: (hasFocus) {
+        if (hasFocus) {
+          timer?.cancel();
+        } else {
+          arm();
+        }
+      },
+      child: _LearningPanel(widget.c, widget.q, compact: true),
+    ),
   );
 }
 
@@ -195,28 +308,25 @@ class _LearningPanel extends StatelessWidget {
         key: ObjectKey(q),
         child: LearningCard(
           comparison: q.topic == LearningTopic.compare,
+          hasNeutralChoice: q.choices.any(
+            (c) => c.effect == LearningEffect.pass,
+          ),
           question: q.text,
           choices: q.options,
           compact: compact,
-          contextLabel: q.generated
-              ? t('AI 互动', 'AI chat')
-              : c.aiInteractions
-              ? t('本地提问', 'Local question')
-              : switch (q.topic) {
-                  LearningTopic.skips => t('此刻心情', 'Right now'),
-                  LearningTopic.compare => t('两首选一选', 'Compare'),
-                  LearningTopic.portrait => t('核对音乐画像', 'Review profile'),
-                  LearningTopic.explore => t('探索 · 7 天', 'Explore · 7 days'),
-                  LearningTopic.followUp => t('再聊一句', 'Follow-up'),
-                  _ => t('音乐记忆', 'Music memory'),
-                },
+          effects: [
+            for (final choice in q.choices) _choiceDetail(context, q, choice),
+          ],
+          contextLabel: [
+            q.generated ? t('AI 互动', 'AI chat') : t('音乐记忆', 'Music memory'),
+            if (q.context.isNotEmpty) q.context,
+          ].join(' · '),
           onChoice: (i) {
-            if (q.topic == LearningTopic.portrait && i != 0) {
-              write();
+            if (q.choices[i].effect == LearningEffect.pass) {
+              c.dismissQuestion();
               return;
             }
             final messenger = ScaffoldMessenger.of(context);
-            final label = t('已记住，下次选歌时生效', 'Saved for your next mix');
             final undo = t('撤销', 'Undo');
             final width = math.min(
               320.0,
@@ -228,6 +338,7 @@ class _LearningPanel extends StatelessWidget {
               final saving = c.answerLearning(q, i);
               final a = c.interactions.current.firstOrNull;
               final scope = a == null ? '' : _scopeText(context, a.scope);
+              final label = a == null ? '' : _learningEffect(context, c, a);
               await saving;
               if (!messenger.mounted || a == null) return;
               messenger.removeCurrentSnackBar();
@@ -271,16 +382,19 @@ class _LearningSettings extends StatelessWidget {
     String t(String zh, String en) => tr(context, zh, en);
     final log = c.interactions;
     final labels = [
-      t('安静', 'Quiet'),
+      t('仅手动', 'Manual'),
       t('适中', 'Moderate'),
       t('活跃', 'Active'),
-      t('深度学习', 'Deep'),
+      t('更常问', 'Frequent'),
     ];
     final descriptions = [
       t('仅手动提问', 'Manual prompts only'),
-      t('每 10 首左右提问', 'About every 10 tracks'),
-      t('每 4 首左右提问', 'About every 4 tracks'),
-      t('听完、收藏、连续跳过时主动提问', 'Ask on listens, saves and repeated skips'),
+      t('每听约 10 首，有值得确认的偏好时再问。', 'After about 10 tracks, only if useful.'),
+      t('每听约 4 首，有值得确认的偏好时再问。', 'After about 4 tracks, only if useful.'),
+      t(
+        '听歌、收藏或连续跳过时都可能提问。同一首一天内不重复问。',
+        'May ask after plays, saves or repeated skips. Once per track per day.',
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -291,10 +405,41 @@ class _LearningSettings extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  t('记忆互动', 'Learning prompts'),
+                  t('偶尔问问我', 'Ask about my taste'),
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
+              if (!log.paused &&
+                  !c.askingAI &&
+                  (c.pendingQuestion == null || c.questionDeferred))
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    onPressed: () {
+                      if (c.questionDeferred) {
+                        c.resumeQuestion();
+                        return;
+                      }
+                      c.askNow();
+                      if (c.aiInteractions &&
+                          !c.askingAI &&
+                          c.pendingQuestion == null) {
+                        message(
+                          context,
+                          t(
+                            '还没有听歌记录，听过一首歌再来聊吧',
+                            'Listen to a song first, then come back to chat.',
+                          ),
+                        );
+                      }
+                    },
+                    child: Text(
+                      c.questionDeferred
+                          ? t('继续回答', 'Resume question')
+                          : t('现在问我', 'Ask me now'),
+                    ),
+                  ),
+                ),
               Switch(
                 value: !log.paused,
                 onChanged: (v) => guard(
@@ -305,141 +450,154 @@ class _LearningSettings extends StatelessWidget {
             ],
           ),
           if (!log.paused) ...[
-            if (c.hasModel)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      t('AI 互动', 'AI chat'),
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  Switch(
-                    value: c.aiInteractions,
-                    onChanged: (enabled) => guard(context, () async {
-                      if (!enabled) {
-                        await c.setAiInteractions(null);
-                        return;
-                      }
-                      await c.prepareDailyTarget();
-                      if (!context.mounted || !c.hasModel) return;
-                      final target = senseTarget(c.ai!);
-                      final accepted = await _confirm(
-                        context,
-                        t('开启 AI 互动？', 'Enable AI chat?'),
-                        t(
-                          '每次触发提问时，会将已听歌曲的歌名、歌手、标签、时段、听歌行为、歌手近 7 天播放次数和最近 4 条问答发给 ${target.provider.label}（${target.model}）。会消耗 token，AI 不可用时使用本地提问。',
-                          'Each prompt shares the track title, artist, tags, time of day, listening action, weekly artist plays and up to four recent answers with ${target.provider.label} (${target.model}). Uses tokens. Local questions are used when AI is unavailable.',
-                        ),
-                        t('开启', 'Enable'),
-                      );
-                      if (accepted && context.mounted) {
-                        await c.setAiInteractions(target);
-                      }
-                    }),
-                  ),
-                ],
-              ),
-            Wrap(
-              spacing: 6,
-              children: [
-                for (final f in LearningFrequency.values)
-                  Tooltip(
-                    message: descriptions[f.index],
-                    child: ChoiceChip(
-                      label: Text(labels[f.index]),
-                      selected: log.frequency == f,
-                      onSelected: (_) =>
-                          guard(context, () => c.configureInteractions(f)),
-                    ),
-                  ),
-              ],
-            ),
-            if (!c.askingAI &&
-                (c.pendingQuestion == null || c.questionDeferred))
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton(
-                  onPressed: () {
-                    if (c.questionDeferred) {
-                      c.resumeQuestion();
-                      return;
-                    }
-                    c.askNow();
-                    if (c.aiInteractions &&
-                        !c.askingAI &&
-                        c.pendingQuestion == null) {
-                      message(
-                        context,
-                        t(
-                          '还没有听歌记录，听过一首歌再来聊吧',
-                          'Listen to a song first, then come back to chat.',
-                        ),
-                      );
-                    }
-                  },
-                  child: Text(
-                    c.questionDeferred
-                        ? t('继续回答', 'Resume question')
-                        : t('现在问我', 'Ask me now'),
-                  ),
+            ExpansionTile(
+              key: const PageStorageKey('sense-interaction-frequency'),
+              tilePadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(
+                t(
+                  '提问频率 · ${labels[log.frequency.index]}',
+                  'Prompt frequency · ${labels[log.frequency.index]}',
                 ),
+                style: TextStyle(color: context.palette.muted, fontSize: 13),
               ),
-          ],
-        ],
-        if (log.current.isNotEmpty)
-          ExpansionTile(
-            title: Text(
-              t(
-                '我的回答 · ${log.current.length}',
-                'My answers · ${log.current.length}',
-              ),
-            ),
-            children: [
-              for (final a in log.current)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(a.text, style: const TextStyle(fontSize: 13)),
-                  subtitle: Text(_scopeText(context, a.scope)),
-                  trailing: PopupMenuButton<String>(
-                    onSelected: (v) => guard(context, () async {
-                      if (v == 'delete') {
-                        await c.forgetAnswer(a);
-                      } else if (v == 'edit') {
-                        await _writeLearning(
-                          context,
-                          c,
-                          LearningPrompt(LearningTopic.followUp, '', const []),
-                          replace: a,
-                        );
-                      } else if (v == 'ai') {
-                        await _aiQuestion(context, c, a);
-                      }
-                    }),
-                    itemBuilder: (_) => [
-                      if (c.learning)
-                        PopupMenuItem(
-                          value: 'edit',
-                          child: Text(t('纠正', 'Correct')),
+              children: [
+                if (c.hasModel)
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          t('AI 互动', 'AI chat'),
+                          style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                      if (c.learning &&
-                          !log.paused &&
-                          c.hasModel &&
-                          c.budget.enabled)
-                        PopupMenuItem(
-                          value: 'ai',
-                          child: Text(t('让 AI 追问', 'Ask AI')),
-                        ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text(t('删除', 'Delete')),
+                      ),
+                      Switch(
+                        value: c.aiInteractions,
+                        onChanged: (enabled) => guard(context, () async {
+                          if (!enabled) {
+                            await c.setAiInteractions(null);
+                            return;
+                          }
+                          await c.prepareDailyTarget();
+                          if (!context.mounted || !c.hasModel) return;
+                          final target = senseTarget(c.ai!);
+                          final accepted = await _confirm(
+                            context,
+                            t('开启 AI 互动？', 'Enable AI chat?'),
+                            t(
+                              '每次触发提问时，会将已听歌曲的歌名、歌手、标签、时段、听歌行为、歌手近 7 天播放次数和最近 4 条问答发给 ${target.provider.label}（${target.model}）。会消耗 token，AI 不可用时使用本地提问。',
+                              'Each prompt shares the track title, artist, tags, time of day, listening action, weekly artist plays and up to four recent answers with ${target.provider.label} (${target.model}). Uses tokens. Local questions are used when AI is unavailable.',
+                            ),
+                            t('开启', 'Enable'),
+                          );
+                          if (accepted && context.mounted) {
+                            await c.setAiInteractions(target);
+                          }
+                        }),
                       ),
                     ],
                   ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final f in LearningFrequency.values)
+                      Tooltip(
+                        message: descriptions[f.index],
+                        child: ChoiceChip(
+                          label: Text(labels[f.index]),
+                          selected: log.frequency == f,
+                          onSelected: (_) =>
+                              guard(context, () => c.configureInteractions(f)),
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    descriptions[log.frequency.index],
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      color: context.palette.muted,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
       ],
+    );
+  }
+}
+
+class _AnswerRow extends StatelessWidget {
+  const _AnswerRow(this.c, this.a, this.active);
+  final SenseController c;
+  final LearningAnswer a;
+  final bool active;
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => tr(context, zh, en);
+    final log = c.interactions;
+    final parts = _answerParts(a.text);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (parts.question.isNotEmpty)
+            Text(
+              parts.question,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.45,
+                color: context.palette.muted,
+              ),
+            ),
+          Text(
+            parts.answer,
+            style: const TextStyle(
+              fontSize: 14,
+              height: 1.6,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+      minVerticalPadding: 10,
+      dense: true,
+      subtitle: Text(
+        '${_scopeText(context, a.scope)} · ${_learningEffect(context, c, a, superseded: !active)}',
+        style: TextStyle(
+          fontSize: 12,
+          color: context.palette.muted,
+          height: 1.5,
+        ),
+      ),
+      trailing: PopupMenuButton<String>(
+        onSelected: (v) => guard(context, () async {
+          if (v == 'delete') {
+            await c.forgetAnswer(a);
+          } else if (v == 'edit') {
+            await _writeLearning(
+              context,
+              c,
+              LearningPrompt(LearningTopic.followUp, '', const []),
+              replace: a,
+            );
+          } else if (v == 'ai') {
+            await _aiQuestion(context, c, a);
+          }
+        }),
+        itemBuilder: (_) => [
+          if (c.learning)
+            PopupMenuItem(value: 'edit', child: Text(t('纠正', 'Correct'))),
+          if (c.learning && !log.paused && c.hasModel && c.budget.enabled)
+            PopupMenuItem(value: 'ai', child: Text(t('让 AI 追问', 'Ask AI'))),
+          PopupMenuItem(value: 'delete', child: Text(t('删除', 'Delete'))),
+        ],
+      ),
     );
   }
 }

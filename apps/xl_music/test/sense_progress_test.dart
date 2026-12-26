@@ -5,6 +5,41 @@ import 'package:xl_music/src/sense/controller.dart';
 import 'package:xl_music/src/sense/progress_ui.dart';
 
 void main() {
+  testWidgets(
+    'an instant result draws every check in sequence without a long backlog',
+    (tester) async {
+      final flow = SenseActivity('', true)..step('Preparing');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: musicTheme(Brightness.light),
+          home: Scaffold(
+            body: SenseProgressView(
+              activity: flow,
+              compact: true,
+              collapsibleWhenDone: true,
+            ),
+          ),
+        ),
+      );
+      for (var i = 1; i < 8; i++) {
+        flow.step('Stage $i');
+      }
+      flow.finish(20);
+      await tester.pump();
+      final seen = <int>{};
+      for (var frame = 0; frame < 78; frame++) {
+        for (var i = 0; i < 8; i++) {
+          if (find.byKey(ValueKey('sense-check-$i')).evaluate().isNotEmpty) {
+            seen.add(i);
+          }
+        }
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(seen, orderedEquals(List.generate(8, (i) => i)));
+      expect(find.byKey(const ValueKey('sense-progress')), findsOneWidget);
+      await tester.pumpAndSettle();
+    },
+  );
   testWidgets('elapsed time rolls over to minutes and seconds across stages', (
     tester,
   ) async {

@@ -553,7 +553,8 @@ class _DialogueQuestionCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              question ?? t('还有什么想补充的？', 'Anything to add?'),
+              question ??
+                  t('有想补充的再说，也可以直接确认', 'Add a note or confirm your profile'),
               style: TextStyle(
                 color: p.ink,
                 fontWeight: FontWeight.w700,
@@ -586,7 +587,12 @@ class _DialogueQuestionCard extends StatelessWidget {
               onChanged: onChanged,
               decoration: InputDecoration(
                 counterText: '',
-                hintText: t('也可以自己回答', 'Or type your own reply'),
+                hintText: question == null
+                    ? t(
+                        '可选，例如“通勤时喜欢轻快一点”',
+                        'Optional, e.g. “I like upbeat music on my commute”',
+                      )
+                    : t('也可以自己回答', 'Or type your own reply'),
                 suffixIcon: replying
                     ? IconButton(
                         tooltip: t('清空回答', 'Clear reply'),
@@ -747,6 +753,8 @@ class _DisclosureSection extends StatelessWidget {
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
+          // Distinguish the expansion flag from the parent scroll offset.
+          key: PageStorageKey('sense-section-$title'),
           tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           visualDensity: VisualDensity.compact,

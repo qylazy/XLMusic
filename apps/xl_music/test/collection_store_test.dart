@@ -54,15 +54,31 @@ void main() {
       ), AccountItem('123', 'Title', 'Artist'));
       final first = create();
       await first.load();
+      final feedback = <bool>[];
+      first.onBookmarkChanged = (_, _, liked) => feedback.add(liked);
       await first.toggleBookmark(row);
+      expect(feedback, [true]);
       final restored = create();
       await restored.load();
       expect(restored.bookmarks.single.key, row.key);
       owner = 'b' * 64;
       expect(restored.bookmarks, isEmpty);
       owner = 'a' * 64;
+      restored.onBookmarkChanged = (_, _, liked) => feedback.add(liked);
       await restored.toggleBookmark(row);
       expect(restored.bookmarks, isEmpty);
+      expect(feedback, [true, false]);
+      final pending = restored.toggleBookmark(row);
+      await restored.clearHistory();
+      await pending;
+      expect(feedback, [
+        true,
+        false,
+      ], reason: 'an edit started before clear cannot recreate evidence');
+      final revoked = restored.toggleBookmark(row);
+      owner = 'b' * 64;
+      await revoked;
+      expect(feedback, [true, false]);
     },
   );
   test(
@@ -173,6 +189,39 @@ void main() {
       expect(restarted.displayOrder('daily'), ['b', 'c', 'a']);
       expect(restarted.displayOrder('recommendations'), ['y', 'x']);
       expect(restarted.displayOrder('playlist-tabs'), isEmpty);
+    },
+  );
+
+  test(
+    'local collection views survive history edits but follow new metadata',
+    () async {
+      final track = _song(1);
+      library.tracks.add(track);
+      store = open(await temp());
+      expect(store.favorites, isEmpty);
+      expect(store.playlists, isEmpty);
+      await store.load();
+      await store.createPlaylist('Demo');
+      await store.addToPlaylist(store.playlists.single.id, track);
+      await store.toggleFavorite(track);
+      final likes = store.favorites;
+      final lists = store.playlists;
+      expect(likes.single, same(track));
+      expect(lists.single.tracks.single, same(track));
+      expect(likes.clear, throwsUnsupportedError);
+      expect(lists.single.tracks.clear, throwsUnsupportedError);
+      await store.rememberSearch('test');
+      expect(store.playlists, same(lists));
+      expect(store.favorites, same(likes));
+      final updated = _song(2, path: track.path);
+      library.tracks[0] = updated;
+      await store.refresh();
+      expect(store.playlists.single.tracks.single, same(updated));
+      expect(store.favorites.single, same(updated));
+      await store.toggleFavorite(updated);
+      expect(store.favorites, isEmpty);
+      expect(likes.single, same(track));
+      expect(lists.single.tracks.single, same(track));
     },
   );
 

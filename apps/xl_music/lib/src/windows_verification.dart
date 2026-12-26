@@ -1,0 +1,183 @@
+// Hidden Windows bundle self-test. No user settings, output device, account,
+// entitlement, plugin downloads, remote services or external browser required.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data' show Endian;
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:path/path.dart' as p;
+import 'package:xl_core_bridge/xl_core_bridge.dart';
+
+import 'cover_store.dart';
+import 'home.dart';
+import 'library.dart';
+import 'local_audio.dart';
+import 'playback.dart';
+import 'sources.dart';
+
+Future<void> verifyWindowsPackage(
+  void Function(Library, NativeDeck, SourceStore) mount,
+) async {
+  var stage = 21;
+  // The native runner suppresses its window and selects a temporary store
+  // before Dart starts. Fail closed if either end didn't select that mode.
+  const account = MethodChannel('com.xinglanzhenke.xlmusic/accounts');
+  final watchdog = Timer(const Duration(seconds: 80), () => exit(stage));
+  Directory? sandbox;
+  NativeDeck? deck;
+  var frameworkFailed = false;
+  FlutterError.onError = (details) {
+    frameworkFailed = true;
+    FlutterError.presentError(details);
+  };
+  var status = 0;
+  void check(bool ok) {
+    if (!ok) throw StateError('Package check failed at stage $stage');
+  }
+
+  try {
+    check(await account.invokeMethod<bool>('verification') == true);
+    final root = sandbox = await Directory.systemTemp.createTemp('xl-package ');
+    stage = 22;
+    await initializeBundledCore();
+    final library = LocalLibrary(root);
+    final wav = File(p.join(root.path, '本机 音频.wav'));
+    await wav.writeAsBytes(_fixture());
+    check(await importTracks(dbPath: library.db, paths: [wav.path]) == 1);
+    final song = (await library.search('音频', 0, 5)).single;
+    check(song.durationMs == 6000);
+    stage = 23;
+    final store = LocalFeatureStore(root);
+    final vector = await store.analyze(song.path);
+    check(validAudioFeatures(vector) && (vector![11] - 120).abs() < 2);
+    await store.update([], [
+      AudioFeatureRow(path: song.path, stamp: 'v1', data: jsonEncode(vector)),
+    ]);
+    check((await store.read()).single.path == song.path);
+    await File(p.join(root.path, 'cover.png')).writeAsBytes(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      ),
+    );
+    check(await CoverStore.instance.load(song) != null);
+    stage = 24;
+    final sources = SourceStore(root);
+    final package = await rootBundle.load('assets/plugins/sense.xlplugin');
+    check(
+      (await sources.inspectBytes(Uint8List.sublistView(package))).id ==
+          'org.xlmusic.sense',
+    );
+    stage = 25;
+    for (final (key, provider) in [
+      ('secret', 'netease'),
+      ('aiSecret', 'chatgpt'),
+    ]) {
+      final args = {'provider': provider};
+      const probe = 'offline fixture 测试';
+      check(await account.invokeMethod<String>('${key}Read', args) == null);
+      await account.invokeMethod<void>('${key}Write', {
+        ...args,
+        'value': probe,
+      });
+      check(await account.invokeMethod<String>('${key}Read', args) == probe);
+      await account.invokeMethod<void>('${key}Delete', args);
+      check(await account.invokeMethod<String>('${key}Read', args) == null);
+    }
+    stage = 26;
+    final engine = deck = await NativeDeck.create(
+      systemSession: false,
+      root: root,
+    );
+    final native = engine.player.platform as NativePlayer;
+    await native.setProperty('ao', 'null');
+    await native.setProperty('vo', 'null');
+    await native.setProperty('mute', 'yes');
+    await engine.open([song], 0);
+    for (
+      var i = 0;
+      i < 150 && engine.position.value.inMilliseconds < 100;
+      i++
+    ) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    }
+    check(engine.playing && engine.position.value.inMilliseconds >= 100);
+    await engine.pause();
+    await engine.seek(const Duration(seconds: 2));
+    await engine.prepareForExit();
+    engine.dispose();
+    await engine.closed;
+    deck = null;
+    stage = 27;
+    final restored = deck = await NativeDeck.create(
+      systemSession: false,
+      root: root,
+    );
+    check(restored.current?.path == song.path && !restored.playing);
+    stage = 28;
+    mount(library, restored, sources);
+    bool hasHome(Element root) {
+      if (root.widget is Home) return true;
+      var result = false;
+      root.visitChildren((child) {
+        result = result || hasHome(child);
+      });
+      return result;
+    }
+
+    for (var i = 0; i < 160; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final element = WidgetsBinding.instance.rootElement;
+      if (element != null && hasHome(element)) break;
+    }
+    check(hasHome(WidgetsBinding.instance.rootElement!) && !frameworkFailed);
+    runApp(const SizedBox.shrink());
+    await WidgetsBinding.instance.endOfFrame;
+    check(!frameworkFailed);
+  } catch (error, trace) {
+    debugPrint(
+      'Windows package verification stage $stage: ${error.runtimeType}\n$trace',
+    );
+    status = stage;
+  } finally {
+    stage = 29;
+    deck?.dispose();
+    await deck?.closed;
+    if (sandbox != null && await sandbox.exists()) {
+      await sandbox.delete(recursive: true);
+    }
+    watchdog.cancel();
+  }
+  exit(status);
+}
+
+Uint8List _fixture() {
+  const rate = 16000;
+  final pcm = ByteData(44 + 2 * rate * 6);
+  final bytes = pcm.buffer.asUint8List();
+  void u16(int i, int v) => pcm.setUint16(i, v, Endian.little);
+  void u32(int i, int v) => pcm.setUint32(i, v, Endian.little);
+  bytes.setAll(0, 'RIFF'.codeUnits);
+  u32(4, bytes.length - 8);
+  bytes.setAll(8, 'WAVEfmt '.codeUnits);
+  u32(16, 16);
+  u16(20, 1);
+  u16(22, 1);
+  u32(24, rate);
+  u32(28, rate * 2);
+  u16(32, 2);
+  u16(34, 16);
+  bytes.setAll(36, 'data'.codeUnits);
+  u32(40, bytes.length - 44);
+  for (var i = 0; i < rate * 6; i++) {
+    final t = i / rate;
+    final sample =
+        math.sin(2 * math.pi * 225 * t) *
+        (.1 + .9 * math.exp(-10 * (2 * t % 1)));
+    pcm.setInt16(44 + 2 * i, (sample * 24000).round(), Endian.little);
+  }
+  return bytes;
+}

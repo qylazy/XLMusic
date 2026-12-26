@@ -6,8 +6,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/accounts.dart';
 import 'package:xl_music/src/cloud_playback.dart';
+import 'package:xl_music/src/collection_store.dart';
+import 'package:xl_music/src/library.dart';
+import 'package:xl_music/src/sense/memory.dart';
 import 'package:xl_music/src/playback.dart';
 import 'package:xl_music/src/unified_music.dart';
+
+class _Library extends Fake implements Library {
+  _Library(this.songs);
+  final List<LibraryTrack> songs;
+  @override
+  Future<List<LibraryTrack>> search(
+    String query,
+    int offset,
+    int limit,
+  ) async => songs;
+}
 
 final class _Output extends Fake implements PlaybackOutput {
   final _clock = StreamController<({int source, Duration time})>.broadcast(
@@ -117,6 +131,65 @@ void main() {
     deck.dispose();
     await deck.closed;
     await root.delete(recursive: true);
+  });
+
+  test('real deck assigns selection provenance per occurrence, including repeats and undo', () async {
+    final store = CollectionStore(null, deck, _Library(songs));
+    addTearDown(store.dispose);
+    await store.load();
+    var elapsed = Duration.zero;
+    final memory = SenseMemory(null, deck, store, elapsed: () => elapsed);
+    addTearDown(memory.dispose);
+    await memory.setEnabled(true);
+    Future<void> finish() async {
+      for (final second in [10, 20, 30]) {
+        elapsed += const Duration(seconds: 10);
+        output.tick(second);
+      }
+      output.done();
+      await deck.savePlaybackState();
+    }
+
+    await deck.openRecommendations([songs[0], songs[1]], 0, scene: '专注');
+    expect(memory.sample!.recommended, isTrue);
+    final more = await deck.appendTracks([songs[3]], recommendationScene: '驾驶');
+    expect(await more!.undo(), 1);
+    await deck.playNext(songs[0]);
+    await finish();
+    expect(memory.events.single.scene, '专注');
+    expect(memory.events.single.recommended, isTrue);
+    expect(memory.sample!.recommended, isFalse);
+    expect(memory.sample!.automatic, isFalse);
+    await finish();
+    expect(memory.events.last.direct, isTrue);
+    expect(memory.sample!.scene, '专注');
+    await deck.open([songs[2], songs[3]], 0);
+    expect(memory.sample!.automatic, isFalse);
+    await finish();
+    expect(memory.sample!.automatic, isTrue);
+    await deck.queueLocalMix(songs[3], [songs[4]]);
+    await finish();
+    expect(memory.sample!.recommended, isTrue);
+    await deck.open([songs[5]], 0);
+    await deck.setMode(PlayMode.repeatOne);
+    await finish();
+    expect(memory.sample!.automatic, isTrue);
+    await deck.jump(0);
+    expect(memory.sample!.automatic, isFalse);
+    await deck.setMode(PlayMode.sequential);
+    await deck.openRecommendations(
+      [songs[2], songs[3]],
+      0,
+      scene: '阅读',
+      pickedTrack: true,
+    );
+    expect(memory.sample!.recommended, isFalse);
+    await finish();
+    expect(memory.events.last.direct, isTrue);
+    expect(memory.events.last.scene, '阅读');
+    expect(memory.sample!.recommended, isTrue);
+    await deck.jump(1);
+    expect(memory.sample!.recommended, isFalse);
   });
 
   test(
@@ -254,7 +327,10 @@ void main() {
     () async {
       deck.smartTransition = true;
       await deck.open([songs[0]], 0);
-      final receipt = await deck.appendTracks([songs[1], songs[2]]);
+      final receipt = await deck.appendTracks([
+        songs[1],
+        songs[2],
+      ], recommendationScene: '通勤');
       output.tick(27);
       final wait = Stopwatch()..start();
       while (!spare.playing && wait.elapsed < const Duration(seconds: 3)) {
@@ -266,6 +342,7 @@ void main() {
       output.done();
       await deck.savePlaybackState();
       expect(deck.current, songs[1]);
+      expect(deck.recommendationScene, '通勤');
       expect(ends, [(track: songs[0], reason: PlaybackEndReason.completed)]);
       await deck.clearQueue();
       expect(ends.last, (track: songs[1], reason: PlaybackEndReason.removed));

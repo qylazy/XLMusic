@@ -1,0 +1,131 @@
+# PowerShell 7, Visual Studio Desktop development with C++, Flutter and Rust.
+# Produces an app-local, self-contained Windows x64 ZIP. No installer or upload.
+[CmdletBinding()]
+param([ValidateSet('All','Build','Verify','Test')][string]$Stage = 'All')
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$app = Join-Path $root 'apps/xl_music'
+$bundle = Join-Path $app 'build/windows/x64/runner/Release'
+$dist = Join-Path $root 'dist'
+$zip = Join-Path $dist 'XLMusic-Windows-x64.zip'
+
+function Invoke-Checked([string]$Command, [string[]]$Options) {
+    $tail = [Collections.Generic.Queue[string]]::new()
+    $issues = [Collections.Generic.List[string]]::new()
+    & $Command @Options 2>&1 | ForEach-Object {
+        $line = "$_"
+        if ($tail.Count -ge 14) { [void]$tail.Dequeue() }
+        $tail.Enqueue($line)
+        if ($issues.Count -lt 18 -and $line -match 'error [A-Z]+[0-9]+|fatal error|^Error:|\[E\]|^Expected:|^  Actual:|^The following|^  Which:|^Bad state:|^TimeoutException|^Exception:|^FileSystemException:|CMake Error') {
+            $issues.Add($line)
+        }
+        Write-Host $line
+    }
+    if ($LASTEXITCODE -ne 0) {
+        if ($env:GITHUB_ACTIONS) {
+            $summary = (($issues.ToArray() + $tail.ToArray()) | Select-Object -Unique) -join ' | '
+            $summary = $summary.Replace('%','%25').Replace("`r",' ').Replace("`n",' ')
+            Write-Host "::error title=Windows ${Stage}::$($summary.Substring(0,[Math]::Min($summary.Length,3800)))"
+        }
+        throw "$Command failed with exit code $LASTEXITCODE"
+    }
+}
+
+function Copy-AppRuntime([string]$Directory) {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+    $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (!$install) { throw 'Install Visual Studio Desktop development with C++.' }
+    $crt = Get-ChildItem (Join-Path $install 'VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT') -Directory |
+        Where-Object { Test-Path (Join-Path $_.FullName 'vcruntime140_1.dll') } |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if (!$crt) { throw 'The Visual C++ x64 redistributable is missing from Visual Studio.' }
+    Copy-Item (Join-Path $crt.FullName '*.dll') -Destination $Directory -Force
+}
+
+function Assert-Bundle([string]$Directory) {
+    $binaries = 'xl_music.exe','xl-source-worker.exe','xl_core.dll','flutter_windows.dll','libmpv-2.dll',
+        'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll'
+    foreach ($name in $binaries) {
+        $file = Join-Path $Directory $name
+        if (!(Test-Path $file -PathType Leaf)) { throw "Missing binary $name" }
+        $inputFile = [IO.BinaryReader]::new([IO.File]::OpenRead($file))
+        try {
+            if ($inputFile.ReadUInt16() -ne 0x5a4d) { throw "Invalid PE $name" }
+            $inputFile.BaseStream.Position = 0x3c
+            $inputFile.BaseStream.Position = $inputFile.ReadUInt32()
+            if ($inputFile.ReadUInt32() -ne 0x4550 -or $inputFile.ReadUInt16() -ne 0x8664) {
+                throw "$name is not Windows x64"
+            }
+        } finally { $inputFile.Dispose() }
+    }
+    foreach ($asset in 'data/app.so','data/icudtl.dat','data/flutter_assets/assets/plugins/sense.xlplugin',
+             'data/flutter_assets/assets/skills/xl-music-portrait/SKILL.md',
+             'data/flutter_assets/assets/pinyin.tsv.gz','data/flutter_assets/assets/jyutping.tsv.gz') {
+        if ((Get-Item (Join-Path $Directory $asset)).Length -eq 0) { throw "Empty asset $asset" }
+    }
+}
+
+function Test-PackedPlayer([string]$Directory) {
+    $exe = Join-Path $Directory 'xl_music.exe'
+    $process = Start-Process -FilePath $exe -ArgumentList '--verify-package' -WorkingDirectory $env:TEMP -PassThru
+    if (!$process.WaitForExit(100000)) {
+        $process.Kill($true)
+        throw 'Timed out starting the packaged player'
+    }
+    if ($process.ExitCode -ne 0) {
+        $checks = @{21='native channel';22='Rust library import';23='audio features, artwork and SQLite';
+            24='XL Sense worker';25='Windows credential storage';26='libmpv playback and seek';
+            27='queue restoration';28='Flutter workspace';29='temporary directory cleanup'}
+        $what = $checks[$process.ExitCode]
+        throw "Packaged player failed ($($process.ExitCode)) $what"
+    }
+    Write-Host 'Release app launched. Rust import, audio, artwork, worker, credentials, silent playback, restoration and UI passed.'
+}
+
+$before = $env:XL_TEST_BUNDLE_DIR
+Push-Location $app
+try {
+    if ($Stage -in 'All','Build') {
+        Invoke-Checked flutter @('pub','get','--enforce-lockfile')
+        Invoke-Checked flutter @('build','windows','--release','--no-pub')
+        # Stage only app files. Do not ship developer symbols or any previous ZIP.
+        $stageRoot = Join-Path ([IO.Path]::GetTempPath()) ('xl-stage-' + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $stageRoot | Out-Null
+        try {
+            Copy-Item (Join-Path $bundle 'data') -Destination $stageRoot -Recurse
+            Copy-Item (Join-Path $bundle '*.dll') -Destination $stageRoot
+            foreach ($exe in 'xl_music.exe','xl-source-worker.exe') {
+                Copy-Item (Join-Path $bundle $exe) -Destination $stageRoot
+            }
+            Copy-AppRuntime $stageRoot
+            Copy-Item (Join-Path $root 'LICENSE'),(Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $stageRoot
+            Assert-Bundle $stageRoot
+            New-Item -ItemType Directory -Path $dist -Force | Out-Null
+            $candidate = "$zip.$([guid]::NewGuid()).tmp"
+            [IO.Compression.ZipFile]::CreateFromDirectory($stageRoot, $candidate)
+            Move-Item -LiteralPath $candidate -Destination $zip -Force
+        } finally { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
+        Get-FileHash $zip -Algorithm SHA256 | Format-List
+    }
+    if ($Stage -in 'All','Verify','Test') {
+        $unpacked = Join-Path ([IO.Path]::GetTempPath()) ('XLMusic 发行验证 ' + [guid]::NewGuid())
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip,$unpacked)
+        try {
+            Assert-Bundle $unpacked
+            $env:XL_TEST_BUNDLE_DIR = $unpacked
+            if ($Stage -in 'All','Verify') {
+                Test-PackedPlayer $unpacked
+                Push-Location (Join-Path $root 'packages/core_bridge')
+                try { Invoke-Checked dart @('test','--reporter','expanded') } finally { Pop-Location }
+                Push-Location (Join-Path $root 'packages/lyrics')
+                try { Invoke-Checked dart @('test','--reporter','expanded') } finally { Pop-Location }
+            }
+            if ($Stage -in 'All','Test') {
+                Invoke-Checked flutter @('test','--no-pub','--reporter','expanded','--concurrency=2','test','tool/layout_test.dart')
+            }
+        } finally { Remove-Item -LiteralPath $unpacked -Recurse -Force }
+    }
+} finally {
+    Pop-Location
+    $env:XL_TEST_BUNDLE_DIR = $before
+}

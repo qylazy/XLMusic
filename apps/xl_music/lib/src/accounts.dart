@@ -167,6 +167,7 @@ final class AccountController extends ChangeNotifier {
   };
   Future<void>? _loading;
   Future<void>? _qrStartup;
+  bool _qrStarted = false;
   StreamSubscription<(AccountPlatform, bool)>? _websiteEventsSubscription;
   AccountPlatform? _websitePlatform;
   AccountWebSnapshot? _websiteSnapshot;
@@ -225,11 +226,29 @@ final class AccountController extends ChangeNotifier {
       return;
     }
     await (_qrStartup ??= Future<void>.microtask(_startQrSessions));
+    await _joinQrRestores(
+      _qrProviders.keys.where((p) => names.contains(p.name)),
+    );
+  }
+
+  /// Wait only for account verification already started by the app. Opening
+  /// Sense must never start sign-in, wait for a QR scan or wake desktop players.
+  Future<void>? get pendingCatalogRestore {
+    final startup = _qrStartup;
+    if (!_qrStarted && startup != null) {
+      return startup.then((_) => _joinQrRestores(_qrProviders.keys));
+    }
+    if (!_qrProviders.keys.any((p) => _slots[p]!.qrRestore != null)) {
+      return null;
+    }
+    return _joinQrRestores(_qrProviders.keys);
+  }
+
+  Future<void> _joinQrRestores(Iterable<AccountPlatform> platforms) async {
     await Future.wait([
-      for (final platform in _qrProviders.keys)
-        if (names.contains(platform.name))
-          if (_slots[platform]!.qrRestore case final restoring?)
-            restoring.catchError((Object _) {}),
+      for (final platform in platforms)
+        if (_slots[platform]!.qrRestore case final restoring?)
+          restoring.catchError((Object _) {}),
     ]);
   }
 
@@ -249,6 +268,7 @@ final class AccountController extends ChangeNotifier {
     for (final platform in _qrProviders.keys) {
       _restoreQrInBackground(platform, _slots[platform]!);
     }
+    _qrStarted = true;
   }
 
   Future<void> _loadDesktop() async {

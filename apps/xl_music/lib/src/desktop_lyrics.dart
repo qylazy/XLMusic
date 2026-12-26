@@ -382,6 +382,7 @@ final class DesktopLyricsController extends ChangeNotifier {
     final track = _deck.current;
     final lines = _lyrics.lines;
     final display = _lyrics.display;
+    final readingRevision = _lyrics.readingRevision;
     final offset = _lyrics.offsetMs;
     final duration =
         (_deck.duration.inMilliseconds > 0
@@ -398,11 +399,12 @@ final class DesktopLyricsController extends ChangeNotifier {
     final style = _appearance;
     // Read only already decoded-by-XL artwork sources. Never send a URL or path.
     final artwork = style?.island == true && track != null
-        ? switch (track) {
-            TransientTrack(:final coverPlatform?, :final coverUrl?) =>
-              CloudPlaylistArt.cachedArtwork(coverPlatform, coverUrl),
-            _ => TrackArt.peekCached(track.path),
-          }
+        ? (_deck is NativeDeck ? _deck.mediaSession?.thumbnail : null) ??
+              switch (track) {
+                TransientTrack(:final coverPlatform?, :final coverUrl?) =>
+                  CloudPlaylistArt.cachedArtwork(coverPlatform, coverUrl),
+                _ => TrackArt.peekCached(track.path),
+              }
         : null;
     final changed =
         !identical(artwork, session.artwork) ||
@@ -413,6 +415,7 @@ final class DesktopLyricsController extends ChangeNotifier {
             (!identical(lines, session.lines) ||
                 duration != session.duration ||
                 display != session.display ||
+                readingRevision != session.readingRevision ||
                 offset != session.offset));
 
     Map<String, Object?> fields;
@@ -470,6 +473,7 @@ final class DesktopLyricsController extends ChangeNotifier {
         ..track = track
         ..lines = lines
         ..display = display
+        ..readingRevision = readingRevision
         ..duration = duration
         ..offset = offset
         ..position = position
@@ -547,6 +551,7 @@ final class _Session {
   LibraryTrack? track;
   List<LyricLine>? lines;
   LyricsDisplay? display;
+  int? readingRevision;
   int duration = 0;
   int position = 0;
   int offset = 0;

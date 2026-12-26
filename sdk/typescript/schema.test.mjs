@@ -19,7 +19,7 @@ const sample = name => JSON.parse(readFileSync(join(examples, name)))
 const studio = sample('studio.xlplugin')
 const classifier = sample('classifier.xlplugin')
 const classifyEntry = classifier.manifest.contributes[0]
-const sense = JSON.parse(readFileSync(new URL('../../apps/xl_music/assets/plugins/sense.xlplugin', import.meta.url)))
+const sense = JSON.parse(JSON.parse(readFileSync(new URL('../../apps/xl_music/assets/plugins/sense.xlplugin', import.meta.url))).payload)
 const rankEntry = sense.manifest.contributes[0]
 const strings = sample('strings.xlplugin')
 const v1 = sample('bach.xlplugin')

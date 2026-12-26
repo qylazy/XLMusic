@@ -71,6 +71,7 @@ void main() {
       await journal.reviewAxis(
         const TasteAxis('voice', '喜欢低沉人声', trust: AxisTrust.rejected),
       );
+      expect(journal.currentSummary, isEmpty);
       await journal.confirm(
         [],
         portrait: '第二次',
@@ -120,6 +121,12 @@ void main() {
       ];
       final corpus = PortraitCorpus(rows);
       expect(corpus.analyze(data).single.trust, AxisTrust.supported);
+      rows['R2']!['tags'] = ['摇滚'];
+      expect(corpus.analyze(data).single.trust, AxisTrust.tentative);
+      rows['R2']!['tags'] = ['爵士'];
+      rows['R2']!['trackOnly'] = true;
+      expect(corpus.analyze(data, includeLocal: false), isEmpty);
+      rows['R2']!.remove('trackOnly');
       rows['R4'] = {
         'skips': 3,
         'tags': ['爵士'],

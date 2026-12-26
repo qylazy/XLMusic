@@ -69,7 +69,7 @@
 
 ## 回归入口与已验证范围
 
-- `./scripts/xl mac-check` 汇总 Mac 离线专项。使用官网页面样本和本机 loopback、假钥匙串、无声队列，以及真实 Swift 接收器和原生面板的离屏测试。存在专项文件时也运行 AudioToolbox 自动生成的 CAF 样本与大曲库性能测试。裸 E-AC-3 样本可在应用目录另用 `dart tool/mac_audio_fallback_test.dart <样本目录>` 复查，该目录应包含脚本所需的 `compat.caf` 和 `compat.eac3`。测试无需用户授予应用权限，不启动 XLMusic 或现有歌词桌面。 [模块边界](architecture.md) · [离屏性能记录](mac-performance.md)
+- `./scripts/xl mac-check` 汇总 Mac 离线专项。使用官网页面样本和本机 loopback、假钥匙串、无声队列，以及真实 Swift 接收器和原生面板的离屏测试。还会验证本机声音分析、[音乐记忆回放和每日推荐来源](sense-verification.md)，并对模拟曲库进行计时。保留 AudioToolbox 自动生成的 CAF 样本与离屏界面性能测试。裸 E-AC-3 样本可在应用目录另用 `dart tool/mac_audio_fallback_test.dart <样本目录>` 复查，该目录应包含脚本所需的 `compat.caf` 和 `compat.eac3`。测试无需用户授予应用权限，不启动 XLMusic 或现有歌词桌面。 [模块边界](architecture.md) · [离屏性能记录](mac-performance.md)
 - 0.3.1+8 的本机记录包含 648 项 Flutter 应用测试通过、通用 DMG 验包及 0.3.0+7 覆盖安装与备份核验。 [历史版本与本机记录](macos-release.md#历史版本)
 - 0.3.0+7 的更新专项 5 项通过。在 `apps/xl_music` 运行 `flutter test --no-pub -j1 test/updates_test.dart` 可复查。
 - 0.2.4+6 的更新专项 5 项已通过，覆盖应用清单与更新模块版本、未配置时无请求，以及更新清单的跳转和响应校验。该版的手机 QQ 回归重点是非授权附加信息、固定 HTTPS 目标、单次 `state` 绑定及分类脱敏提示。 [旧版截图与回调范围](account-sessions.md#qq-音乐的互联授权回调)

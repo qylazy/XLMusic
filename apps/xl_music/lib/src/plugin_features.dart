@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_language.dart';
+
 import 'accounts/models.dart';
 import 'design.dart';
 import 'playback_popover.dart';
@@ -137,7 +139,7 @@ class TrackOptions extends StatelessWidget {
   @override
   Widget build(BuildContext context) => PlaybackPopover(
     key: const ValueKey('song-options'),
-    label: '歌曲选项',
+    label: tr(context, '歌曲选项', 'Track options'),
     icon: Icons.more_horiz_rounded,
     size: size,
     width: menu.any((option) => option.label.length > 8) ? 284 : 174,

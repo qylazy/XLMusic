@@ -10,6 +10,7 @@ import 'storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
+import '../desktop_platform.dart';
 import '../accounts.dart';
 import '../ai/ai_connections.dart';
 import '../app_language.dart';
@@ -18,6 +19,7 @@ import '../diagnostic_log.dart';
 import '../cloud_playback.dart';
 import '../collection_store.dart';
 import '../playback.dart';
+import '../local_taste.dart';
 import '../plugin_registry.dart';
 import '../unified_music.dart';
 import 'book.dart';
@@ -25,10 +27,13 @@ import 'profile.dart';
 import 'portrait_axes.dart';
 import 'budget.dart';
 import 'catalog.dart';
+import 'daily_sources.dart';
 import 'digest.dart';
+import 'evidence.dart';
 import 'memory.dart';
 import 'journal.dart';
 import 'models.dart';
+import 'question_rules.dart';
 import 'recommend.dart';
 import 'tags.dart';
 
@@ -36,6 +41,7 @@ part 'daily.dart';
 part 'portrait_analysis.dart';
 part 'listening.dart';
 part 'interactions.dart';
+part 'learning_questions.dart';
 part 'manual_mix.dart';
 part 'editor.dart';
 part 'activity.dart';
@@ -50,13 +56,18 @@ class _Plan {
     this.intent,
     this.rules,
     this.exclude,
+    this.excludedWorks,
     this.anchor,
     this.seed,
     this.english,
-    this.votes, [
+    this.votes,
+    this.platformDays,
+    this.dailyDiscovery, [
     this.editorPicks,
   ]);
   final Map<String, int> votes;
+  final Map<String, int> platformDays;
+  final bool dailyDiscovery;
   final Set<String>? editorPicks;
   final List<SenseSong> songs;
   final List<SenseEvent> events;
@@ -64,6 +75,7 @@ class _Plan {
   final SenseIntent intent;
   final List<SenseIntent> rules;
   final Set<String> exclude;
+  final Set<String> excludedWorks;
   final String? anchor;
   final int seed;
   final bool english;
@@ -88,11 +100,29 @@ class SenseRun {
   late SenseRankStats stats;
   List<({SensePick pick, String title, String artist, int rank})> order =
       const [];
+
+  // The editor and the plugin each return their own ordering. Preserve that
+  // order within each tier, but never let either silently undo “less often”.
+  List<SenseResult> respectChoices(List<SenseResult> items) {
+    final lowered = {
+      for (final e in order)
+        if (e.pick.demoted) e.pick.id,
+    };
+    if (lowered.isEmpty) return items;
+    return [
+      for (final item in items)
+        if (!lowered.contains(item.id)) item,
+      for (final item in items)
+        if (lowered.contains(item.id)) item,
+    ];
+  }
 }
 
 ({List<SensePick> picks, SenseRankStats stats}) _score(_Plan p) {
   final stats = SenseRankStats();
   final picks = recommendSense(
+    dailyDiscovery: p.dailyDiscovery,
+    platformDays: p.platformDays,
     editorPicks: p.editorPicks,
     stats: stats,
     songs: p.songs,
@@ -102,6 +132,7 @@ class SenseRun {
     intent: p.intent,
     rules: p.rules,
     excludedIds: p.exclude,
+    excludedWorks: p.excludedWorks,
     anchorId: p.anchor,
     limit: 64,
     seed: p.seed,
@@ -151,7 +182,17 @@ class SenseController extends ChangeNotifier {
       book = SenseBook(root),
       budget = SenseBudget(root),
       tags = SenseTags(root) {
-    _owners = _catalog().owners;
+    store.audio?.readTaste = _localTaste;
+    store.audio?.tasteChanges = Listenable.merge([
+      this,
+      store,
+      memory,
+      journal,
+      tags,
+      book,
+    ]);
+    _owners = _sourceOwners();
+    memory.trackOnly = (id) => _isolatedSongs.contains(id);
     memory.setAvailable(plugins.firstRecommender != null);
     memory.addListener(_checkPrivacy);
     store.addListener(_checkPrivacy);
@@ -189,13 +230,17 @@ class SenseController extends ChangeNotifier {
   Deck get deck => player.deck;
   late final StreamSubscription<PlaybackEnd> _end;
   late Map<CloudSource, String> _owners;
+  int sourceRevision = 0;
   bool ready = false, _disposed = false;
   String? notice, radioHint;
   String? savedName;
   List<String> missing = const [];
 
   String get missingSummary {
-    final names = missing.map((s) => s.trim()).where((s) => s.isNotEmpty).toSet();
+    final names = missing
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet();
     final count = missing.length;
     final message = showingDaily
         ? (english
@@ -221,8 +266,33 @@ class SenseController extends ChangeNotifier {
     ..reuse(_radioMatches);
   int _seed = 0, _skips = 0;
   int _epoch = 0;
-  (int, int?) get _privacy => (memory.resetCount, store.historyGeneration);
-  late (int, int?) _lastPrivacy;
+  (int, int?, bool, bool) get _privacy => (
+    memory.resetCount,
+    store.historyGeneration,
+    learning,
+    memory.platformLearning,
+  );
+  late (int, int?, bool, bool) _lastPrivacy;
+  List<LibraryTrack>? _indexedTracks;
+  Map<String, LibraryTrack>? _trackIndex;
+  Map<String, LibraryTrack> get _localTracks => _trackIndex ??= {
+    for (final track in store.allTracks) ?senseTrackId(track): track,
+  };
+  Timer? _rollover;
+  void _scheduleRollover() {
+    _rollover?.cancel();
+    if (journal.directory == null) return;
+    final now = DateTime.now();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _rollover = Timer(next.difference(now), () {
+      if (_disposed) return;
+      memory.expire();
+      _scheduleJournal();
+      _scheduleRollover();
+      _emit();
+    });
+  }
+
   Map<String, MusicRow> _matches = const {}, _radioMatches = const {};
   Set<String> _removed = const {}, _radioRemoved = const {};
   RankPlugin? _active;
@@ -256,14 +326,23 @@ class SenseController extends ChangeNotifier {
     _active?.active,
     _disposed,
     Object.hashAllUnordered(
-      _catalog().owners.entries.map((e) => Object.hash(e.key, e.value)),
+      _sourceOwners().entries.map((e) => Object.hash(e.key, e.value)),
     ),
     Object.hashAll(book.rules.map(describeIntent)),
     journal.portrait,
     journal.portraitInputs,
   );
+  // Auto-picking may finish after the user has edited or withdrawn an
+  // answer. Unlike a portrait draft it has no confirmation step.
+  Object get _mixGuard => (portraitGuard, Object.hashAll(interactions.current));
   bool get learning => memory.sampling;
+  bool? localOnly;
   bool get connected => _owners.isNotEmpty;
+  bool get canSearchPlatforms => cloud.catalog.searchSources.any(
+    (source) =>
+        _owners.containsKey(source) &&
+        cloud.catalog.supportsSearch(source, artists: false),
+  );
   bool get hasModel => ai != null && ai!.state(ai!.selected).configured;
   bool get canRemember =>
       intent.excludeLive ||
@@ -277,7 +356,10 @@ class SenseController extends ChangeNotifier {
   bool _appending = false;
   bool get canExtend =>
       deck.current != null && deck.mode == PlayMode.sequential;
-  SenseCatalog _catalog() => SenseCatalog(store, cloud, player, tags);
+  SenseCatalog _catalog() =>
+      SenseCatalog(store, cloud, player, tags, trackOnly: _isolatedSongs);
+  Map<CloudSource, String> _sourceOwners() =>
+      SenseCatalog(store, cloud, player, tags).owners;
   void _emit() {
     if (!_disposed) notifyListeners();
   }
@@ -297,23 +379,15 @@ class SenseController extends ChangeNotifier {
       ]);
       if (_disposed) return;
       _lastPrivacy = _privacy;
-      _latest = memory.events.lastOrNull;
+      _indexedTracks = store.allTracks;
       ready = true;
       memory.onCleared = _writeJournal;
-      memory.addListener(_checkEvents);
+      memory.onRecorded = _checkEvents;
+      journal.onEdit = _scheduleJournal;
       book.addListener(_scheduleJournal);
       tags.addListener(_scheduleJournal);
-      cloud.onFavoriteChanged = (source, item, liked) {
-        final account = player.historyAccount(source);
-        if (account != null) {
-          memory.platformFavorite(
-            senseCloudId(CloudMusicRow(source, item), account),
-            item.subtitle,
-            liked,
-            title: item.name,
-          );
-        }
-      };
+      _bindFavorites();
+      _scheduleRollover();
       await _writeJournal();
     } catch (_) {
       notice = '读取音乐记忆失败，请检查本机存储。';
@@ -323,30 +397,47 @@ class SenseController extends ChangeNotifier {
 
   Object? _trendKey;
   List<ListeningTrend> _trends = const [];
+  List<ListeningTrend> _deliberateTrends = const [];
   List<({DateTime time, String artist, String reason})> _changes = const [];
   TasteNote? _sessionNote;
   bool _answered = false;
   final LearningLog interactions;
-  final _recentSongs = <SenseSong>[];
   LearningPrompt? _pendingQuestion;
   AccountOperation? _followUp;
-  int _skipCount = 0, _turn = 0, _playsSinceQuestion = 0;
+  int _skipCount = 0, _playsSinceQuestion = 0;
   bool _deferred = false, _snoozed = false;
   final pulse = ValueNotifier<ListeningTrend?>(null);
   DateTime? _lastPulse;
   bool _scheduled = false;
-  SenseEvent? _latest;
-  void _checkEvents() {
-    final last = memory.events.lastOrNull;
-    if (identical(last, _latest)) return;
-    _latest = last;
-    if (last != null) _observeLearning(last);
+  // A fresh callback on each privacy change invalidates outstanding writes
+  // captured by CloudLibrary and the local platform bookmark store.
+  void _bindFavorites() {
+    final before = _privacy;
+    cloud.onFavoriteChanged = store.onBookmarkChanged = !learning
+        ? null
+        : (source, item, liked) {
+            if (!learning || before != _privacy) return;
+            final account = player.historyAccount(source);
+            if (account != null) {
+              memory.platformFavorite(
+                senseCloudId(CloudMusicRow(source, item), account),
+                item.subtitle,
+                liked,
+                title: item.name,
+                owner: account,
+              );
+            }
+          };
+  }
+
+  void _checkEvents(SenseEvent last) {
+    _observeLearning(last);
     if (learning &&
-        last != null &&
-        (last.reason == 'completed' || last.reason == 'listen') &&
+        last.isPlay &&
+        last.direct &&
         (_lastPulse == null ||
             last.time.difference(_lastPulse!).inMinutes >= 30)) {
-      final trend = trends
+      final trend = _intentional
           .where(
             (a) =>
                 a.last == last.time &&
@@ -364,8 +455,8 @@ class SenseController extends ChangeNotifier {
         pulse.value = trend;
       }
     }
-    if (last != null &&
-        (memory.platformLearning || last.id.startsWith('local:'))) {
+    if (last.id.startsWith('local:') ||
+        (memory.platformLearning && (last.direct || !last.isPlay))) {
       _scheduleJournal();
     }
   }
@@ -393,38 +484,48 @@ class SenseController extends ChangeNotifier {
         .toList();
     final ids = events.map((e) => e.id).toSet();
     final songs = <SenseSong>[];
-    if (ids.isNotEmpty) {
-      for (final track in store.allTracks) {
-        final id = senseTrackId(track);
-        if (id == null || !ids.contains(id)) continue;
-        final labels = tags.labels(track);
-        songs.add(
-          SenseSong(
-            id: id,
-            title: track.title,
-            artist: track.artist,
-            tags: labels.isNotEmpty
-                ? labels
-                : senseMetadataTags(track.title, track.album),
-          ),
-        );
-      }
+    final isolated = _isolatedSongs;
+    for (final id in ids) {
+      final track = _localTracks[id];
+      if (track == null) continue;
+      songs.add(
+        SenseSong(
+          id: id,
+          title: track.title,
+          artist: track.artist,
+          durationMs: track.durationMs,
+          // Title and album guesses may help search but cannot validate a habit.
+          tags: tags.labels(track),
+          trackOnly: isolated.contains(id),
+        ),
+      );
     }
     return journal.refresh(
       songs,
       events,
       book.rules.map((i) => describeIntent(i)).toList(),
-      totals: memory.totals,
+      totals: memory.preferenceTotals(isolated),
     );
   }
 
   void _checkPrivacy() {
-    if (!ready || _lastPrivacy == _privacy) return;
+    if (!ready) return;
+    if (!identical(_indexedTracks, store.allTracks)) {
+      _indexedTracks = store.allTracks;
+      _trackIndex = null;
+      _clearPortraitSession();
+      _scheduleJournal();
+    }
+    if (_lastPrivacy == _privacy) return;
+    _bindFavorites();
     _forgetTrends();
     _clearPortraitSession();
     final old = _lastPrivacy;
     _lastPrivacy = _privacy;
-    if (old.$1 != _lastPrivacy.$1 || old.$2 != null) {
+    if (old.$1 != _lastPrivacy.$1 ||
+        old.$2 != null && old.$2 != _lastPrivacy.$2 ||
+        old.$3 && !learning ||
+        old.$4 && !memory.platformLearning) {
       interactions.clearPrompts();
       daily.invalidate();
       _resetPreview();
@@ -455,11 +556,14 @@ class SenseController extends ChangeNotifier {
   void _onSources() {
     if (_disposed) return;
     memory.setAvailable(plugins.firstRecommender != null);
-    final next = _catalog().owners;
+    final next = _sourceOwners();
     final switched = !mapEquals(next, _owners);
     if (switched) {
-      if (_owners.keys.any((s) => _owners[s] != next[s])) memory.purgeCloud();
+      if (_owners.keys.any((s) => _owners[s] != next[s])) {
+        memory.purgeCloud(keepAccounts: next.values.toSet());
+      }
       _owners = next;
+      sourceRevision++;
     }
     if (switched || _active?.active == false) {
       _forgetTrends();
@@ -484,32 +588,61 @@ class SenseController extends ChangeNotifier {
     _emit();
   }
 
-  List<TasteNote> _activeNotes(SenseIntent target) =>
-      [
-            ...journal.entries,
-            ..._answerNotes,
-            if (_sessionNote case final note?
-                when learning && !journal.entries.any((n) => n.id == note.id))
-              note,
-          ]
-          .where(
-            (n) =>
-                (learning || n.locked || n.until != null) &&
-                (n.scene.isEmpty ||
-                    n.scene == target.scene ||
-                    n.scene == sensePeriod(DateTime.now())),
-          )
-          .toList();
+  LocalTaste _localTaste() => LocalTaste(
+    tracks: store.allTracks,
+    labels: tags.labels,
+    favorites: {for (final song in store.favorites) song.path},
+    votes: _songVotes,
+    trackOnly: _isolatedSongs,
+    learning: learning,
+    events: learning ? memory.events : const [],
+    notes: _allNotes,
+    rules: book.rules,
+    now: DateTime.now(),
+  );
 
-  Future<TasteDigest> _digest(List<SenseSong> songs, SenseIntent intent) =>
-      summarizeTaste(
-        songs,
-        learning ? memory.events : const [],
-        intent,
-        rules: book.rules,
-        expanded: budget.limit == SenseBudget.unlimited,
-        notes: _activeNotes(intent),
-      );
+  List<TasteNote> get _allNotes {
+    final saved = journal.entries;
+    return [
+      if (_sessionNote case final note? when learning) note,
+      ..._answerNotes,
+      // Manual locks are authoritative even if a previous conversation
+      // contains a contradictory signal for the same subject.
+      for (final n in saved)
+        if (learning || n.locked || n.until != null) n,
+    ];
+  }
+
+  List<TasteNote> _activeNotes(SenseIntent target) =>
+      effectiveTasteNotes(_allNotes, DateTime.now(), target.scene);
+
+  Future<TasteDigest> _digest(List<SenseSong> songs, SenseIntent intent) async {
+    final notes = _activeNotes(intent);
+    final days = _availablePlatformDays(songs, intent, notes);
+    final digest = await summarizeTaste(
+      songs,
+      learning ? memory.events : const [],
+      intent,
+      rules: book.rules,
+      expanded: budget.limit == SenseBudget.unlimited,
+      notes: notes,
+    );
+    // Exact credits already present in the recent examples are stronger.
+    // Never add aggregate days to play counts or to long-term preferences.
+    final covered = digest.recent
+        .map((e) => e.artist.trim().toLowerCase())
+        .toSet();
+    final hints = [
+      for (final e in days.entries)
+        if (!covered.contains(e.key.toLowerCase())) '${e.key} · ${e.value}天',
+    ];
+    if (hints.isNotEmpty) {
+      digest.profile['近7天平台主动点播歌手（天数，仅作短期参考）'] = hints
+          .take(budget.limit == SenseBudget.unlimited ? 16 : 5)
+          .toList();
+    }
+    return digest;
+  }
 
   Future<List<SenseResult>> _rank(
     SenseCatalog c,
@@ -520,23 +653,37 @@ class SenseController extends ChangeNotifier {
     SenseRun? run,
     int? searchGoal,
     Set<String>? editorPicks,
+    bool dailyDiscovery = false,
     int limit = 20,
   }) async {
     op.check();
     final anchor = deck.current;
     final seed = ++_seed;
+    // A just-played platform song may no longer be in the loaded catalog.
+    // Preserve the work-level exclusion for other providers and covers.
+    final excludedWorks = {
+      if (learning && exclude.isNotEmpty)
+        for (final e in memory.events)
+          if (exclude.contains(e.id) && !c.rows.containsKey(e.id))
+            if (memory.songFor(e) case final song?) song.title,
+    };
     Future<({List<SensePick> picks, SenseRankStats stats})> scorePage() async {
+      final songs = c.songs(forRecommendation: true);
+      final notes = _activeNotes(target);
       final plan = _Plan(
-        c.songs(forRecommendation: true),
+        songs,
         learning ? memory.events : const [],
-        _activeNotes(target),
+        notes,
         target,
         book.rules,
         exclude,
+        excludedWorks,
         anchor == null ? null : senseTrackId(anchor),
         seed,
         english,
         _songVotes,
+        _availablePlatformDays(songs, target, notes),
+        dailyDiscovery,
         editorPicks,
       );
       final result = plan.songs.length > 500 || plan.events.length > 500
@@ -570,7 +717,7 @@ class SenseController extends ChangeNotifier {
     }
     if (picks.isEmpty) return const [];
     final artists = <String, int>{};
-    final order = await plugin.rank(op, [
+    final proposed = await plugin.rank(op, [
       for (final p in picks)
         {
           'artist': artists.putIfAbsent(
@@ -586,6 +733,12 @@ class SenseController extends ChangeNotifier {
         },
     ]);
     op.check();
+    final order = [
+      for (final i in proposed)
+        if (!picks[i].demoted) i,
+      for (final i in proposed)
+        if (picks[i].demoted) i,
+    ];
     if (run != null) {
       for (final i in order.take(limit)) {
         final pick = picks[i];
@@ -632,18 +785,31 @@ class SenseController extends ChangeNotifier {
     previewRun = null;
     final anchor = deck.current;
     final shortcut = template?.mode == SenseMode.similar;
-    final expected = (useAi || shortcut) && hasModel ? senseTarget(ai!) : null;
+    final discover =
+        template?.mode == SenseMode.discover &&
+        search != null &&
+        canSearchPlatforms;
+    final expected = (useAi || shortcut || discover) && hasModel
+        ? senseTarget(ai!)
+        : null;
     var tokens = 0, estimated = false;
     final wantsModel = useAi && template == null && text.trim().isNotEmpty;
     final editor =
-        (wantsModel || shortcut) && mixTarget != null && Platform.isMacOS;
+        (wantsModel || shortcut || discover) &&
+        mixTarget != null &&
+        hasDesktopWorkspace;
     if (editor) {
       activity = SenseActivity(
         shortcut
             ? (english ? 'Similar to the current song' : '和当前歌曲相似')
+            : discover
+            ? (english
+                  ? 'Discover new songs based on my music memory'
+                  : '根据我的音乐记忆，发现没听过的歌')
             : text.trim(),
         english,
         similarShortcut: shortcut,
+        discoverShortcut: discover,
       );
       activity!.step(
         refresh
@@ -665,6 +831,18 @@ class SenseController extends ChangeNotifier {
     final notes = <String>[];
     _emit();
     try {
+      // Restoring a signed-in service can finish after the library is ready.
+      // Do not replace a saved mix or spend tokens on a temporary local-only
+      // snapshot. A source change cancels this run and _startOnce picks up
+      // the new account revision.
+      if (automatic && canDaily && daily.platformDiscovery) {
+        final restoring = cloud.accounts.pendingCatalogRestore;
+        if (restoring != null) {
+          flow.step(english ? 'Restoring music accounts' : '正在恢复音乐平台连接');
+          await op.wait(restoring);
+          op.check();
+        }
+      }
       final c = _catalog();
       if (automatic && canDaily && !retryDaily && _hasToday) {
         c.snapshot();
@@ -688,14 +866,14 @@ class SenseController extends ChangeNotifier {
       }
       if (automatic && canDaily && daily.platformDiscovery && connected) {
         flow.step(english ? 'Loading platform recommendations' : '读取平台推荐');
-        await c.loadDailySources(op);
+        await c.loadDailySources(op, force: retryDaily);
       }
       if (refresh) {
         if (!editor) flow.step(english ? 'Loading playlists' : '读取平台歌单');
         await c.refresh(
           op,
           fullLibrary:
-              Platform.isMacOS && budget.limit == SenseBudget.unlimited,
+              hasDesktopWorkspace && budget.limit == SenseBudget.unlimited,
         );
       }
       op.check();
@@ -737,7 +915,7 @@ class SenseController extends ChangeNotifier {
       List<SenseResult>? curated;
       if (editor) {
         final result = await _editorMix(
-          shortcut ? activity!.request : text,
+          shortcut || discover ? activity!.request : text,
           next,
           c,
           plugin,
@@ -895,13 +1073,13 @@ class SenseController extends ChangeNotifier {
       }
       op.check();
       final manual = !automatic && !editor && !wantsModel && mixTarget != null;
-      final guard = manual ? portraitGuard : null;
+      final guard = manual ? _mixGuard : null;
       final excluded = <String>{
         if (remix) ..._removed,
         if (remix && editor) ...results.map((s) => s.id),
         if (automatic || next.mode == SenseMode.discover) ...c.favorites,
         if (automatic || next.mode == SenseMode.discover) ...c.recent,
-        if (automatic && learning)
+        if ((automatic || next.mode == SenseMode.discover) && learning)
           ...memory.events
               .where(
                 (e) =>
@@ -920,8 +1098,9 @@ class SenseController extends ChangeNotifier {
             op,
             next,
             run: run,
+            dailyDiscovery: auto && daily.platformDiscovery && connected,
             exclude: excluded,
-            searchGoal: Platform.isMacOS && search != null
+            searchGoal: hasDesktopWorkspace && search != null
                 ? (limit < 20 ? limit : PlatformCatalog.songBatchSize)
                 : null,
             limit: auto || manual ? 64 : limit.clamp(1, 64),
@@ -961,7 +1140,15 @@ class SenseController extends ChangeNotifier {
       }
       if (auto && canDaily) {
         try {
-          picks = await _mixToday(c, picks, op, run, retry: retryDaily);
+          picks = await _mixToday(
+            c,
+            picks,
+            op,
+            run,
+            plugin,
+            excluded,
+            retry: retryDaily,
+          );
           op.check();
           run.personalizedDaily = daily.personalized;
           showingDaily = true;
@@ -1023,8 +1210,9 @@ class SenseController extends ChangeNotifier {
       generated = true;
       savedName = null;
       missing = const [];
-      if (!editor &&
-          Platform.isMacOS &&
+      if (!automatic &&
+          !editor &&
+          hasDesktopWorkspace &&
           c.searchTerms.isNotEmpty &&
           picks.isNotEmpty &&
           picks.length < limit.clamp(1, 64)) {
@@ -1034,7 +1222,12 @@ class SenseController extends ChangeNotifier {
               : '平台返回 ${c.returned} 条结果，合并已有曲库并筛选去重后，找到 ${picks.length} 首符合条件的歌',
         );
       }
-      if (c.failures > 0) notes.add('部分平台未能返回结果');
+      if (c.failures > 0 &&
+          (!showingDaily ||
+              picks.any((r) => r.row is CloudMusicRow) ||
+              c.failures > c.dailyFailures)) {
+        notes.add(english ? 'Some platform requests failed.' : '部分平台未能返回结果');
+      }
       if (editor && fallback && picks.isNotEmpty) {
         notes.add(english ? 'Showing local picks' : '已改用本地选歌');
       }
@@ -1044,13 +1237,13 @@ class SenseController extends ChangeNotifier {
               ? 'No verified matches by other artists. Try connecting a catalog.'
               : '没有找到可核实的其他歌手的相似作品，可尝试连接更多曲库。',
         );
-      } else if (automatic && picks.isEmpty) {
+      } else if (automatic && picks.isEmpty && !dailyFailed) {
         notes.add(
           english
               ? 'No unheard tracks outside your favorites are available.'
               : '已排除收藏和收听记录，当前没有可推荐的新作品。',
         );
-      } else if (picks.isEmpty && !editor) {
+      } else if (picks.isEmpty && !editor && !dailyFailed) {
         notes.add(switch (next.mode) {
           SenseMode.resume => '找不到对应的听歌记录，请开启学习后积累收听记录',
           SenseMode.similar when deck.current == null => '请先播放一首歌',
@@ -1158,9 +1351,10 @@ class SenseController extends ChangeNotifier {
     );
   }
 
-  Future<void> play({int index = 0, bool continuous = false}) async {
+  Future<void> play({int? index, bool continuous = false}) async {
     final list = results;
-    if (index < 0 || index >= list.length || busy) return;
+    final start = index ?? 0;
+    if (start < 0 || start >= list.length || busy) return;
     if (!_valid(list)) throw StateError('曲库或平台已变更，请重新生成');
     stopRadio();
     _receipt = null;
@@ -1171,16 +1365,17 @@ class SenseController extends ChangeNotifier {
       await deck.setMode(PlayMode.sequential);
     }
     if (epoch != _epoch || !_valid(list)) return;
-    memory.setSession(
-      scene: plan.scene,
-      recommended: list.map((p) => p.id).toSet(),
+    await player.playRows(
+      list.map((p) => p.row).toList(),
+      start,
+      pickedTrack: index != null,
+      recommendationScene: savedName == null ? plan.scene : null,
     );
-    await player.playRows(list.map((p) => p.row).toList(), index);
     if (continuous &&
         epoch == _epoch &&
         _valid(list) &&
         deck.current != null &&
-        player.matchesRow(list[index].row, deck.current)) {
+        player.matchesRow(list[start].row, deck.current)) {
       _radio = plan;
       _radioMatches = matches;
       _radioRemoved = removed;
@@ -1203,12 +1398,12 @@ class SenseController extends ChangeNotifier {
     final epoch = _epoch;
     final receipt = await player.appendRows(
       list.map((p) => p.row).toList(),
+      recommendationScene: savedName == null ? intent.scene : null,
       stillValid: () => epoch == _epoch && _valid(list),
     );
     if (epoch != _epoch) return;
     if (receipt == null) throw StateError('队列已变化或已满，请重试');
     _receipt = receipt;
-    memory.extendSession(receipt.tracks.map(senseTrackId).nonNulls.toSet());
     _emit();
   }
 
@@ -1293,6 +1488,7 @@ class SenseController extends ChangeNotifier {
       _appending = true;
       final receipt = await player.appendRows(
         more.map((p) => p.row).toList(),
+        recommendationScene: _radio!.scene,
         stillValid: () => valid() && _valid(more),
       );
       if (!identical(op, _refill)) return;
@@ -1302,7 +1498,6 @@ class SenseController extends ChangeNotifier {
       }
       _receipt = receipt;
       _queue = deck.tracks;
-      memory.extendSession(receipt.tracks.map(senseTrackId).nonNulls.toSet());
     } catch (_) {
       if (valid()) {
         stopRadio();
@@ -1318,6 +1513,9 @@ class SenseController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _rollover?.cancel();
+    store.audio?.readTaste = null;
+    store.audio?.tasteChanges = null;
     memory.removeListener(_checkPrivacy);
     store.removeListener(_checkPrivacy);
     plugins.removeListener(_onSources);
@@ -1328,6 +1526,9 @@ class SenseController extends ChangeNotifier {
     stopRadio();
     _scheduled = false;
     memory.onCleared = null;
+    memory.onRecorded = null;
+    journal.onEdit = null;
+    store.onBookmarkChanged = null;
     cloud.onFavoriteChanged = null;
     _followUp?.cancel();
     pulse.dispose();

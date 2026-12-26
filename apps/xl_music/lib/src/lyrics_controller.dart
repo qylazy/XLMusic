@@ -8,6 +8,7 @@ import 'package:xl_lyrics/xl_lyrics.dart';
 
 import 'accounts/models.dart' show AccountPlatform;
 import 'diagnostic_log.dart';
+import 'lyric_readings.dart';
 import 'playback.dart';
 
 /// Local identifiers are only used as cache keys. Never send file paths,
@@ -152,7 +153,43 @@ final class LyricsController extends ChangeNotifier {
   Map<LyricSource, String> failures = const {};
   LyricMatch? selected;
   List<LyricMatch> candidates = const [];
-  LyricTimeline? _timeline;
+  LyricTimeline? _currentTimeline;
+  LyricTimeline? get _timeline => _currentTimeline;
+  set _timeline(LyricTimeline? timeline) {
+    _currentTimeline = timeline;
+    _refreshReadings();
+  }
+
+  ReadingMode _readingMode = ReadingMode.automatic;
+  ReadingMode get readingMode => _readingMode;
+  Map<LyricLine, String> _readings = const {};
+  int _readingRevision = 0;
+  // Subtitle content can change asynchronously without changing the timeline.
+  int get readingRevision => _readingRevision;
+
+  void _refreshReadings() {
+    final request = ++_readingRevision;
+    _readings = const {};
+    if (!_display.romanization || lines.isEmpty) return;
+    final metadata = '${_query?.title} ${_query?.album}';
+    unawaited(
+      missingReadings(lines, metadata, _readingMode)
+          .then((result) {
+            if (_disposed || request != _readingRevision || result.isEmpty) {
+              return;
+            }
+            _readings = result;
+            _readingRevision++;
+            notifyListeners();
+          })
+          .catchError((Object error) {
+            debugPrint(
+              'Offline lyric readings unavailable: ${error.runtimeType}',
+            );
+          }),
+    );
+  }
+
   bool get instrumental => _timeline?.instrumental ?? false;
   bool get synced => _timeline?.synced ?? false;
   bool get wordSynced => _timeline?.wordSynced ?? false;
@@ -204,6 +241,7 @@ final class LyricsController extends ChangeNotifier {
     'words': _display.words,
     'translation': _display.translation,
     'romanization': _display.romanization,
+    'readingMode': _readingMode.name,
     'language': _display.language.name,
     'offset': _offset,
     if (_preferred != null) 'preferredSource': _preferred!.name,
@@ -213,6 +251,7 @@ final class LyricsController extends ChangeNotifier {
     bool? words,
     bool? translation,
     bool? romanization,
+    ReadingMode? readingMode,
     LyricLanguage? language,
   }) async {
     await initialized;
@@ -223,8 +262,13 @@ final class LyricsController extends ChangeNotifier {
       romanization: romanization ?? _display.romanization,
       language: language ?? _display.language,
     );
-    if (next == _display) return;
+    final mode = readingMode ?? _readingMode;
+    if (next == _display && mode == _readingMode) return;
+    final changed =
+        next.romanization != _display.romanization || mode != _readingMode;
     _display = next;
+    _readingMode = mode;
+    if (changed) _refreshReadings();
     notifyListeners();
     await _savePreferences();
   }
@@ -254,7 +298,7 @@ final class LyricsController extends ChangeNotifier {
   }
 
   String romanizationFor(LyricLine line) =>
-      _display.romanization ? line.romanization : '';
+      _display.romanization ? _readings[line] ?? line.romanization : '';
 
   final _formats = <(LyricSource, String), String>{};
   final _previews = <(LyricSource, String), ResolvedLyrics>{};
@@ -332,6 +376,9 @@ final class LyricsController extends ChangeNotifier {
         if (values['offset'] case final int offset) {
           _offset = offset.clamp(-maxOffsetMs, maxOffsetMs);
         }
+        _readingMode =
+            ReadingMode.values.asNameMap()[values['readingMode']] ??
+            ReadingMode.automatic;
         _preferred = LyricSource.values.asNameMap()[values['preferredSource']];
         _display = (
           words: values['words'] != false,

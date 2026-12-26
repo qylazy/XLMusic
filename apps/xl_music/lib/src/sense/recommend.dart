@@ -1,20 +1,17 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'daily_sources.dart';
+import 'evidence.dart';
 import 'models.dart';
+
+export 'evidence.dart' show sensePeriod;
 
 enum SenseMode { auto, discover, resume, similar, familiar }
 
 // Persist classifier labels, not localized display strings or model prose.
 const senseScenes = ['专注', '运动', '睡眠', '通勤', '驾驶', '派对', '冥想', '阅读'];
 const sensePeriods = ['清晨', '上午', '下午', '晚间', '深夜'];
-String sensePeriod(DateTime date) => switch (date.toLocal().hour) {
-  >= 5 && < 9 => '清晨',
-  >= 9 && < 12 => '上午',
-  >= 12 && < 18 => '下午',
-  >= 18 && < 23 => '晚间',
-  _ => '深夜',
-};
 const _genres = [
   '流行',
   '摇滚',
@@ -322,6 +319,55 @@ final _tags = {
   for (final tag in _details.values.expand((group) => group)) tag: RegExp(tag),
   '怀旧': RegExp(r'怀旧|复古|\bnostalgic\b'),
 };
+// Only a whole subject can become a local preference. Selecting a genre
+// from a comparison, a double negative or an artist name containing it
+// would silently change what the listener said.
+final _preferenceVerb = RegExp(
+  r'^(?:(?:我)?(?:最近|以后|上次|这周|今天|平时)?(?:我)?(?:很|更|比较|只)?(?:想)?(多推荐|少推荐|多听|少听|不太喜欢|不喜欢|不太想听|不想听|不爱听|不听|偏爱|喜欢|想听|不要|反感)|(?:i )?(prefer|like|less|avoid|dislike)\s+)\s*',
+  caseSensitive: false,
+);
+
+TasteNote? sensePreference(
+  String input, {
+  bool allowArtist = false,
+  bool requireVerb = false,
+}) {
+  final text = input.trim().replaceFirst(RegExp(r'[。！!]+$'), '');
+  final action = _preferenceVerb.firstMatch(text);
+  if (requireVerb && action == null) return null;
+  final verb = action?[1] ?? action?[2] ?? '';
+  final less = RegExp(
+    r'^(?:不|少|反感|less|avoid|dislike)',
+    caseSensitive: false,
+  ).hasMatch(verb);
+  final value = text.substring(action?.end ?? 0).trim();
+  if (value.isEmpty) return null;
+  final base = value.replaceFirst(RegExp(r'(?:的?(?:歌曲|歌|音乐)|风格)$'), '').trim();
+  for (final subject in {value, base}) {
+    if (senseTags.contains(subject)) {
+      return TasteNote(subject, tag: true, less: less);
+    }
+    final lower = subject.toLowerCase();
+    for (final tag in _tags.entries) {
+      final match = tag.value.matchAsPrefix(lower);
+      if (match != null &&
+          match.end == lower.length &&
+          !lower.startsWith('不要')) {
+        return TasteNote(tag.key, tag: true, less: less);
+      }
+    }
+  }
+  if (!allowArtist ||
+      RegExp(
+        r'[,，、。！？?《》]|(?:^不|的歌[曲]?里|现场版|但|喜欢|不想|多听|少听|想听|推荐|不要|排除|除了|别放|或者)',
+      ).hasMatch(value) ||
+      _tags.values.where((r) => r.hasMatch(value.toLowerCase())).length > 1) {
+    return null;
+  }
+  final artist = value.replaceFirst(RegExp(r'的歌曲?$'), '').trim();
+  return artist.isEmpty ? null : TasteNote(artist, less: less);
+}
+
 // A title written in Latin letters says nothing about vocal language.
 // Accept explicit edition markers and labeled genres, not e.g. a song
 // whose title happens to include "work", "happy", or "country".
@@ -628,6 +674,7 @@ enum SenseFilter {
 final class SenseRankStats {
   final filtered = <SenseFilter, int>{};
   int history = 0, candidates = 0, eligible = 0;
+  int eligiblePlatform = 0;
   void reject(SenseFilter filter, [int count = 1]) {
     if (count > 0) filtered[filter] = (filtered[filter] ?? 0) + count;
   }
@@ -644,8 +691,10 @@ final class SensePick {
     this.tagWeight = 0,
     this.libraryWeight = 0,
     this.variation = 0,
+    this.demoted = false,
   });
   final String id;
+  final bool demoted;
   final double score,
       noteWeight,
       songWeight,
@@ -704,6 +753,12 @@ List<T> diverseSimilar<T>(
     other.add(item);
   }
   return other;
+}
+
+Set<String> senseArtistKeys(String artist) {
+  final name = _key(artist);
+  return {name, ...name.split(_artistSplit).map((part) => part.trim())}
+    ..remove('');
 }
 
 bool _credited(String artist, String requested) {
@@ -795,7 +850,7 @@ final class _Track {
   }
 }
 
-const _sceneStyles = {
+const senseSceneStyles = {
   '专注': ['钢琴', '纯音乐', '平静'],
   '阅读': ['钢琴', '纯音乐', '平静'],
   '运动': ['热血', '电子', '轻快', '摇滚'],
@@ -807,11 +862,12 @@ const _sceneStyles = {
 };
 
 final class _Evidence {
+  double reliability = 1;
   double _positive = 0, _negative = 0, _recent = 0;
   double _herePositive = 0, _hereNegative = 0;
 
   void add(double weight, double ageDays, bool here) {
-    final value = weight * math.pow(.5, ageDays / 90);
+    final value = weight * math.pow(.5, ageDays / 30);
     _recent += weight * math.pow(.5, ageDays / 7);
     if (value > 0) {
       _positive += value;
@@ -830,7 +886,7 @@ final class _Evidence {
     final contextual =
         (_herePositive - _hereNegative + 8 * prior) /
         (_herePositive + _hereNegative + 8);
-    return .6 * contextual + .4 * _recent / (_recent.abs() + 6);
+    return reliability * (.6 * contextual + .4 * _recent / (_recent.abs() + 6));
   }
 }
 
@@ -882,6 +938,7 @@ List<_Track> _reference(
 _evidence(
   Map<String, _Track> catalog,
   List<SenseEvent> history,
+  Iterable<SenseEvent> preferences,
   DateTime clock,
   String scene,
 ) {
@@ -891,32 +948,59 @@ _evidence(
   final lastPlay = <String, double>{};
   final heard = <String>{};
   final skipDays = <String, Set<int>>{};
+  final artistWorks = <String, Set<String>>{};
+  final tagArtists = <String, Set<String>>{};
+  final tagWorks = <String, Set<String>>{};
   for (final e in history) {
+    if (e.isPlay) heard.add(e.id);
+    if (e.isPlay || e.reason == 'skip') {
+      final age = clock.difference(e.time).inSeconds / Duration.secondsPerDay;
+      lastPlay[e.id] = math.min(lastPlay[e.id] ?? age, age);
+    }
+  }
+  final period = sensePeriod(clock);
+  final week = listeningWeekStart(clock);
+  for (final e in preferences) {
     final time = e.time.toLocal();
     final age = clock.difference(time).inSeconds / Duration.secondsPerDay;
     final here = scene.isNotEmpty
         ? scene == e.scene
-        : time.hour ~/ 6 == clock.hour ~/ 6;
+        : sensePeriod(time) == period;
     final track = catalog[e.id]!;
-    if (_play(e)) heard.add(e.id);
-    if (_play(e) || e.reason == 'skip') lastPlay[e.id] = age;
     if (e.reason == 'skip') {
-      if (!here) continue;
+      if (listeningScope(e) != (scene.isEmpty ? period : scene) ||
+          time.isBefore(week)) {
+        continue;
+      }
       final days = skipDays.putIfAbsent(e.id, () => {});
-      days.add(time.year * 10000 + time.month * 100 + time.day);
-      // A single early skip is a short cool-down for this track only.
-      if (days.length < 3) continue;
+      days.add(listeningDay(time));
+      // An isolated skip only affects the short cooldown above.
+      if (days.length < skipDaysForCooldown) continue;
     }
-    (bySong[e.id] ??= _Evidence()).add(e.weight, age, here);
-    if (e.reason == 'skip') continue;
-    if (track.artist.isNotEmpty) {
-      (byArtist[track.artist] ??= _Evidence()).add(e.weight, age, here);
+    (bySong[e.id] ??= _Evidence()).add(e.preferenceWeight, age, here);
+    if (!e.direct ||
+        track.song.trackOnly ||
+        !individualArtist(track.artist) ||
+        track.song.title.trim().isEmpty) {
+      continue;
     }
-    for (final tag in track.song.tags) {
+    // Exposure alone cannot transfer to another work, artist or style.
+    final work = senseWork(track.song.title);
+    (artistWorks[track.artist] ??= {}).add(work);
+    (byArtist[track.artist] ??= _Evidence()).add(e.weight, age, here);
+    for (final tag in track.song.tags.toSet()) {
+      (tagArtists[tag] ??= {}).add(track.artist);
+      (tagWorks[tag] ??= {}).add(work);
       (byTag[tag] ??= _Evidence()).add(e.weight, age, here);
     }
   }
-
+  // One song can be an interesting hint without dominating future mixes.
+  for (final a in artistWorks.entries) {
+    if (a.value.length == 1) byArtist[a.key]!.reliability = .35;
+  }
+  byTag.removeWhere(
+    (tag, _) => tagArtists[tag]!.length < 3 || tagWorks[tag]!.length < 3,
+  );
   return (
     bySong: bySong,
     byArtist: byArtist,
@@ -944,7 +1028,13 @@ SenseProfile senseProfile(
   final clock = (now ?? DateTime.now()).toLocal();
   final catalog = {for (final song in songs) song.id: _Track(song)};
   final history = _knownEvents(events, catalog, clock);
-  final e = _evidence(catalog, history, clock, scene);
+  final e = _evidence(
+    catalog,
+    history,
+    preferenceEvents(history, clock),
+    clock,
+    scene,
+  );
   Map<String, double> values(Map<String, _Evidence> rows) =>
       rows.map((name, evidence) => MapEntry(name, evidence.value));
   return (
@@ -960,13 +1050,41 @@ List<SenseEvent> _knownEvents(
   Map<String, _Track> catalog,
   DateTime clock,
 ) => events
-    .where(
-      (e) =>
-          catalog.containsKey(e.id) &&
-          !e.time.isAfter(clock) &&
-          e.weight.isFinite,
-    )
+    .where((e) => catalog.containsKey(e.id) && inLearningWindow(e, clock))
     .toList();
+
+/// Resolve one preference per subject before sharing it with the editor,
+/// local acoustic matcher, digest or ranker. Never forward contradictory hints.
+List<TasteNote> effectiveTasteNotes(
+  Iterable<TasteNote> notes,
+  DateTime now,
+  String scene,
+) {
+  final period = sensePeriod(now);
+  final selected = <(String, String), (int, TasteNote)>{};
+  for (final n in notes) {
+    if (n.scene.isNotEmpty && n.scene != scene && n.scene != period) continue;
+    if (n.until != null && !n.until!.isAfter(now)) continue;
+    final key = n.recording.isNotEmpty
+        ? ('recording', n.recording)
+        : n.tag
+        ? ('tag', n.value)
+        : ('artist', _key(n.value));
+    final level =
+        (n.locked
+            ? 6
+            : n.until != null
+            ? 3
+            : 0) +
+        (n.scene.isEmpty
+            ? 0
+            : n.scene == period
+            ? 1
+            : 2);
+    if (level >= (selected[key]?.$1 ?? -1)) selected[key] = (level, n);
+  }
+  return [for (final pair in selected.values) pair.$2];
+}
 
 typedef _Ranked = ({SensePick pick, _Track track, bool familiar});
 
@@ -979,8 +1097,10 @@ List<SensePick> recommendSense({
   SenseIntent intent = const SenseIntent(),
   List<TasteNote> notes = const [],
   Map<String, int> votes = const {},
+  Map<String, int> platformDays = const {},
   List<SenseIntent> rules = const [],
   Set<String> excludedIds = const {},
+  Set<String> excludedWorks = const {},
   String? anchorId,
   int limit = 20,
   int seed = 0,
@@ -988,21 +1108,18 @@ List<SensePick> recommendSense({
   bool english = false,
   SenseRankStats? stats,
   Set<String>? editorPicks,
+  bool dailyDiscovery = false,
 }) {
   if (limit <= 0) return const [];
   final clock = (now ?? DateTime.now()).toLocal();
+  final recentPlatform = {
+    for (final e in platformDays.entries) _key(e.key): e.value,
+  };
   final artistNotes = <String, double>{}, tagNotes = <String, double>{};
-  final period = sensePeriod(clock);
-  // An explicit choice wins over an inference. Within each level, prefer
-  // the requested activity, then time of day, then general preferences.
   final recordingNotes = <String, double>{};
   final inferred = <(bool, String)>{};
-  final priority = <(bool, String), int>{};
-  for (final n in notes) {
-    if (n.scene.isNotEmpty && n.scene != intent.scene && n.scene != period) {
-      continue;
-    }
-    if (n.until != null && !n.until!.isAfter(clock)) continue;
+  final less = <(bool, String)>{};
+  for (final n in effectiveTasteNotes(notes, clock, intent.scene)) {
     if (n.recording.isNotEmpty) {
       recordingNotes[n.recording] = n.less ? -3 : .75;
       continue;
@@ -1010,20 +1127,8 @@ List<SensePick> recommendSense({
     final map = n.tag ? tagNotes : artistNotes;
     final key = n.tag ? n.value : _key(n.value);
     final weight = (n.locked ? 4.0 : .75) * (n.scene.isEmpty ? 1 : 1.5);
-    final level =
-        (n.locked ? 3 : 0) +
-        (n.scene.isEmpty
-            ? 0
-            : n.scene == period
-            ? 1
-            : 2);
-    if ((priority[(n.tag, key)] ?? -1) > level) continue;
-    priority[(n.tag, key)] = level;
-    if (n.until != null) {
-      inferred.add((n.tag, key));
-    } else {
-      inferred.remove((n.tag, key));
-    }
+    if (!n.locked && !n.less) inferred.add((n.tag, key));
+    if (n.locked && n.less) less.add((n.tag, key));
     map[key] = n.less ? -weight : weight;
   }
   final catalog = {for (final song in songs) song.id: _Track(song)};
@@ -1054,20 +1159,27 @@ List<SensePick> recommendSense({
   final suggested = intent.queries.map(_key).toSet();
   final referenceIds = references.map((t) => t.song.id).toSet();
 
+  final preferences = preferenceEvents(history, clock);
   final (:bySong, :byArtist, :byTag, :lastPlay, :heard) = _evidence(
     catalog,
     history,
+    preferences,
     clock,
     intent.scene,
   );
   final related = <String, _Track>{};
-  for (final e in history) {
+  final week = listeningWeekStart(clock);
+  for (final e in preferences) {
+    if (!e.direct) continue;
     final origin = catalog[e.id]!;
-    if (origin.artist.isEmpty || e.weight <= 0 || origin.song.title.isEmpty) {
+    if (origin.song.trackOnly ||
+        origin.artist.isEmpty ||
+        e.weight <= 0 ||
+        origin.song.title.isEmpty) {
       continue;
     }
     if ((e.reason == 'favorite' && origin.song.favorite) ||
-        (_play(e) && clock.difference(e.time).inDays < 7)) {
+        (_play(e) && !e.time.isBefore(week))) {
       related[origin.artist] = origin;
     }
   }
@@ -1075,7 +1187,7 @@ List<SensePick> recommendSense({
     intent,
     ...rules.where((rule) => rule.scene.isEmpty || rule.scene == intent.scene),
   ];
-  final ignored = <String>{};
+  final ignored = {for (final title in excludedWorks) _workTitle(title)};
   for (final id in excludedIds) {
     if (catalog[id] case final track?) ignored.add(track.work);
   }
@@ -1089,7 +1201,7 @@ List<SensePick> recommendSense({
   final terms = _key(intent.keyword).split(' ');
   final byName =
       styleRequest || intent.artist.isNotEmpty || intent.keyword.isNotEmpty;
-  final sceneStyles = _sceneStyles[intent.scene] ?? const [];
+  final sceneStyles = senseSceneStyles[intent.scene] ?? const [];
   final rng = math.Random(seed);
   final ranked = <_Ranked>[];
   String label(String zh, String en) => english ? en : zh;
@@ -1189,7 +1301,16 @@ List<SensePick> recommendSense({
       continue;
     }
     final taste = bySong[song.id]?.value ?? 0;
-    final singer = byArtist[track.artist]?.value ?? 0;
+    final hintDays =
+        byArtist.containsKey(track.artist) ||
+            artistNotes.containsKey(track.artist) ||
+            song.trackOnly
+        ? 0
+        : recentPlatform[track.artist] ?? 0;
+    // A week of coarse evidence stays below a locked preference. Never
+    // stack it on matching event-level evidence from this running session.
+    final singer =
+        byArtist[track.artist]?.value ?? (hintDays.clamp(0, 3) * .10);
     final style =
         song.tags.fold<double>(
           0,
@@ -1208,13 +1329,16 @@ List<SensePick> recommendSense({
             (byArtist.containsKey(name) || song.favorite || song.inPlaylist)
         ? 0
         : artistNotes[name] ?? 0;
+    var demoted = less.contains((false, track.artist));
     double noteWeight = artistWeight(track.artist);
     if (artistNotes.isNotEmpty && _artistSplit.hasMatch(track.artist)) {
       for (final a in track.artist.split(_artistSplit).toSet()) {
+        if (less.contains((false, a.trim()))) demoted = true;
         noteWeight += artistWeight(a.trim());
       }
     }
     for (final t in song.tags) {
+      if (less.contains((true, t))) demoted = true;
       if (inferred.contains((true, t)) &&
           (byTag.containsKey(t) || song.favorite || song.inPlaylist)) {
         continue;
@@ -1230,7 +1354,9 @@ List<SensePick> recommendSense({
       }
     }
     final vote = votes[song.id] ?? 0;
+    demoted = vote < 0 || (vote == 0 && demoted);
     noteWeight += vote * 6;
+    if (demoted) noteWeight = math.min(noteWeight, -4);
     noteWeight = noteWeight.clamp(-8.0, 8.0);
     score += noteWeight;
     if (scene) score += 4;
@@ -1245,10 +1371,15 @@ List<SensePick> recommendSense({
     if (seen) score += 2;
     if (intent.mode == SenseMode.discover && !familiar) score += 7;
     // Seeded variation for an explicit reroll, with reproducible previews.
-    final variation = (rng.nextDouble() - .5) * (seed == 0 ? .6 : 3.0);
+    // Explore among weak matches, but do not let a random reroll erase a
+    // signal supported by several works. No amplification of single plays.
+    final confidence = math.max(0.0, math.max(singer, taste));
+    final variation =
+        (rng.nextDouble() - .5) * (seed == 0 ? .6 : 3.0 * (1 - confidence));
     score += variation;
     final source = related[track.artist];
     final reason = switch (true) {
+      _ when demoted => label('按你的少听偏好降低优先级', 'Lower priority by your request'),
       _ when vote > 0 => label('你在互动中选过这首歌', 'You picked this track'),
       _ when intent.mode == SenseMode.similar && sharedTags > 0 => label(
         '与当前歌曲同样带有「${song.tags.where(referenceTags.contains).where((t) => !_languages.contains(t)).join("、")}」标签',
@@ -1283,6 +1414,10 @@ List<SensePick> recommendSense({
         'Shared style · ${song.tags.firstWhere(referenceTags.contains)}',
       ),
       _ when song.favorite => label('来自我喜欢的', 'From favorites'),
+      _ when hintDays > 0 => label(
+        '近 7 天你在平台点播过${song.artist}的歌',
+        'You picked ${song.artist} on a connected service this week',
+      ),
       _
           when singer > 0 &&
               source != null &&
@@ -1325,6 +1460,7 @@ List<SensePick> recommendSense({
         id: song.id,
         score: score,
         reason: reason,
+        demoted: demoted,
         noteWeight: noteWeight,
         songWeight: 4 * taste,
         artistWeight: 3 * singer,
@@ -1336,7 +1472,13 @@ List<SensePick> recommendSense({
       familiar: familiar,
     ));
   }
-  ranked.sort((a, b) => b.pick.score.compareTo(a.pick.score));
+  ranked.sort(
+    (a, b) => a.pick.demoted == b.pick.demoted
+        ? b.pick.score.compareTo(a.pick.score)
+        : a.pick.demoted
+        ? 1
+        : -1,
+  );
   final seenTitles = <String>{};
   ranked.removeWhere((item) {
     if (!seenTitles.add(item.track.work)) {
@@ -1358,7 +1500,6 @@ List<SensePick> recommendSense({
       ..addAll(selected);
   }
   stats?.eligible = ranked.length;
-  final picked = <SensePick>[];
   String lastArtist = '';
   for (var index = 0; index < math.min(limit, ranked.length); index++) {
     // Reserve two in ten slots for exploration if no specific style was requested.
@@ -1371,6 +1512,7 @@ List<SensePick> recommendSense({
     var bestValue = double.negativeInfinity;
     for (var j = index; j < ranked.length; j++) {
       final item = ranked[j];
+      if (item.pick.demoted != ranked[index].pick.demoted) break;
       final value =
           item.pick.score -
           (lastArtist.isNotEmpty && lastArtist == item.track.artist ? 2.5 : 0) +
@@ -1387,8 +1529,20 @@ List<SensePick> recommendSense({
       ranked.setRange(index + 1, best + 1, ranked, index);
       ranked[index] = next;
     }
-    picked.add(next.pick);
     lastArtist = next.track.artist;
   }
-  return List.unmodifiable(picked);
+  // Keep the full tail available for the artist-diversity scan. Only then
+  // reserve a share of the bounded plugin input for new streaming works.
+  Iterable<_Ranked> selected = ranked.take(limit);
+  if (dailyDiscovery) {
+    bool remote(_Ranked row) => row.pick.id.startsWith('cloud:');
+    stats?.eligiblePlatform = ranked.where(remote).length;
+    selected = dailyVariety(
+      ranked,
+      limit,
+      platform: remote,
+      promotable: (e) => !e.pick.demoted && !e.familiar,
+    );
+  }
+  return List.unmodifiable(selected.map((e) => e.pick));
 }

@@ -1,0 +1,55 @@
+name: Windows Release
+on:
+  push:
+    branches: ['verify/windows-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.3'
+          cache: true
+      - name: Set up native tools
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+          flutter config --enable-windows-desktop
+      - name: Build Windows x64 Release and package the runtime
+        id: build
+        run: ./scripts/windows-release.ps1 -Stage Build
+      - name: Launch the unpacked app, verify native libraries and lyrics
+        id: smoke
+        run: ./scripts/windows-release.ps1 -Stage Verify
+      - name: Run the full Windows application and layout suite
+        if: always() && steps.build.outcome == 'success' && !cancelled()
+        run: ./scripts/windows-release.ps1 -Stage Test
+      - name: Upload verified Windows ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          name: XLMusic-Windows-x64.zip
+          path: dist/XLMusic-Windows-x64.zip
+          if-no-files-found: error
+          archive: false
+          retention-days: 14

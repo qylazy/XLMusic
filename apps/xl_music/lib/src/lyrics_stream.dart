@@ -141,6 +141,7 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
     return (
       widget.track.path,
       widget.controller.synced,
+      widget.controller.readingRevision,
       lines.length,
       lines.isEmpty ? 0 : lines.first.timeMs,
       lines.isEmpty ? '' : lines.first.text,
@@ -415,7 +416,11 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
                               widget.ultraCompact ? 6 : 10,
                             ),
                             child: Text(
-                              '纯文本歌词 · 当前来源未提供时间轴',
+                              tr(
+                                context,
+                                '纯文本歌词 · 当前来源未提供时间轴',
+                                'Plain text · No timestamps available',
+                              ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -508,7 +513,7 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
                           ],
                         ),
                         child: IconButton(
-                          tooltip: '回到当前行',
+                          tooltip: tr(context, '回到当前行', 'Jump to current line'),
                           icon: const Icon(Icons.my_location_rounded, size: 18),
                           style: IconButton.styleFrom(
                             minimumSize: const Size.square(40),
@@ -559,7 +564,7 @@ class _IntroMarker extends StatelessWidget {
         ],
         const SizedBox(width: 8),
         Text(
-          '前奏',
+          tr(context, '前奏', 'Intro'),
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
@@ -728,7 +733,9 @@ class _LyricLineRowState extends State<_LyricLineRow> {
       child: Semantics(
         button: clickable,
         selected: active,
-        label: isInterlude ? '间奏' : [text, ...annotations].join('，'),
+        label: isInterlude
+            ? tr(context, '间奏', 'Interlude')
+            : [text, ...annotations].join('，'),
         child: FocusableActionDetector(
           enabled: clickable,
           onShowFocusHighlight: (value) => setState(() => _focused = value),

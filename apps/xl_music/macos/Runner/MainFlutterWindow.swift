@@ -57,6 +57,7 @@ class MainFlutterWindow: NSWindow {
     desktopControls = DesktopControls(window: self, messenger: messenger)
     PlaybackEvents.register(messenger)
     CoverReader.register(messenger)
+    LocalAudioAnalysis.register(messenger)
     AccountBridge.register(messenger)
     QqConsent.register(messenger)
     registerUpdates(messenger)

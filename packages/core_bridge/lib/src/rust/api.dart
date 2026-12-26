@@ -27,6 +27,25 @@ Future<List<LibraryTrack>> findTracks({
 Future<void> removeTrack({required String dbPath, required String path}) =>
     RustLib.instance.api.crateApiRemoveTrack(dbPath: dbPath, path: path);
 
+Future<List<AudioFeatureRow>> readAudioCache({required String dbPath}) =>
+    RustLib.instance.api.crateApiReadAudioCache(dbPath: dbPath);
+
+Future<void> updateAudioCache({
+  required String dbPath,
+  required List<String> remove,
+  required List<AudioFeatureRow> rows,
+}) => RustLib.instance.api.crateApiUpdateAudioCache(
+  dbPath: dbPath,
+  remove: remove,
+  rows: rows,
+);
+
+Future<Float64List?> analyzeLocalAudio({required String path}) =>
+    RustLib.instance.api.crateApiAnalyzeLocalAudio(path: path);
+
+Future<Uint8List?> localArtwork({required String path, required bool artist}) =>
+    RustLib.instance.api.crateApiLocalArtwork(path: path, artist: artist);
+
 Future<String> updateEndpoint({required String repo}) =>
     RustLib.instance.api.crateApiUpdateEndpoint(repo: repo);
 
@@ -43,6 +62,31 @@ Future<ReleaseInfo?> checkRelease({
   target: target,
   repo: repo,
 );
+
+/// No raw samples or artwork are written to the feature cache.
+class AudioFeatureRow {
+  final String path;
+  final String stamp;
+  final String data;
+
+  const AudioFeatureRow({
+    required this.path,
+    required this.stamp,
+    required this.data,
+  });
+
+  @override
+  int get hashCode => path.hashCode ^ stamp.hashCode ^ data.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AudioFeatureRow &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          stamp == other.stamp &&
+          data == other.data;
+}
 
 class LibraryTrack {
   final String path;

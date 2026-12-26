@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' show Random;
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_lyrics/xl_lyrics.dart';
 
+import 'desktop_platform.dart';
 import 'accounts.dart';
 import 'ai/ai_connections.dart';
 import 'app_language.dart';
@@ -18,11 +18,12 @@ import 'cloud_library.dart';
 import 'cloud_playback.dart';
 import 'collection_page.dart';
 import 'collection_store.dart';
+import 'local_audio_ui.dart';
+import 'local_mix_ui.dart';
 import 'design.dart';
 import 'desktop_lyrics.dart';
 import 'desktop_controls.dart';
 import 'player_preferences.dart';
-import 'extensions.dart';
 import 'global_music_search.dart';
 import 'library.dart';
 import 'lyrics_controller.dart';
@@ -58,8 +59,7 @@ enum _HomeSection {
   settings('设置', Icons.settings_outlined, Icons.settings_rounded),
   plugins('插件中心', Icons.extension_outlined, Icons.extension_rounded),
   sense('XL Sense', Icons.radio_outlined, Icons.radio_rounded),
-  classifier('AI 分类', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded),
-  about('关于与更新', Icons.info_outline_rounded, Icons.info_rounded);
+  classifier('AI 分类', Icons.auto_awesome_outlined, Icons.auto_awesome_rounded);
 
   const _HomeSection(this.label, this.icon, this.activeIcon);
 
@@ -79,7 +79,6 @@ enum _HomeSection {
     _HomeSection.plugins => 'Plugins',
     _HomeSection.sense => label,
     _HomeSection.classifier => 'AI classification',
-    _HomeSection.about => 'About and updates',
   });
 
   ValueKey<String> get navKey => ValueKey(
@@ -236,7 +235,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
               }
             },
           )..load());
-    _ai = root == null || !Platform.isMacOS
+    _ai = root == null || !hasDesktopWorkspace
         ? null
         : (AiConnections(
             root: root,
@@ -275,6 +274,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       _ai,
     )..load(collections.load());
     localCovers = LocalCoverLookup(accounts, collections);
+    if (hasDesktopWorkspace && widget.deck is NativeDeck) {
+      localCovers.addListener(_syncSystemCover);
+      _syncSystemCover();
+    }
     widget.deck.addListener(_loadCurrentFavorite);
     errors = widget.deck.errors.stream.listen(_showPlaybackError);
     widget.deck.addListener(_notifyTrackChange);
@@ -515,12 +518,19 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     // The deck already distinguishes an actionable retry from a denied grant.
     const retry = '，请重试';
     if (failed is! TransientTrack || deck.playing || !reason.endsWith(retry)) {
-      message(context, '播放失败 · $reason');
+      message(
+        context,
+        tr(context, '播放失败 · $reason', 'Playback failed · $reason'),
+      );
       return;
     }
     message(
       context,
-      '播放失败 · ${reason.substring(0, reason.length - retry.length)}',
+      tr(
+        context,
+        '播放失败 · ${reason.substring(0, reason.length - retry.length)}',
+        'Playback failed · ${reason.substring(0, reason.length - retry.length)}',
+      ),
       onRetry: () {
         // An older notification must never restart a new song or session.
         if (!mounted ||
@@ -532,6 +542,25 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         unawaited(guard(context, () => deck.jump(deck.index)));
       },
     );
+  }
+
+  void _syncSystemCover() {
+    (widget.deck as NativeDeck).mediaSession?.setCoverLoader((track) async {
+      if (track is TransientTrack) {
+        final platform = track.coverPlatform;
+        final url = track.coverUrl;
+        if (platform == null || url == null) return null;
+        return CloudPlaylistArt.cachedArtwork(platform, url) ??
+            await CloudPlaylistArt.coverBytes(platform, url);
+      }
+      final embedded = await TrackArt.loadShared(track);
+      if (embedded != null ||
+          !mounted ||
+          !identical(widget.deck.current, track)) {
+        return embedded;
+      }
+      return localCovers.find(track, playing: true);
+    });
   }
 
   @override
@@ -558,6 +587,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       ..removeListener(_checkShortcut)
       ..dispose();
     CloudPlaylistArt.clearCache();
+    localCovers.removeListener(_syncSystemCover);
+    if (hasDesktopWorkspace && widget.deck is NativeDeck) {
+      (widget.deck as NativeDeck).mediaSession?.setCoverLoader(null);
+    }
     localCovers.dispose();
     collections.dispose();
     if (_ownsAccounts) {
@@ -699,7 +732,11 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                   child: Padding(
                                     padding: const EdgeInsets.only(left: 14),
                                     child: IconButton(
-                                      tooltip: '收起播放页',
+                                      tooltip: tr(
+                                        context,
+                                        '收起播放页',
+                                        'Collapse player',
+                                      ),
                                       style: IconButton.styleFrom(
                                         backgroundColor: sheetContext
                                             .palette
@@ -737,7 +774,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                 return LyricsPage(
                                   lyrics,
                                   immersive: true,
-                                  desktopLyrics: Platform.isMacOS
+                                  desktopLyrics: hasDesktopWorkspace
                                       ? desktopLyrics
                                       : null,
                                   isFavorite: favorite.selected,
@@ -904,7 +941,12 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         message(context, error.message);
       }
     } catch (_) {
-      if (mounted) message(context, '收藏操作失败，请重试');
+      if (mounted) {
+        message(
+          context,
+          tr(context, '收藏操作失败，请重试', 'Could not update favorites. Try again.'),
+        );
+      }
     } finally {
       _favoriteWrites.remove(row.key);
       if (mounted) setState(() {});
@@ -966,9 +1008,6 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   String _selectedEntry(List<FeatureEntry> entries) {
-    if (section == _HomeSection.about) {
-      return _settingsEntry.id;
-    }
     // Multiple packages may point at the same destination. Prefer the one
     // the user chose, falling back to the first remaining shortcut.
     String? fallback;
@@ -1145,7 +1184,12 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     if (n > 0) TrackArt.clearCache();
     await collections.refresh();
     if (!mounted) return;
-    message(context, n > 0 ? '已新增或更新 $n 首歌曲' : '没有可新增的歌曲');
+    message(
+      context,
+      n > 0
+          ? tr(context, '已新增或更新 $n 首歌曲', 'Tracks added or updated: $n')
+          : tr(context, '没有可新增的歌曲', 'No new tracks to add'),
+    );
   });
 
   Future<void> _removeTrack(LibraryTrack track) => guard(context, () async {
@@ -1180,9 +1224,9 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     final sideRail = size.width >= 640;
     final lowHeight = size.height < 520;
     final keyboardHidden = MediaQuery.viewInsetsOf(context).bottom == 0;
-    final horizontalPad = wide
-        ? (size.width >= 1360 ? 32.0 : 24.0)
-        : (size.width < 360 ? 10.0 : 16.0);
+    final horizontalPad = section == _HomeSection.settings
+        ? 0.0
+        : pageSidePadding(size.width);
 
     final features = PluginFeatures.of(context);
     final customNavigation = features.has('navigation');
@@ -1388,6 +1432,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                                   _selectedShortcut,
                                                 ),
                                                 controller: sense,
+                                                addMusic: add,
                                               ),
                                               _HomeSection.classifier =>
                                                 _ClassifierWorkspace(
@@ -1427,12 +1472,6 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                                     _openQqPlaylists,
                                                 onOpenPlaylistDetail:
                                                     _openQqPlaylists,
-                                              ),
-                                              _HomeSection.about => UpdatePage(
-                                                controller: _updates,
-                                                onBack: () => select(
-                                                  _HomeSection.settings,
-                                                ),
                                               ),
                                             },
                                           ),
@@ -1567,6 +1606,13 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                       widget.deck,
                       queueActive: _queueOpen,
                       onQueue: _toggleQueue,
+                      onSegue:
+                          collections.audio != null &&
+                              widget.deck.current != null &&
+                              widget.deck.current is! TransientTrack
+                          ? () =>
+                                showLocalMix(context, collections, segue: true)
+                          : null,
                       onLyrics: () => _showNowPlaying(),
                       isFavorite: favorite.selected,
                       onToggleFavorite: favorite.action,
@@ -1591,7 +1637,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   Widget _settings() => SettingsPage(
-    desktopLyrics: Platform.isMacOS ? desktopLyrics : null,
+    desktopLyrics: hasDesktopWorkspace ? desktopLyrics : null,
     lyrics: lyrics,
     collections: collections,
     localCovers: localCovers,
@@ -1604,19 +1650,28 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     desktop: widget.desktop,
     unavailableShortcuts: _unavailableShortcuts,
     setGlobalShortcut: _setGlobalShortcut,
-    onAbout: () => select(_HomeSection.about),
   );
 
   Widget _libraryViews() {
-    const views = [
-      (_HomeSection.library, '歌曲', Icons.music_note_rounded),
-      (_HomeSection.albums, '专辑', Icons.album_outlined),
-      (_HomeSection.artists, '歌手', Icons.person_outline_rounded),
+    final views = [
+      (
+        _HomeSection.library,
+        tr(context, '歌曲', 'Songs'),
+        Icons.music_note_rounded,
+      ),
+      (_HomeSection.albums, tr(context, '专辑', 'Albums'), Icons.album_outlined),
+      (
+        _HomeSection.artists,
+        tr(context, '歌手', 'Artists'),
+        Icons.person_outline_rounded,
+      ),
     ];
     final currentIndex = views
         .indexWhere((item) => item.$1 == section)
         .clamp(0, views.length - 1);
-    const segmentWidth = 82.0;
+    final segmentWidth = languageOf(context) == AppLanguage.english
+        ? 116.0
+        : 82.0;
     const height = 34.0;
     return Builder(
       builder: (context) {
@@ -1658,7 +1713,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                   ? p.accentInk
                                   : p.muted,
                               minimumSize: Size.zero,
-                              fixedSize: const Size(segmentWidth, height),
+                              fixedSize: Size(segmentWidth, height),
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               padding: EdgeInsets.zero,
                               shape: RoundedRectangleBorder(
@@ -1672,13 +1727,18 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                               spacing: 5,
                               children: [
                                 Icon(icon, size: 15),
-                                Text(
-                                  label,
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: section == view
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      label,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: section == view
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -1768,6 +1828,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                 label: Text(tr(context, '播放全部', 'Play all')),
               ),
+            if (tracks.isNotEmpty && collections.audio != null)
+              LocalAudioButton(store: collections),
+            if (tracks.isNotEmpty && collections.audio != null)
+              OutlinedButton.icon(
+                onPressed: () => showLocalMix(context, collections),
+                icon: const Icon(Icons.queue_music_rounded, size: 18),
+                label: Text(tr(context, '从曲库选歌', 'Local picks')),
+              ),
             if (tracks.isNotEmpty)
               _AddMusicMenuButton(
                 importing: catalog.importing,
@@ -1830,7 +1898,9 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
             Expanded(child: views),
             if (tracks.isNotEmpty || searching)
               IconButton(
-                tooltip: _localFilterOpen ? '收起曲库筛选' : '筛选本地音乐',
+                tooltip: _localFilterOpen
+                    ? tr(context, '收起曲库筛选', 'Hide filters')
+                    : tr(context, '筛选本地音乐', 'Filter library'),
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
                   _localFilterOpen
@@ -1912,7 +1982,11 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          '无法读取曲库\n${catalog.error}',
+                          tr(
+                            context,
+                            '无法读取曲库\n${catalog.error}',
+                            'Could not load the library\n${catalog.error}',
+                          ),
                           textAlign: TextAlign.center,
                           style: TextStyle(color: p.muted, fontSize: 13.5),
                         ),
@@ -1921,7 +1995,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                           pressedScale: 0.96,
                           child: FilledButton(
                             onPressed: catalog.reload,
-                            child: const Text('重试'),
+                            child: Text(tr(context, '重试', 'Retry')),
                           ),
                         ),
                       ],
@@ -1949,10 +2023,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                   );
                 }
                 if (searching) {
-                  return const _EmptyHintCard(
+                  return _EmptyHintCard(
                     icon: Icons.search_off_rounded,
-                    message: '没有匹配的歌曲',
-                    caption: '试试更换歌名、歌手或专辑关键词',
+                    message: tr(context, '没有匹配的歌曲', 'No matching songs'),
+                    caption: tr(
+                      context,
+                      '试试更换歌名、歌手或专辑关键词',
+                      'Try a different title, artist, or album',
+                    ),
                   );
                 }
                 return _empty();
@@ -1974,7 +2052,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                             onPressed: catalog.loading
                                 ? null
                                 : () => catalog.reload(append: true),
-                            child: const Text('加载更多'),
+                            child: Text(tr(context, '加载更多', 'Load more')),
                           ),
                         ),
                       ),
@@ -1992,7 +2070,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                     onPlayNext: () => guard(context, () async {
                       await _playNextTrack(item);
                       if (context.mounted) {
-                        message(context, '已加入下一首播放 · ${item.title}');
+                        message(
+                          context,
+                          tr(
+                            context,
+                            '已加入下一首播放 · ${item.title}',
+                            'Playing next · ${item.title}',
+                          ),
+                        );
                       }
                     }),
                     onRemove: () => _removeTrack(item),
@@ -2037,7 +2122,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 StaggeredEntrance(
                   index: 1,
                   child: Text(
-                    '把喜欢的音乐放进来',
+                    tr(context, '把喜欢的音乐放进来', 'Add your music'),
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
@@ -2051,7 +2136,17 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 StaggeredEntrance(
                   index: 2,
                   child: Text(
-                    desktop ? '选择歌曲或文件夹，在本机建立音乐库' : '选择歌曲，保存到本机离线收听',
+                    desktop
+                        ? tr(
+                            context,
+                            '选择歌曲或文件夹，在本机建立音乐库',
+                            'Choose songs or a folder to start your library',
+                          )
+                        : tr(
+                            context,
+                            '选择歌曲，保存到本机离线收听',
+                            'Choose songs to keep on this device for offline listening',
+                          ),
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: compact ? 12.5 : 14,
@@ -2076,7 +2171,11 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                               ? null
                               : () => add(false),
                           icon: const Icon(Icons.add_rounded, size: 20),
-                          label: Text(catalog.importing ? '正在导入…' : '添加音乐'),
+                          label: Text(
+                            catalog.importing
+                                ? tr(context, '正在导入…', 'Importing…')
+                                : tr(context, '添加音乐', 'Add music'),
+                          ),
                         ),
                       ),
                       if (desktop)
@@ -2091,7 +2190,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                               Icons.create_new_folder_outlined,
                               size: 18,
                             ),
-                            label: const Text('添加文件夹'),
+                            label: Text(tr(context, '添加文件夹', 'Add folder')),
                           ),
                         ),
                     ],
@@ -2114,7 +2213,11 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                       child: Text(
                         box.maxWidth < 400 || textScale > 1.1
                             ? 'FLAC · WAV · MP3 · M4A · OGG · OPUS'
-                            : 'FLAC · WAV · MP3 · M4A · OGG · OPUS · DSF  ·  本地离线解码',
+                            : tr(
+                                context,
+                                'FLAC · WAV · MP3 · M4A · OGG · OPUS · DSF  ·  本地离线解码',
+                                'FLAC · WAV · MP3 · M4A · OGG · OPUS · DSF  ·  Offline playback',
+                              ),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 11,
@@ -2355,8 +2458,9 @@ class _DesktopSidebarState extends State<_DesktopSidebar> {
 
   String? _collectionStatus(int localCount, bool hasCloud, String unit) {
     final details = [
-      if (hasCloud) '已连接云端',
-      if (localCount > 0) '本地 $localCount $unit',
+      if (hasCloud) tr(context, '已连接云端', 'Cloud connected'),
+      if (localCount > 0)
+        tr(context, '本地 $localCount $unit', 'Local · $localCount'),
     ];
     return details.isEmpty ? null : details.join(' · ');
   }
@@ -2879,7 +2983,7 @@ class _AddMusicMenuButtonState extends State<_AddMusicMenuButton> {
       pressedScale: 1,
       onHoverChanged: (v) => setState(() => _hovered = v),
       child: PlaybackPopover(
-        label: '添加音乐',
+        label: tr(context, '添加音乐', 'Add music'),
         icon: Icons.add_rounded,
         tooltip: true,
         enabled: !widget.importing,
@@ -2889,7 +2993,7 @@ class _AddMusicMenuButtonState extends State<_AddMusicMenuButton> {
         builder: (context, dismiss) => MusicMenuList(
           items: [
             (
-              label: '选择音乐文件',
+              label: tr(context, '选择音乐文件', 'Choose music files'),
               icon: Icons.audio_file_outlined,
               selected: false,
               action: () {
@@ -2899,7 +3003,7 @@ class _AddMusicMenuButtonState extends State<_AddMusicMenuButton> {
             ),
             if (desktop)
               (
-                label: '添加文件夹',
+                label: tr(context, '添加文件夹', 'Add folder'),
                 icon: Icons.create_new_folder_outlined,
                 selected: false,
                 action: () {
@@ -2931,7 +3035,7 @@ class _AddMusicMenuButtonState extends State<_AddMusicMenuButton> {
               if (widget.wide) ...[
                 const SizedBox(width: 5),
                 Text(
-                  '导入',
+                  tr(context, '导入', 'Import'),
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -3028,13 +3132,17 @@ class _StudioSearchFieldState extends State<_StudioSearchField> {
             size: 20,
             color: _focused ? p.accent : p.muted,
           ),
-          hintText: '搜索歌曲、歌手或专辑',
+          hintText: tr(
+            context,
+            '搜索歌曲、歌手或专辑',
+            'Search songs, artists, or albums',
+          ),
           suffixIcon: ValueListenableBuilder<TextEditingValue>(
             valueListenable: widget.controller,
             builder: (_, value, _) => value.text.isEmpty
                 ? const SizedBox.shrink()
                 : IconButton(
-                    tooltip: '清空搜索',
+                    tooltip: tr(context, '清空搜索', 'Clear search'),
                     icon: Icon(Icons.close_rounded, size: 18, color: p.muted),
                     onPressed: widget.onClear,
                   ),
@@ -3226,10 +3334,13 @@ class _LibraryTrackRowSlotState extends State<_LibraryTrackRowSlot> {
       onTap: widget.onTap,
       onToggleFavorite: () =>
           guard(context, () => widget.collections.toggleFavorite(widget.track)),
+      onSimilar: widget.collections.audio == null
+          ? null
+          : () => showLocalAudio(context, widget.collections, widget.track),
       onPlayNext: widget.onPlayNext,
       onAddToPlaylist: () =>
           showAddToPlaylistDialog(context, widget.collections, widget.track),
-      removeLabel: '从曲库移除',
+      removeLabel: tr(context, '从曲库移除', 'Remove from library'),
       onRemove: widget.onRemove,
     );
   }

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'evidence.dart';
 import 'models.dart';
 import 'portrait_axes.dart';
 import 'recommend.dart';
@@ -16,6 +18,52 @@ bool validTaste(String s) =>
     s.length <= 80 &&
     !RegExp(r'[\x00-\x1f<>|/\\]|://|^~').hasMatch(s);
 
+/// Only disclose what the stored evidence can actually establish. A cloud
+/// summary can prove breadth, but cannot be joined to titles on this device.
+typedef TasteSupport = ({
+  int days,
+  int works,
+  int artists,
+  bool platform,
+  double strength,
+});
+
+class _Support {
+  _Support(this.note);
+  final TasteNote note;
+  final _points = <(String, String), double>{};
+  final _works = <String>{}, _artists = <String>{};
+  bool _platform = false;
+  int _cloudMinimum = 0;
+  void add(String day, String work, String artist, double weight) {
+    final key = (day, work);
+    _points[key] = math.max(_points[key] ?? 0, weight);
+    _works.add(work);
+    _artists.add(artist.toLowerCase());
+  }
+
+  void addCloud(String day, int minimum) {
+    _platform = true;
+    _cloudMinimum = math.max(_cloudMinimum, minimum);
+    _points[(day, '')] = 2;
+  }
+
+  TasteSupport measure(Map<String, double> decay) {
+    final days = <String, double>{};
+    for (final e in _points.entries) {
+      final day = e.key.$1;
+      days[day] = math.min(4, (days[day] ?? 0) + e.value);
+    }
+    return (
+      days: days.length,
+      works: math.max(_works.length, _cloudMinimum),
+      artists: _artists.length,
+      platform: _platform,
+      strength: days.entries.fold(0.0, (s, d) => s + d.value * decay[d.key]!),
+    );
+  }
+}
+
 /// MEMORY.md owns confirmed choices and tombstones. The other documents
 /// are projections of the local event log, never prompts or executable rules.
 class SenseJournal extends ChangeNotifier {
@@ -26,13 +74,16 @@ class SenseJournal extends ChangeNotifier {
   final Directory? directory;
   String _portrait = '';
   String get portrait => _portrait;
+  bool _corrected = false;
+  bool get corrected => _corrected;
+  String get currentSummary => _corrected ? '' : _portrait;
   final _axes = <String, TasteAxis>{};
   Map<String, TasteAxis> get axes => Map.unmodifiable(_axes);
   String _previousPortrait = '';
   String get previousPortrait => _previousPortrait;
   Map<String, String> get axisGuidance => {
     for (final a in axes.values)
-      if (a.trust != AxisTrust.tentative)
+      if (a.trust != AxisTrust.tentative && (!_corrected || a.manual))
         portraitAxes[a.key]!.$1: switch (a.trust) {
           AxisTrust.rejected => '已否定，不采用：${a.text}',
           AxisTrust.confirmed => '用户确认：${a.text}',
@@ -46,11 +97,19 @@ class SenseJournal extends ChangeNotifier {
       throw const FormatException('invalid axis');
     }
     final old = _axes[axis.key];
+    if (_portrait.isNotEmpty &&
+        axis.manual &&
+        (axis.trust == AxisTrust.rejected ||
+            old != null && old.text != axis.text)) {
+      _corrected = true;
+      _seen.clear();
+    }
     _axes[axis.key] = axis.changedFrom(old?.text ?? '');
     return _publish();
   }
 
   void _clearProfile() {
+    _corrected = false;
     _portrait = '';
     _portraitDate = null;
     _axes.clear();
@@ -66,15 +125,38 @@ class SenseJournal extends ChangeNotifier {
       ? const {}
       : Set.unmodifiable(_seen);
   final _fromPortrait = <String>{};
+  // Locks belong to the listener and survive profile replacement. Retain
+  // their provenance separately so a later reversal also retires stale prose.
+  final _pinnedFromPortrait = <String>{};
+  void _detach(String id, TasteNote? next) {
+    final previous = _entries[id];
+    final fromProfile = _fromPortrait.remove(id);
+    if (!_pinnedFromPortrait.remove(id) && !fromProfile) return;
+    if (next?.id != id || previous?.less != next?.less) {
+      _corrected = true;
+      _seen.clear();
+    } else if (next?.locked == true) {
+      _pinnedFromPortrait.add(id);
+    }
+  }
+
+  final _support = <String, TasteSupport>{};
+  TasteSupport? supportFor(TasteNote n) =>
+      n.locked || _fromPortrait.contains(n.id) ? null : _support[n.id];
+  ({String artist, TasteSupport support})? observing;
+  bool fromPortrait(TasteNote n) => _fromPortrait.contains(n.id);
+  bool _canLearn(String id) =>
+      !_hidden.contains(id) && _entries[id]?.locked != true;
   bool eligible(TasteNote n) =>
-      !_hidden.contains(n.id) &&
-      (_entries[n.id]?.locked != true || _fromPortrait.contains(n.id));
+      _canLearn(n.id) &&
+      (n.scene.isEmpty || _canLearn(TasteNote(n.value, tag: n.tag).id));
   // Inferred listening trends can change while a snapshot is being analyzed.
   // Only explicit edits and previous portrait evidence invalidate that snapshot.
   Object get portraitInputs => (
     Object.hashAllUnordered(_axes.values),
     Object.hashAllUnordered(_hidden),
     Object.hashAllUnordered(_fromPortrait),
+    _corrected,
     Object.hashAllUnordered(seen),
     Object.hashAllUnordered(
       entries
@@ -147,6 +229,10 @@ class SenseJournal extends ChangeNotifier {
           }
         }
         if (line.startsWith('> ')) _portrait = line.substring(2);
+        if (line == '<!-- portrait-corrected -->') _corrected = true;
+        final pinned = RegExp(r'^<!-- pinned-profile ([a-f0-9]{64}) -->$')
+            .firstMatch(line);
+        if (pinned != null) _pinnedFromPortrait.add(pinned[1]!);
         final hash = RegExp(r'^<!-- omit ([a-f0-9]{64}) -->$').firstMatch(line);
         if (hash != null) _hidden.add(hash[1]!);
         if (!line.startsWith('- ')) continue;
@@ -196,6 +282,7 @@ class SenseJournal extends ChangeNotifier {
       throw const FormatException('请先精简记忆');
     }
     if (portrait != null) {
+      _corrected = false;
       if (portrait.isEmpty) {
         _seen.clear();
       } else {
@@ -211,6 +298,13 @@ class SenseJournal extends ChangeNotifier {
         for (final axis in axes) {
           final old = _axes[axis.key];
           if (old?.manual == true) continue;
+          if (_portrait.isNotEmpty &&
+              axis.manual &&
+              (axis.trust == AxisTrust.rejected ||
+                  old != null && old.text != axis.text)) {
+            _corrected = true;
+            _seen.clear();
+          }
           _axes[axis.key] = axis.changedFrom(old?.text ?? '');
         }
       }
@@ -218,9 +312,11 @@ class SenseJournal extends ChangeNotifier {
       _portraitDate = portrait.isEmpty ? null : DateTime.now();
       _entries.removeWhere((id, _) => _fromPortrait.contains(id));
       _fromPortrait.clear();
+      _pinnedFromPortrait.clear();
     }
     for (final n in [...preserve, ...choices]) {
       if (_entries[n.id]?.locked == true || !validTaste(n.value)) continue;
+      if (portrait == null) _detach(n.id, n.pin(true));
       _hidden.remove(n.id);
       _entries[n.id] = portrait == null ? n.pin(true) : n;
       if (portrait != null && !n.locked) _fromPortrait.add(n.id);
@@ -238,22 +334,29 @@ class SenseJournal extends ChangeNotifier {
                 !sensePeriods.contains(next.scene)))) {
       throw const FormatException('偏好格式无效');
     }
-    if (next != null && old == null && _entries.length >= 192) {
+    if (next != null &&
+        old == null &&
+        !_entries.containsKey(next.id) &&
+        _entries.length >= 192) {
       throw const FormatException('请先精简记忆');
     }
     if (old != null) {
       _seen.clear();
-      if (_fromPortrait.remove(old.id)) _clearProfile();
+      _detach(old.id, next);
       _entries.remove(old.id);
       if (old.id != next?.id) _hidden.add(old.id);
     }
     if (next != null) {
-      if (_fromPortrait.remove(next.id)) _clearProfile();
+      if (old?.id != next.id) _detach(next.id, next);
       _hidden.remove(next.id);
       _entries[next.id] = next;
     }
-    return _publish();
+    final saved = _publish();
+    onEdit?.call();
+    return saved;
   }
+
+  VoidCallback? onEdit;
 
   Future<void> refresh(
     List<SenseSong> songs,
@@ -268,98 +371,157 @@ class SenseJournal extends ChangeNotifier {
         if (s.id.startsWith('local:')) s.id: s,
     };
     final days = <String, List<SenseEvent>>{};
-    final evidence = <String, Set<String>>{};
-    final weights = <String, double>{};
-    final candidates = <String, TasteNote>{};
     final recent = <String, int>{};
-    final keys = <(String, bool, String), String>{};
-    String keyFor(TasteNote n) =>
-        keys.putIfAbsent((n.value, n.tag, n.scene), () => n.id);
+    final candidates = <(bool, String, String), _Support>{};
+    final decay = <String, double>{};
+    final observations = <String, int>{};
+    _Support group(String name, String scene, {bool tag = false}) =>
+        candidates.putIfAbsent((
+          tag,
+          name.toLowerCase(),
+          scene,
+        ), () => _Support(TasteNote(name, tag: tag, scene: scene)));
+    void count(String day, DateTime time, String scope) {
+      decay.putIfAbsent(
+        day,
+        () => math.pow(.5, clock.difference(time).inDays / 30).toDouble(),
+      );
+      observations[scope] = (observations[scope] ?? 0) + 1;
+    }
+
     for (final e in events) {
+      if (local.containsKey(e.id) && inLearningWindow(e, clock)) {
+        (days[_day(e.time)] ??= []).add(e);
+      }
+    }
+    final works = <String, String>{};
+    final week = listeningWeekStart(clock);
+    for (final e in preferenceEvents(events, clock)) {
       final song = local[e.id];
-      if (song == null ||
-          e.time.isAfter(clock) ||
-          clock.difference(e.time) >= const Duration(days: 90)) {
+      if (song == null || song.trackOnly || !e.direct || e.weight <= 0) {
         continue;
       }
-      final day = _day(e.time);
-      (days[day] ??= []).add(e);
       final artist = song.artist.trim();
-      if (validTaste(artist) &&
-          e.weight > 0 &&
-          clock.difference(e.time).inDays < 7) {
+      if (!validTaste(artist) || !individualArtist(artist)) continue;
+      final work = works.putIfAbsent(e.id, () => senseWork(song.title));
+      if (work.isEmpty) continue;
+      final day = _day(e.time);
+      final scope = senseScenes.contains(e.scene)
+          ? e.scene
+          : sensePeriod(e.time);
+      if (!e.time.isBefore(week)) {
         recent.update(artist, (v) => v + 1, ifAbsent: () => 1);
       }
-      for (final scene in [
-        '',
-        if (senseScenes.contains(e.scene)) e.scene else sensePeriod(e.time),
-      ]) {
-        for (final n in [
-          if (validTaste(artist)) TasteNote(artist, scene: scene),
-          for (final tag in song.tags)
-            if (senseTags.contains(tag))
-              TasteNote(tag, tag: true, scene: scene),
-        ]) {
-          final key = keyFor(n);
-          candidates[key] = n;
-          if (e.weight > 0) (evidence[key] ??= {}).add(day);
-          weights[key] = (weights[key] ?? 0) + e.weight;
+      count(day, e.time, scope);
+      for (final scene in ['', scope]) {
+        group(artist, scene).add(day, work, artist, e.weight);
+        for (final tag in song.tags.where(senseTags.contains)) {
+          group(tag, scene, tag: true).add(day, work, artist, e.weight);
         }
       }
     }
     final platformDays = <String, List<String>>{};
     for (final row in totals.entries) {
       final (day, artist, scene, reason) = row.key;
-      final date = DateTime.tryParse(day);
+      final date = listeningDate(day);
       if (date == null ||
           date.isAfter(clock) ||
-          clock.difference(date).inDays >= 90) {
+          clock.difference(date) >= senseRetention ||
+          !validTaste(artist)) {
         continue;
       }
-      (platformDays[day] ??= []).add(
-        '- $artist · ${scene.isEmpty ? "全部" : scene} · $reason · 权重 ${row.value}',
-      );
-      for (final scope in ['', if (scene.isNotEmpty) scene]) {
-        final n = TasteNote(artist, scene: scope);
-        final k = keyFor(n);
-        candidates[k] = n;
-        weights[k] = (weights[k] ?? 0) + row.value;
-        if (row.value > 0) (evidence[k] ??= {}).add(day);
-      }
       days.putIfAbsent(day, () => []);
+      if (reason != 'chosen') {
+        (platformDays[day] ??= []).add(
+          '- $artist · ${scene.isEmpty ? "全部" : scene} · $reason · 权重 ${row.value}',
+        );
+        continue;
+      }
+      // Legacy aggregates cannot distinguish autopilot from intent.
+      if (!individualArtist(artist) || row.value < 1 || row.value > 2) continue;
+      count(day, date, scene);
+      group(artist, '').addCloud(day, row.value);
+      if (scene.isNotEmpty) group(artist, scene).addCloud(day, row.value);
     }
-    final sorted =
-        weights.keys
-            .where((k) => (evidence[k]?.length ?? 0) >= 3 && weights[k]! >= 5)
-            .toList()
-          ..sort((a, b) => weights[b]!.compareTo(weights[a]!));
+    _support.clear();
+    observing = null;
+    final sorted = <TasteNote>[];
+    final total = observations.values.fold(0, (a, b) => a + b);
+    for (final g in candidates.values) {
+      final n = g.note;
+      final support = g.measure(decay);
+      if (support.days < 3 ||
+          support.strength < 5 ||
+          support.works < (n.tag ? 3 : 2) ||
+          n.tag && support.artists < 3) {
+        if (!n.tag &&
+            n.scene.isEmpty &&
+            eligible(n) &&
+            !_fromPortrait.contains(n.id) &&
+            support.strength > (observing?.support.strength ?? 0)) {
+          observing = (artist: n.value, support: support);
+        }
+        continue;
+      }
+      // A single time of day in the entire history gives no comparison.
+      // Avoid duplicating every general preference in the evening section.
+      if (n.scene.isNotEmpty) {
+        final inside = observations[n.scene] ?? 0, outside = total - inside;
+        final all = group(n.value, '', tag: n.tag);
+        if (outside < 3 ||
+            inside == 0 ||
+            g._points.length / inside -
+                    (all._points.length - g._points.length) / outside <
+                .15) {
+          continue;
+        }
+      }
+      _support[n.id] = support;
+      sorted.add(n);
+    }
+    sorted.sort((a, b) {
+      final order = _support[b.id]!.strength.compareTo(
+        _support[a.id]!.strength,
+      );
+      return order == 0 ? a.value.compareTo(b.value) : order;
+    });
     _entries.removeWhere(
       (id, n) => n.expired || (!n.locked && !_fromPortrait.contains(id)),
     );
+    _fromPortrait.removeWhere((id) => !_entries.containsKey(id));
     final counts = <(String, bool), int>{};
-    for (final key in sorted) {
-      final n = candidates[key]!;
+    for (final n in sorted) {
       final group = (n.scene, n.tag);
-      if (_hidden.contains(key) ||
-          _entries.containsKey(key) ||
-          (counts[group] ?? 0) >= 5) {
+      if (!eligible(n) ||
+          _entries.containsKey(n.id) ||
+          (counts[group] ?? 0) >= 5 ||
+          _entries.length >= 192) {
         continue;
       }
       counts[group] = (counts[group] ?? 0) + 1;
-      _entries[key] = n;
+      _entries[n.id] = n;
     }
     final top = recent.keys.toList()
       ..sort((a, b) => recent[b]!.compareTo(recent[a]!));
+    String summary(TasteNote n) {
+      final s = _support[n.id]!;
+      return '- ${n.scene.isEmpty ? "全部" : n.scene} · ${n.value} · ${s.days} 天'
+          ' · ${s.platform ? "至少" : ""}${s.works} 首'
+          '${n.tag ? " · ${s.artists} 位歌手" : ""} · 权重 ${s.strength.toStringAsFixed(1)}';
+    }
+
     _documents = {
       'PROFILE.md': [
         '# 音乐画像',
         '',
-        '最近七天 · 正向行为',
+        '最近七天 · 本地主动选择',
         for (final a in top.take(8)) '- $a · ${recent[a]} 次',
         '',
-        '跨日偏好 · 至少 3 天，累计权重至少 5',
-        for (final k in sorted.where((k) => !_hidden.contains(k)).take(32))
-          '- ${candidates[k]!.scene.isEmpty ? "全部" : candidates[k]!.scene} · ${candidates[k]!.value} · ${evidence[k]!.length} 天 · 权重 ${weights[k]}',
+        '跨日偏好 · 至少 3 天，歌手至少 2 首，标签至少 3 首、3 位歌手',
+        '每天最多 4 分，30 天权重减半，累计至少 5 分。自动播放不计入。',
+        for (final n
+            in sorted.where((n) => identical(n, _entries[n.id])).take(32))
+          summary(n),
       ].join('\n'),
       'RULES.md': [
         '# 明确的排除规则',
@@ -386,9 +548,9 @@ class SenseJournal extends ChangeNotifier {
             ...platformDays[entry.key]!,
           ],
           '',
-          '本地正向反馈歌手',
+          '本地主动选择的歌手',
           ...entry.value
-              .where((e) => e.weight > 0)
+              .where((e) => e.direct && e.weight > 0)
               .map((e) => local[e.id]!.artist.trim())
               .where(validTaste)
               .toSet()
@@ -407,6 +569,8 @@ class SenseJournal extends ChangeNotifier {
       '# XL Sense · 音乐记忆',
       '',
       if (_portrait.isNotEmpty) ...['## 已确认的音乐画像', '> $_portrait', ''],
+      if (_corrected) '<!-- portrait-corrected -->',
+      for (final id in _pinnedFromPortrait) '<!-- pinned-profile $id -->',
       if (_portrait.isNotEmpty && _portraitDate != null)
         '<!-- portrait-updated ${_portraitDate!.toUtc().toIso8601String()} -->',
       if (_axes.isNotEmpty || _previousPortrait.isNotEmpty)

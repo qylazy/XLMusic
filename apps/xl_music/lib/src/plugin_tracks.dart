@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app_language.dart';
+
 import 'account_ui.dart';
 import 'accounts.dart';
 import 'cloud_library.dart';
@@ -187,7 +189,7 @@ class _ActionTracksState extends State<_ActionTracks> {
                     ),
                   ),
                   IconButton(
-                    tooltip: '关闭',
+                    tooltip: tr(context, '关闭', 'Close'),
                     icon: const Icon(Icons.close_rounded),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -199,7 +201,19 @@ class _ActionTracksState extends State<_ActionTracks> {
                     ? Center(
                         child: _busy
                             ? const CircularProgressIndicator()
-                            : Text(_error ? '未能读取平台歌曲' : '没有相关歌曲'),
+                            : Text(
+                                _error
+                                    ? tr(
+                                        context,
+                                        '未能读取平台歌曲',
+                                        'Could not load tracks',
+                                      )
+                                    : tr(
+                                        context,
+                                        '没有相关歌曲',
+                                        'No related tracks',
+                                      ),
+                              ),
                       )
                     : LayoutBuilder(
                         builder: (context, size) => UnifiedTrackList(
@@ -219,10 +233,10 @@ class _ActionTracksState extends State<_ActionTracks> {
                   onPressed: _busy ? null : _load,
                   child: Text(
                     _busy
-                        ? '载入中'
+                        ? tr(context, '载入中', 'Loading')
                         : _error
-                        ? '重试'
-                        : '加载更多',
+                        ? tr(context, '重试', 'Retry')
+                        : tr(context, '加载更多', 'Load more'),
                   ),
                 ),
             ],
