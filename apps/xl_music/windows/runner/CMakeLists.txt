@@ -12,7 +12,9 @@ add_executable(${BINARY_NAME} WIN32
   "lyrics_host.cpp"
   "media_host.cpp"
   "player_host.cpp"
+  "soda_client.cpp"
   "web_host.cpp"
+  "qq_web_request.cpp"
   "secure_store.cpp"
   "main.cpp"
   "utils.cpp"
@@ -42,7 +44,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE dwmapi crypt32 shell32 advapi32 gdiplus shlwapi windowsapp)
+target_link_libraries(${BINARY_NAME} PRIVATE dwmapi crypt32 shell32 advapi32 gdiplus shlwapi windowsapp wintrust version)
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 include("${CMAKE_CURRENT_LIST_DIR}/webview.cmake")
 

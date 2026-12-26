@@ -1947,6 +1947,10 @@ final class AccountController extends ChangeNotifier {
         final response = await operation.wait(
           _invoke(platform, 'qqStreamUri', {'trackId': trackId}),
         );
+        if (response case {'xlQqPlayback': String raw}) {
+          if (raw.isEmpty) throw qrStreamAddressMissing;
+          return verifiedQqWebsiteUri(raw) ?? (throw qrStreamUnsafeMedia);
+        }
         if (response is! String) throw qrStreamInvalidResponse;
         if (response.isEmpty) throw qrStreamAddressMissing;
         return accountHttpsUri(response) ?? (throw qrStreamUnsafeMedia);

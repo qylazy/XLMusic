@@ -30,7 +30,7 @@ case "${1:-help}" in
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
     cargo build --locked -p xl_core -p xl-source-worker
-    node --test sdk/typescript/*.test.mjs
+    node --test sdk/typescript/*.test.mjs scripts/test-windows-website.mjs
     python3 crates/updater/tests/test_local_release.py
     dart analyze --fatal-infos
     export FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR="${CARGO_TARGET_DIR:-$root/target}/debug"

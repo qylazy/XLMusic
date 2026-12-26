@@ -116,7 +116,7 @@ function Test-PackedPlayer([string]$Directory) {
         $checks = @{21='native channel';22='Rust library import';23='audio features, artwork and SQLite';
             24='XL Sense worker';25='Windows credential storage';26='libmpv playback and seek';
             27='queue restoration';28='Flutter workspace';29='temporary directory cleanup';
-            30='desktop lyrics and island'}
+            30='desktop lyrics and island';31='XL Sense mix and music memory restoration'}
         $what = $checks[$process.ExitCode]
         throw "Packaged player failed ($($process.ExitCode)) $what"
     }
@@ -129,6 +129,11 @@ try {
     if ($Stage -in 'All','Build') {
         Invoke-Checked flutter @('pub','get','--enforce-lockfile')
         Invoke-Checked flutter @('build','windows','--release','--no-pub')
+        $oldReader = $env:XL_WEB_READER
+        try {
+            $env:XL_WEB_READER = Join-Path $app 'build/windows/x64/runner/xl_qq_reader.js'
+            Invoke-Checked node @('--test',(Join-Path $root 'scripts/test-windows-website.mjs'))
+        } finally { $env:XL_WEB_READER = $oldReader }
         # Stage only app files. Do not ship developer symbols or any previous ZIP.
         $stageRoot = Join-Path ([IO.Path]::GetTempPath()) ('xl-stage-' + [guid]::NewGuid())
         New-Item -ItemType Directory -Path $stageRoot | Out-Null

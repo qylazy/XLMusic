@@ -5,6 +5,84 @@ import 'package:xl_music/src/accounts/models.dart';
 import 'package:xl_music/src/accounts/website.dart';
 
 void main() {
+  test('QQ personal page accepts the verified owner outside page evidence', () {
+    final key = 'u:${'a' * 64}';
+    final raw = {
+      'xlWebsiteEvidence': jsonEncode({
+        'signedIn': true,
+        'library': true,
+        'historyAccountKey': key,
+      }),
+    };
+    AccountWebSnapshot readKey(String? verified) => readWebsiteSnapshot(
+      AccountPlatform.qq,
+      {...raw, 'verifiedAccountKey': ?verified},
+    );
+    expect(readKey(null).historyAccountKey, isNull);
+    expect(readKey('invalid').historyAccountKey, isNull);
+    expect(readKey(key).historyAccountKey, key);
+  });
+
+  test('QQ desktop daily rows go through the same validation as on Mac', () {
+    Object body({
+      int next = 51,
+      String cover = 'https://y.gtimg.cn/test.png',
+    }) => {
+      'xlQqPage': jsonEncode({
+        'items': [
+          {
+            'id': 'https://y.qq.com/n/ryqq_v2/songDetail/test001',
+            'name': 'Test',
+            'subtitle': 'Artist',
+            'durationMs': '30200',
+            'coverUrl': cover,
+          },
+        ],
+        'nextOffset': next,
+      }),
+    };
+    final page = readQqLibraryPage(body(), 'daily', 50, 50);
+    expect(page.items.single.coverUrl?.host, 'y.gtimg.cn');
+    expect(page.items.single.durationMs, 30200);
+    expect(page.personalized, isTrue);
+    expect(page.nextOffset, 51);
+    final invalid = body(cover: 'https://example.org/invalid');
+    expect(
+      readQqLibraryPage(invalid, 'daily', 50, 50).items.single.coverUrl,
+      isNull,
+    );
+    for (final bad in [
+      body(next: 50),
+      {'xlQqPage': '{'},
+      {'xlQqPage': 'x' * 512001},
+    ]) {
+      expect(
+        () => readQqLibraryPage(bad, 'daily', 50, 50),
+        throwsA(same(invalidWebsiteResponse)),
+      );
+    }
+  });
+
+  test('QQ playback only accepts bounded official single-track grants', () {
+    const url = 'https://dl.stream.qqmusic.qq.com/M500test.mp3';
+    const ok = '$url?vkey=sample&uin=&platform=web';
+    expect(verifiedQqWebsiteUri(ok).toString(), ok);
+    for (final invalid in [
+      ok.replaceFirst('https:', 'http:'),
+      ok.replaceFirst('dl.', 'example.'),
+      ok.replaceFirst('M500', '../M500'),
+      '$url?vkey=',
+      '$url?uin=fixture',
+      '$ok&vkey=test',
+      '$ok&next=invalid',
+      '$ok#hidden',
+      '$ok\n',
+      '$url?vkey=${'x' * 4096}',
+    ]) {
+      expect(verifiedQqWebsiteUri(invalid), isNull);
+    }
+  });
+
   Map<String, Object?> row(String url) => {
     'href': url,
     'name': 'Sample',

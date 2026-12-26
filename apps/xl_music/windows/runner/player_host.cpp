@@ -1,4 +1,5 @@
 #include "player_host.h"
+#include "soda_client.h"
 
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Media.Control.h>
@@ -53,6 +54,18 @@ std::string Display(const winrt::hstring& value) {
 }
 
 Response Run(const std::string& provider, const std::string& method) {
+  if (method == "openSodaClient") {
+    switch (OpenSodaClient()) {
+      case SodaLaunch::opened:
+        return {};
+      case SodaLaunch::missing:
+        return {"not_found", "Soda Music is not installed", {}};
+      case SodaLaunch::untrusted:
+        return {"forbidden", "Could not verify the Soda Music signature", {}};
+      case SodaLaunch::failed:
+        return {"unavailable", "Could not start Soda Music", {}};
+    }
+  }
   const auto manager = Await(Manager::RequestAsync());
   for (const auto& session : manager.GetSessions()) {
     if (!Matches(provider, std::wstring(session.SourceAppUserModelId().c_str()))) continue;
@@ -108,9 +121,11 @@ PlayerHost::~PlayerHost() {
 void PlayerHost::Invoke(const Call& call, Reply reply) {
   const auto provider = Text(call.arguments(), "provider");
   const auto method = call.method_name();
-  if ((provider != "apple" && provider != "spotify") ||
-      (method != "desktopConnect" && method != "desktopStatus" && method != "desktopPause" &&
-       method != "desktopResume" && method != "desktopNext" && method != "desktopPrevious")) {
+  if (method != "openSodaClient" &&
+      ((provider != "apple" && provider != "spotify") ||
+       (method != "desktopConnect" && method != "desktopStatus" && method != "desktopPause" &&
+        method != "desktopResume" && method != "desktopNext" &&
+        method != "desktopPrevious"))) {
     return reply->Error("unsupported", "此播放器仅支持当前会话的播放控制");
   }
   if (replies_.size() >= 4) return reply->Error("busy", "正在等待播放器响应");
@@ -165,7 +180,7 @@ bool PlayerHost::Message(UINT message, WPARAM id) {
 }
 
 bool PlayerHost::CheckPolicy() {
-  return Matches("spotify", L"Spotify.exe") &&
+  return CheckSodaClientPolicy() && Matches("spotify", L"Spotify.exe") &&
          Matches("apple", L"AppleInc.AppleMusicWin_nzyj5cx40ttqa!App") &&
          !Matches("apple", L"Spotify.exe") && !Matches("spotify", L"MySpotify.exe") &&
          !Matches("apple", L"msedge.exe");

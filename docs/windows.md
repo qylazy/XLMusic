@@ -7,12 +7,13 @@
 - 曲库、搜索、播放队列、收藏、历史、账号、插件、设置、歌词和 XL Sense 共用桌面界面。默认遵循系统主题，支持分别切换语言、明暗和强调色。
 - XL Sense 可离线扫描曲库和提取特征。联网补选、AI 服务、授权账号分别控制，详见 [XL Sense](sense.md) 和[验证记录](sense-verification.md)。
 - Windows 账号凭据由当前用户的 DPAPI 保护。请在目标电脑重新连接账号。不要直接从 Mac 复制账号文件或依赖绝对路径的队列。
+- 点击“打开汽水音乐”会查找官方客户端的安装位置并验证启动器签名、发行方和产品名称。客户端与 XLMusic 的登录会话相互独立。找不到应用或无法验证时，仍可使用内置的扫码入口。
 - 官方网页使用单独的 WebView2 配置目录。如果系统没有 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，需要先安装才能打开内嵌网页。本机播放不需要登录网页。
 - 系统媒体控制、托盘、全局快捷键、桌面歌词及灵动岛由 Windows 原生宿主提供。控制其他播放器需要对方公开当前系统媒体会话。Apple Music 在 Windows 使用官网和系统媒体控制。MusicKit 和 Sparkle 依赖 macOS，Windows 测试包更新时请先退出，再解压新包。
 
 ## 构建
 
-使用 Windows x64、PowerShell 7、[Visual Studio 的 C++ 桌面开发工作负载和 Windows SDK](https://docs.flutter.dev/platform-integration/windows/setup)、Flutter 与 Rust MSVC 工具链。版本见[工作流](../.github/workflows/windows-release.yml)。从仓库根目录执行以下命令。
+使用 Windows x64、PowerShell 7、[Visual Studio 的 C++ 桌面开发工作负载和 Windows SDK](https://docs.flutter.dev/platform-integration/windows/setup)、Node.js 22、Flutter 与 Rust MSVC 工具链。版本见[工作流](../.github/workflows/windows-release.yml)。从仓库根目录执行以下命令。
 
 ```powershell
 flutter doctor -v
@@ -23,7 +24,7 @@ flutter config --enable-windows-desktop
 [脚本](../scripts/windows-release.ps1)也支持分步执行。默认顺序为 Build、Verify、Test。请在对应提交构建后执行验证，避免使用其他版本的 ZIP。
 
 1. **Build** 锁定依赖进行 AOT 构建，打包 Rust 核心和独立插件进程、媒体库、WebView2 加载器、Visual C++ x64 运行库、Flutter 资源和声明。检查 PE 架构、必需文件和 ZIP 的 SHA-256。
-2. **Verify** 将 ZIP 解压至含中文和空格的临时目录。运行 `xl_music.exe --verify-package`，用临时数据完成离线验证。检查原生通道、导入、音频特征缓存、封面、插件、凭据往返、两种歌词窗口、静音播放、暂停、定位、队列恢复和 Flutter 主界面。再用包内库运行桥接和歌词测试。
+2. **Verify** 将 ZIP 解压至含中文和空格的临时目录。运行 `xl_music.exe --verify-package`，用临时数据完成离线验证。检查原生通道、导入、音频特征缓存、封面、插件、XL Sense 选歌及收藏记忆重载、凭据往返、两种歌词窗口、静音播放、暂停、定位、队列恢复和 Flutter 主界面。再用包内库运行桥接和歌词测试。
 3. **Test** 重新解压并运行应用测试及布局测试。即使原生编译失败，CI 仍尝试用调试库运行应用测试以收集失败信息。只有完整流程成功才上传本次 ZIP，保留 14 天。
 
 本地输出位于 `dist/XLMusic-Windows-x64.zip`。可用 `Get-FileHash .\dist\XLMusic-Windows-x64.zip -Algorithm SHA256` 核对摘要。测试构建不创建 GitHub Release，也不更新已有安装。

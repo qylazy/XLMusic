@@ -12,6 +12,10 @@ import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
+import 'accounts.dart';
+import 'cloud_library.dart';
+import 'cloud_playback.dart';
+import 'collection_store.dart';
 import 'cover_store.dart';
 import 'desktop_lyrics.dart';
 import 'desktop_lyrics_protocol.dart';
@@ -19,6 +23,10 @@ import 'home.dart';
 import 'library.dart';
 import 'local_audio.dart';
 import 'playback.dart';
+import 'plugin_registry.dart';
+import 'sense/controller.dart';
+import 'sense/memory.dart';
+import 'sense/models.dart';
 import 'sources.dart';
 
 Future<void> verifyWindowsPackage(
@@ -133,6 +141,9 @@ Future<void> verifyWindowsPackage(
     await native.setProperty('ao', 'null');
     await native.setProperty('vo', 'null');
     await native.setProperty('mute', 'yes');
+    stage = 31;
+    await verifyDesktopSense(root, library, engine, song);
+    stage = 26;
     await engine.open([song], 0);
     for (
       var i = 0;
@@ -189,6 +200,77 @@ Future<void> verifyWindowsPackage(
     watchdog.cancel();
   }
   exit(status);
+}
+
+/// Runs in the isolated package check only. Exercise the bundled worker,
+/// a real local mix and a disk round trip, without accounts or an AI key.
+Future<void> verifyDesktopSense(
+  Directory sandbox,
+  Library library,
+  Deck deck,
+  LibraryTrack song, {
+  String? workerPath,
+}) async {
+  final scratch = await sandbox.createTemp('推荐 ');
+  final sources = SourceStore(scratch, workerPath: workerPath);
+  final plugin = await sources.inspectBytes(
+    Uint8List.sublistView(
+      await rootBundle.load('assets/plugins/sense.xlplugin'),
+    ),
+  );
+  await sources.install(plugin);
+  final plugins = PluginRegistry(sources);
+  final accounts = AccountController.withDependencies();
+  final cloud = CloudLibrary(accounts, plugins: plugins);
+  final player = CloudPlayback(deck, accounts, plugins: plugins);
+  final store = CollectionStore(null, deck, library);
+  try {
+    await plugins.load();
+    final controller = SenseController(
+      scratch,
+      store,
+      cloud,
+      player,
+      plugins,
+      null,
+    );
+    final id = senseTrackId(song);
+    try {
+      await controller.load(store.load());
+      controller.select(plugins.recommender(plugin.id)!);
+      await controller.memory.setEnabled(true);
+      await store.toggleFavorite(song);
+      await controller.generate();
+      if (id == null ||
+          !controller.ready ||
+          controller.budget.calls != 0 ||
+          !controller.results.any((result) => result.id == id)) {
+        throw StateError('Local selection did not include the fixture');
+      }
+      await controller.memory.flush();
+      await controller.journal.flush();
+    } finally {
+      controller.dispose();
+    }
+    final memory = SenseMemory(scratch, deck, store);
+    try {
+      await memory.load();
+      if (memory.events
+              .where((event) => event.id == id && event.reason == 'favorite')
+              .length !=
+          1) {
+        throw StateError('Favorite signal failed to round-trip');
+      }
+    } finally {
+      memory.dispose();
+    }
+  } finally {
+    store.dispose();
+    player.dispose();
+    cloud.dispose();
+    accounts.dispose();
+    plugins.dispose();
+  }
 }
 
 Uint8List _fixture() {

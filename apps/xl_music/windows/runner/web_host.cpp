@@ -1,4 +1,5 @@
 #include "web_host.h"
+#include "qq_web_request.h"
 
 #include <wrl.h>
 #if defined(_MSC_VER)
@@ -15,6 +16,7 @@ using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 constexpr wchar_t kClass[] = L"XLMusic.AccountWindow";
 constexpr UINT_PTR kLimit = 1;
+constexpr UINT_PTR kQqDeadline = 2;
 
 struct Site {
   std::wstring title;
@@ -126,9 +128,9 @@ std::wstring Destination(const std::string& id, const std::string& action) {
   return {};
 }
 
-std::wstring Reader() {
+std::wstring Reader(WORD resource = 201) {
   const auto module = GetModuleHandleW(nullptr);
-  const auto entry = FindResourceW(module, MAKEINTRESOURCEW(201), RT_RCDATA);
+  const auto entry = FindResourceW(module, MAKEINTRESOURCEW(resource), RT_RCDATA);
   const auto data = entry ? LoadResource(module, entry) : nullptr;
   const auto bytes = data ? static_cast<const char*>(LockResource(data)) : nullptr;
   return bytes ? Wide(std::string(bytes, SizeofResource(module, entry))) : std::wstring();
@@ -187,6 +189,8 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
   unsigned navigation = 0;
   bool clearing = false;
   bool loading = false;
+  bool personalQQ = false;
+  QqWebRequest qq;
 
   Page(Channel& channel, const std::string& name, const std::wstring& root)
       : accounts(channel),
@@ -201,6 +205,8 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
 
   void Close(bool notify) {
     ++generation;
+    personalQQ = false;
+    qq.Invalidate();
     const auto old = window;
     window = nullptr;
     if (old) {
@@ -241,6 +247,10 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
             self->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
           break;
         case WM_TIMER:
+          if (w == kQqDeadline) {
+            KillTimer(hwnd, kQqDeadline);
+            self->qq.Cancel("timeout");
+          }
           if (w == kLimit && self->pending) self->Fail("timeout", "官网窗口响应超时，请重试");
           return 0;
         case WM_DPICHANGED: {
@@ -320,13 +330,38 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
         FAILED(view.As(&downloads)) || FAILED(settings->put_AreDevToolsEnabled(FALSE)) ||
         FAILED(settings->put_AreHostObjectsAllowed(FALSE)) ||
         FAILED(settings->put_AreDefaultContextMenusEnabled(FALSE)) ||
-        FAILED(settings->put_IsWebMessageEnabled(FALSE)) ||
+        FAILED(settings->put_IsWebMessageEnabled(id == "qq")) ||
         FAILED(privacy->put_IsGeneralAutofillEnabled(FALSE)) ||
         FAILED(privacy->put_IsPasswordAutosaveEnabled(FALSE)))
       return false;
     const auto weak = weak_from_this();
     const auto token = generation;
     EventRegistrationToken event{};
+    // The only page-to-host message is a bounded reply. It is checked
+    // against the exact top-level URL, active window and one-use ticket.
+    if (id == "qq" &&
+        FAILED(view->add_WebMessageReceived(
+            Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+                [weak, token](
+                    ICoreWebView2*,
+                    ICoreWebView2WebMessageReceivedEventArgs* eventArgs) -> HRESULT {
+                  auto self = weak.lock();
+                  if (!self || self->generation != token || !self->qq.pending()) return S_OK;
+                  PWSTR source = nullptr, value = nullptr;
+                  if (FAILED(eventArgs->get_Source(&source))) return S_OK;
+                  const auto origin = Take(source);
+                  if (!QqWebRequest::PersonalPage(origin) ||
+                      FAILED(eventArgs->TryGetWebMessageAsString(&value)))
+                    return S_OK;
+                  const auto message = Utf8(value);
+                  CoTaskMemFree(value);
+                  self->qq.Receive(origin, Source(self->view.Get()), message);
+                  if (!self->qq.pending()) KillTimer(self->window, kQqDeadline);
+                  return S_OK;
+                })
+                .Get(),
+            &event)))
+      return false;
     auto guard = [weak, token](bool frame) {
       return Callback<ICoreWebView2NavigationStartingEventHandler>(
           [weak, token, frame](ICoreWebView2*,
@@ -339,6 +374,8 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
               return args->put_Cancel(TRUE);
             }
             if (!frame) {
+              self->qq.Invalidate();
+              KillTimer(self->window, kQqDeadline);
               self->loading = true;
               ++self->navigation;
               if (url != self->target) self->selection.clear();
@@ -435,6 +472,8 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
                     ? action
                     : "";
     if (erase && window) Close(false);
+    qq.Invalidate();
+    personalQQ = id == "qq" && action == "login" && !erase;
     const DWORD flags = GetFileAttributesW(directory.c_str());
     const DWORD error = GetLastError();
     if (flags != INVALID_FILE_ATTRIBUTES &&
@@ -466,10 +505,42 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     if (FAILED(hr)) Fail("web_open_failed", "未能启动 Microsoft Edge WebView2 运行时");
   }
 
+  void Qq(const QqWebQuery& query, Reply reply) {
+    if (!personalQQ || !view || loading || clearing) {
+      return reply->Error("web_changed", "请在官网重新扫码");
+    }
+    const auto url = Source(view.Get());
+    const auto ticket = qq.Start(url, query, std::move(reply));
+    if (ticket.empty()) return;
+    static const std::wstring script = Reader(202);
+    const bool checking = query.section == "verify";
+    if (script.empty() || !SetTimer(window, kQqDeadline, checking ? 4200 : 21000, nullptr))
+      return qq.Cancel("unavailable");
+    const auto js = script + L"(" + JsString(ticket) + L"," + JsString(url) + L"," +
+                    JsString(Wide(query.section)) + L"," + std::to_wstring(query.offset) +
+                    L"," + std::to_wstring(query.limit) + L"," + JsString(Wide(query.item)) +
+                    L"," + JsString(qq.owner()) + L")";
+    const auto hr = view->ExecuteScript(
+        js.c_str(),
+        Callback<ICoreWebView2ExecuteScriptCompletedHandler>([weak = weak_from_this(),
+                                                              ticket](HRESULT status,
+                                                                      LPCWSTR) -> HRESULT {
+          if (auto self = weak.lock(); self && FAILED(status) && self->qq.matches(ticket))
+            self->qq.Cancel("unavailable");
+          return S_OK;
+        }).Get());
+    if (FAILED(hr)) qq.Cancel("unavailable");
+  }
+
   void Read(Reply reply) {
     if (!view || clearing) return reply->Error("web_closed", "官网窗口已关闭");
     const auto url = Source(view.Get());
-    if (loading || !Readable(site, url)) {
+    if (personalQQ && !loading && QqWebRequest::PersonalPage(url)) {
+      QqWebQuery query;
+      query.section = "verify";
+      return Qq(query, std::move(reply));
+    }
+    if (personalQQ || loading || !Readable(site, url)) {
       return reply->Success(Value(
           Map{{Value("xlWebsiteEvidence"), Value(loading ? "{\"loading\":true}" : "{}")}}));
     }
@@ -519,6 +590,11 @@ void WebHost::Invoke(const Call& call, Reply reply) {
   if (!kSites.count(id)) return reply->Error("unsupported", "此平台不支持官网窗口");
   auto& page = pages_[id];
   if (!page) page = std::make_shared<Page>(accounts_, id, root_);
+  if (method == "qqLibraryPage" || method == "qqStreamUri" || method == "qqSetFavorite") {
+    QqWebQuery request;
+    if (!request.Parse(call)) return reply->Error("invalid_arguments", "无效的 QQ 曲库请求");
+    return page->Qq(request, std::move(reply));
+  }
   if (method == "webSnapshot") return page->Read(std::move(reply));
   if (method == "webClose") {
     page->Close(false);
@@ -535,7 +611,8 @@ void WebHost::Invoke(const Call& call, Reply reply) {
 
 bool WebHost::CheckPolicy() {
   const auto& site = kSites.at("apple");
-  return Reader().size() > 10000 && Allowed(site, L"https://music.apple.com/library/") &&
+  return Reader().size() > 10000 && Reader(202).size() > 30000 &&
+         QqWebRequest::CheckPolicy() && Allowed(site, L"https://music.apple.com/library/") &&
          Allowed(site, L"https://idmsa.apple.com/") &&
          !Readable(site, L"https://idmsa.apple.com/") &&
          Allowed(site, L"about:blank", true) && !Allowed(site, L"about:blank") &&

@@ -21,7 +21,10 @@ const invalidWebsiteDestination = AccountException(
 
 AccountWebSnapshot readWebsiteSnapshot(AccountPlatform platform, Object? data) {
   if (data case {'xlWebsiteEvidence': String json}) {
-    data = _desktopEvidence(platform, json, data['selectedPlaylist']);
+    data = {
+      ..._desktopEvidence(platform, json, data['selectedPlaylist']),
+      'historyAccountKey': data['verifiedAccountKey'],
+    };
   }
   if (data
       case {
@@ -64,6 +67,20 @@ AccountPage readQqLibraryPage(
   int offset,
   int limit,
 ) {
+  if (data case {'xlQqPage': String json}) {
+    if (json.length > 512000) throw invalidWebsiteResponse;
+    try {
+      data = jsonDecode(json);
+    } on FormatException {
+      throw invalidWebsiteResponse;
+    }
+    if (data case {'items': List items}) {
+      if (items.length > limit) throw invalidWebsiteResponse;
+      for (final row in items.whereType<Map>()) {
+        if (!_validQqCover(row['coverUrl'])) row.remove('coverUrl');
+      }
+    }
+  }
   if (data case {'items': List rows} when rows.length <= limit) {
     final next = data['nextOffset'];
     if (next != null &&
@@ -82,6 +99,42 @@ AccountPage readQqLibraryPage(
   }
   throw invalidWebsiteResponse;
 }
+
+bool _validQqCover(Object? value) {
+  if (value is! String || value.length > 2048) return false;
+  final uri = accountHttpsUri(value);
+  if (uri == null || uri.hasQuery || uri.hasFragment || uri.hasPort) {
+    return false;
+  }
+  return const {
+        'y.gtimg.cn',
+        'qpic.y.qq.com',
+        'qpic.y.gtimg.cn',
+      }.contains(uri.host) ||
+      (uri.host == 'y.qq.com' &&
+          uri.path.startsWith('/mediastyle/global/img/cover_'));
+}
+
+/// Apply the same strict form accepted by the Swift website bridge. The
+/// embedded browser never gets to nominate an arbitrary media host.
+Uri? verifiedQqWebsiteUri(String raw) {
+  if (raw.length > 4096 || !_qqMedia.hasMatch(raw)) return null;
+  final names = <String>{};
+  for (final field in raw.substring(raw.indexOf('?') + 1).split('&')) {
+    if (_qqField.matchAsPrefix(field)?.end != field.length ||
+        !names.add(field.substring(0, field.indexOf('=')))) {
+      return null;
+    }
+  }
+  return names.contains('vkey') ? accountHttpsUri(raw) : null;
+}
+
+final _qqMedia = RegExp(
+  r'^https://(?:dl|isure|isure6|ws)\.stream\.qqmusic\.qq\.com/M500[A-Za-z0-9]{1,64}\.mp3\?',
+);
+final _qqField = RegExp(
+  r'(?:src=M500[A-Za-z0-9]{14}\.mp3|uin=[A-Za-z0-9_-]*|(?:vkey|guid|fromtag|platform|sdtfrom)=[A-Za-z0-9_-]+)',
+);
 
 List<AccountItem> _items(
   List<Object?> rows,
