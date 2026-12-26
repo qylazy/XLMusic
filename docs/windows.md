@@ -28,7 +28,7 @@ flutter config --enable-windows-desktop
 [脚本](../scripts/windows-release.ps1)也支持分步执行。默认顺序为 Build、Verify、Test。请在对应提交构建后执行验证，避免使用其他版本的 ZIP。
 
 1. **Build** 锁定依赖进行 AOT 构建，打包 Rust 核心和独立插件进程、媒体库、WebView2 加载器、Visual C++ x64 运行库、Flutter 资源和声明。检查 PE 架构、必需文件和 ZIP 的 SHA-256。
-2. **Verify** 将 ZIP 解压至含中文和空格的临时目录。运行 `xl_music.exe --verify-package`，用临时数据完成离线验证。检查原生通道、导入、音频特征缓存、封面、插件、XL Sense 选歌及收藏记忆重载、凭据往返、两种歌词窗口、静音播放、暂停、定位、队列恢复和 Flutter 主界面。再用包内库运行桥接和歌词测试。
+2. **Verify** 将 ZIP 解压至含中文和空格的临时目录。运行 `xl_music.exe --verify-package`，用临时数据完成离线验证。检查原生通道、导入、音频特征缓存、封面、插件、XL Sense 选歌及收藏记忆重载、凭据往返、两种歌词窗口、静音播放、暂停、定位、队列恢复和 Flutter 主界面。再用包内库运行桥接和歌词测试，并在 Windows 上运行 Rust 工作区测试，包括需要 FFmpeg 的曲库测试。
 3. **Test** 重新解压并运行应用测试及布局测试。即使原生编译失败，CI 仍尝试用调试库运行应用测试以收集失败信息。只有完整流程成功才上传本次 ZIP，保留 14 天。
 
 解码测试从解压目录直接加载播放器，检查 20 种可直接播放的样本。另有两种样本需要应用的兼容处理，测试会先确认底层库无法单独读取，再通过真实播放队列检查播放时钟、暂停、定位、连续切换和跳过损坏文件。裸 E-AC-3 只对当前文件指定读取方式。[CAF](https://developer.apple.com/library/archive/documentation/MusicAudio/Reference/CAFSpec/CAF_spec/CAF_spec.html) 线性 PCM 按原采样率和位深转换为临时 WAV，关闭后自动清理。兼容读取限制为 512 MiB，保留原始文件。模拟 QQ 网页返回两页共 127 首，静音播放第 101 和 127 首，检查注销后的队列和临时文件。测试用的命令行工具不会打进 ZIP。

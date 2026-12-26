@@ -55,6 +55,133 @@ Future<void> _authorizeDaily(
   );
 }
 
+class _DailyReadiness extends StatelessWidget {
+  const _DailyReadiness(this.progress, {required this.hasProfile});
+
+  final ListeningProgress progress;
+  final bool hasProfile;
+
+  @override
+  Widget build(BuildContext context) {
+    String t(String zh, String en) => tr(context, zh, en);
+    final g = progress;
+    final muted = TextStyle(
+      fontSize: 12,
+      height: 1.45,
+      color: context.palette.muted,
+    );
+    Widget heading(String title, String amount) => Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Text(
+            amount,
+            style: const TextStyle(
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    final status = hasProfile
+        ? t('已有画像', 'Profile available')
+        : '${(g.fraction * 100).floor()}%';
+    return _DisclosureSection(
+      storageId: 'daily-readiness',
+      title: t('每日推荐准备度 · $status', 'Daily mix readiness · $status'),
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (g.platformArtistDays > 0) ...[
+              Text(
+                hasProfile
+                    ? t(
+                        '已确认画像，可以使用每日推荐。',
+                        'Your confirmed profile is ready for daily mixes.',
+                      )
+                    : t(
+                        '近 90 天，以下两项任意一项达标即可。',
+                        'Either measure can qualify over the last 90 days.',
+                      ),
+                style: muted,
+              ),
+              const SizedBox(height: 12),
+              heading(
+                t('平台点播', 'Platform picks'),
+                '${g.platformArtistDays} / ${ListeningProgress.platformGoal}',
+              ),
+              Text(
+                t(
+                  '同一天每位歌手计一次，每天最多计 ${ListeningProgress.dailyArtistLimit} 位。',
+                  'Each artist counts once per day, up to ${ListeningProgress.dailyArtistLimit} artists.',
+                ),
+                style: muted,
+              ),
+              Divider(height: 24, color: context.palette.line),
+              heading(
+                t('收听与收藏', 'Listening and favorites'),
+                '${(100 * g.detailedFraction).floor()}%',
+              ),
+              Text(
+                t(
+                  '平台歌曲数和时长只计本次运行。',
+                  'Platform tracks and hours only count for this session.',
+                ),
+                style: muted,
+              ),
+            ] else
+              Text(
+                t(
+                  '统计近 90 天的主动点播、当前收藏和搜索。平台歌曲数和时长只计本次运行。',
+                  'Based on 90 days of deliberate plays, favorites and searches. Platform tracks and hours count for this session.',
+                ),
+                style: muted,
+              ),
+            const SizedBox(height: 8),
+            for (final (label, value, goal) in [
+              (t('有效收听（小时）', 'Listening hours'), g.hours, 5),
+              (t('不同歌曲', 'Distinct tracks'), g.distinct, 100),
+              (t('不同搜索词', 'Saved searches'), g.searches, 10),
+              (t('收藏', 'Favorites'), g.favorites, 20),
+              (t('活跃天数', 'Active days'), g.days, 5),
+            ])
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(label)),
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        semanticsLabel: label,
+                        value: (value / goal).clamp(0.0, 1.0),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 84,
+                      child: Text(
+                        '${value is double ? value.toStringAsFixed(1) : value} / $goal',
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 Future<void> _dailyDialog(BuildContext context, SenseController c) async {
   String t(String zh, String en) => tr(context, zh, en);
   final seed = await showDialog<bool>(
@@ -85,54 +212,7 @@ Future<void> _dailyDialog(BuildContext context, SenseController c) async {
                   value: c.memory.enabled,
                   onChanged: (v) => guard(ctx, () => c.memory.setEnabled(v)),
                 ),
-                _DisclosureSection(
-                  title: c.journal.portrait.isNotEmpty
-                      ? t(
-                          '每日推荐准备度 · 已有画像',
-                          'Daily mix readiness · Profile available',
-                        )
-                      : t(
-                          '每日推荐准备度 · ${(g.fraction * 100).floor()}%',
-                          'Daily mix readiness · ${(g.fraction * 100).floor()}%',
-                        ),
-                  children: [
-                    Text(
-                      t(
-                        '统计近 90 天的主动点播、当前收藏和搜索记录。平台歌曲和时长只计本次运行，开启平台记忆后还会保留活跃日期。确认画像后可提前就绪。',
-                        'Based on 90 days of deliberate plays, current favorites and searches. Platform tracks and hours count for this session. Platform memory also retains active dates. A confirmed profile unlocks daily mixes early.',
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    for (final (label, value, goal) in [
-                      (t('有效收听（小时）', 'Listening hours'), g.hours, 5),
-                      (t('不同歌曲', 'Distinct tracks'), g.distinct, 100),
-                      (t('不同搜索词', 'Saved searches'), g.searches, 10),
-                      (t('收藏', 'Favorites'), g.favorites, 20),
-                      (t('活跃天数', 'Active days'), g.days, 5),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        child: Row(
-                          children: [
-                            Expanded(child: Text(label)),
-                            Expanded(
-                              child: LinearProgressIndicator(
-                                value: (value / goal).clamp(0.0, 1.0),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                            ),
-                            SizedBox(
-                              width: 84,
-                              child: Text(
-                                '${value is double ? value.toStringAsFixed(1) : value} / $goal',
-                                textAlign: TextAlign.end,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
+                _DailyReadiness(g, hasProfile: c.journal.portrait.isNotEmpty),
                 TextButton.icon(
                   onPressed: () => Navigator.pop(ctx, true),
                   icon: const Icon(Icons.auto_awesome_outlined),

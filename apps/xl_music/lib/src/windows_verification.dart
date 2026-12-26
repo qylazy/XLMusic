@@ -192,15 +192,60 @@ Future<void> verifyWindowsPackage(
     );
     status = stage;
   } finally {
-    stage = 29;
-    deck?.dispose();
-    await deck?.closed;
-    if (sandbox != null && await sandbox.exists()) {
-      await sandbox.delete(recursive: true);
+    // Preserve the first failure. An exception escaping a GUI entrypoint
+    // leaves the runner alive until the watchdog reports the wrong stage.
+    stage = status == 0 ? 33 : status;
+    if (deck != null) {
+      try {
+        deck.dispose();
+        await deck.closed.timeout(const Duration(seconds: 12));
+      } catch (error) {
+        if (status == 0) status = error is TimeoutException ? 34 : 33;
+      }
+    }
+    stage = status == 0 ? 29 : status;
+    if (sandbox != null) {
+      try {
+        await cleanVerificationDirectory(sandbox);
+      } catch (error) {
+        if (status == 0) {
+          status = error is FileSystemException
+              ? switch (error.osError?.errorCode) {
+                  5 => 35,
+                  32 || 33 => 36,
+                  145 => 37,
+                  _ => 29,
+                }
+              : 29;
+        }
+      }
     }
     watchdog.cancel();
   }
+  if (status == 0 && frameworkFailed) status = 28;
   exit(status);
+}
+
+/// Only called for an isolated, generated directory. The last media handle
+/// can outlive player.dispose() by five seconds on Windows. Retry transient
+/// locks and races with the final pending write, never hide a permanent error.
+Future<void> cleanVerificationDirectory(Directory root) async {
+  for (var attempt = 0; ; attempt++) {
+    try {
+      await root.delete(recursive: true);
+      return;
+    } on FileSystemException catch (error) {
+      if ((error is PathNotFoundException ||
+              const {2, 3}.contains(error.osError?.errorCode)) &&
+          !await root.exists())
+        return;
+      if (attempt >= 16 ||
+          !const {2, 3, 5, 32, 33, 145}.contains(error.osError?.errorCode)) {
+        rethrow;
+      }
+      await Future<void>.delayed(Duration(milliseconds: 45 * (attempt + 1)));
+    }
+  }
 }
 
 /// Runs in the isolated package check only. Exercise the bundled worker,

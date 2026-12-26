@@ -189,6 +189,7 @@ class MusicTrackTitle extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 14,
+              height: 1.32,
               color: color,
               fontWeight: FontWeight.w600,
               letterSpacing: -0.15,

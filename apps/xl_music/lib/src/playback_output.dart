@@ -222,8 +222,7 @@ class _MpvOutput implements PlaybackOutput {
   Future<void> dispose() async {
     _active = null;
     try {
-      await _position.cancel();
-      await player.dispose();
+      await _position.cancel().whenComplete(player.dispose);
     } finally {
       await Future.wait([
         if (_fallback case final DesktopAudioFallback fallback)

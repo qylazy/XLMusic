@@ -415,108 +415,138 @@ void main() {
     },
   );
 
-  test('one distinct platform choice a day can teach without saving song IDs', () async {
-    account = 'private-account';
-    await memory.setEnabled(true);
-    await memory.setPlatformLearning(true);
-    Future<void> play(int day, String title, {bool picked = true}) async {
-      now = DateTime(2026, 1, day, 12);
-      final track = TransientTrack(
-        owner: Object(),
-        historyAccount: account,
-        title: title,
-        artist: '青山',
-        durationMs: 60000,
-        musicRow: CloudMusicRow((
-          platform: AccountPlatform.qq, web: true,
-        ), AccountItem('item-$day', title, '青山')),
-        resolve: (_) => throw StateError('unused'),
-      );
-      await deck.openRecommendations([track], 0, pickedTrack: picked, scene: '专注');
-      deck.playSeconds(60);
-      deck.end();
-    }
+  test(
+    'one distinct platform choice a day can teach without saving song IDs',
+    () async {
+      account = 'private-account';
+      await memory.setEnabled(true);
+      await memory.setPlatformLearning(true);
+      Future<void> play(int day, String title, {bool picked = true}) async {
+        now = DateTime(2026, 1, day, 12);
+        final track = TransientTrack(
+          owner: Object(),
+          historyAccount: account,
+          title: title,
+          artist: '青山',
+          durationMs: 60000,
+          musicRow: CloudMusicRow((
+            platform: AccountPlatform.qq,
+            web: true,
+          ), AccountItem('item-$day', title, '青山')),
+          resolve: (_) => throw StateError('unused'),
+        );
+        await deck.openRecommendations(
+          [track],
+          0,
+          pickedTrack: picked,
+          scene: '专注',
+        );
+        deck.playSeconds(60);
+        deck.end();
+      }
 
-    final journal = SenseJournal(null);
-    Future<void> learn([Set<String> isolated = const {}]) => journal.refresh(
-      [], [], [], now: now, totals: memory.preferenceTotals(isolated),
-    );
-    await play(5, '第一首');
-    await play(6, '第一首');
-    await play(7, '第一首');
-    await play(7, '自动续播', picked: false);
-    await learn();
-    expect(journal.entries, isEmpty);
-    expect(journal.observing!.support.works, 1);
-    expect(journal.observing!.support.days, 3);
-    await play(8, '第二首');
-    await learn();
-    final note = journal.entries.single;
-    final proof = journal.supportFor(note)!;
-    expect((note.value, proof.days, proof.works), ('青山', 4, 2));
-    expect(memory.week.platformDays, {'青山': 4});
-    await learn({memory.events.last.id});
-    expect(journal.entries, isEmpty);
-    await learn({memory.events.where((e) => e.direct).elementAt(2).id});
-    expect(journal.entries, isEmpty);
-    await learn();
-    expect(journal.entries.single.value, '青山');
-    await reopen();
-    await learn();
-    expect(journal.entries.single.value, '青山');
-    expect(memory.events, isEmpty);
-    final disk = await File('${dir.path}/sense-memory.json').readAsString();
-    for (final text in ['第一首', '第二首', '自动续播', 'item-', 'cloud:', 'private-account']) {
-      expect(disk, isNot(contains(text)));
-    }
-    now = DateTime(2026, 4, 7, 12);
-    await reopen();
-    expect(memory.totals.keys.any((k) => k.$4 == 'differentWork'), isFalse);
-    expect(memory.totals.keys.any((k) => k.$1 == '2026-01-08'), isTrue);
-    await learn();
-    expect(journal.entries, isEmpty);
-    journal.dispose();
-  });
-
-  test('cross-scene breadth counts different works only, never extra days', () async {
-    account = 'demo';
-    await memory.setEnabled(true);
-    await memory.setPlatformLearning(true);
-    Future<void> choose(String name, String scene) async {
-      final track = TransientTrack(
-        owner: Object(),
-        historyAccount: account,
-        title: name,
-        artist: '青山',
-        durationMs: 60000,
-        musicRow: CloudMusicRow((
-          platform: AccountPlatform.qq, web: true,
-        ), AccountItem('item-$name', name, '青山')),
-        resolve: (_) => throw StateError('unused'),
+      final journal = SenseJournal(null);
+      Future<void> learn([Set<String> isolated = const {}]) => journal.refresh(
+        [],
+        [],
+        [],
+        now: now,
+        totals: memory.preferenceTotals(isolated),
       );
-      await deck.openRecommendations([track], 0, pickedTrack: true, scene: scene);
-      deck.playSeconds(60);
-      deck.end();
-      now = now.add(const Duration(hours: 1));
-    }
-    const breadth = ('2026-01-05', '青山', '', 'breadth');
-    await choose('第一首', '专注');
-    await choose('第一首', '通勤');
-    expect(memory.totals[breadth], isNull);
-    await choose('第二首', '运动');
-    expect(memory.totals[breadth], 2);
-    expect(memory.preferenceTotals({memory.events.last.id})[breadth], isNull);
-    expect(memory.week.platformDays, {'青山': 1});
-    memory.purgeCloud();
-    await reopen();
-    expect(memory.totals[breadth], 2);
-    expect(memory.week.platformDays, {'青山': 1});
-    final data = await File('${dir.path}/sense-memory.json').readAsString();
-    expect(data, isNot(contains('第一首')));
-    expect(data, isNot(contains('第二首')));
-    await memory.setPlatformLearning(false);
-    expect(memory.hasPlatformSummaries, isFalse);
-  });
+      await play(5, '第一首');
+      await play(6, '第一首');
+      await play(7, '第一首');
+      await play(7, '自动续播', picked: false);
+      await learn();
+      expect(journal.entries, isEmpty);
+      expect(journal.observing!.support.works, 1);
+      expect(journal.observing!.support.days, 3);
+      await play(8, '第二首');
+      await learn();
+      final note = journal.entries.single;
+      final proof = journal.supportFor(note)!;
+      expect((note.value, proof.days, proof.works), ('青山', 4, 2));
+      expect(memory.week.platformDays, {'青山': 4});
+      await learn({memory.events.last.id});
+      expect(journal.entries, isEmpty);
+      await learn({memory.events.where((e) => e.direct).elementAt(2).id});
+      expect(journal.entries, isEmpty);
+      await learn();
+      expect(journal.entries.single.value, '青山');
+      await reopen();
+      await learn();
+      expect(journal.entries.single.value, '青山');
+      expect(memory.events, isEmpty);
+      final disk = await File('${dir.path}/sense-memory.json').readAsString();
+      for (final text in [
+        '第一首',
+        '第二首',
+        '自动续播',
+        'item-',
+        'cloud:',
+        'private-account',
+      ]) {
+        expect(disk, isNot(contains(text)));
+      }
+      now = DateTime(2026, 4, 7, 12);
+      await reopen();
+      expect(memory.totals.keys.any((k) => k.$4 == 'differentWork'), isFalse);
+      expect(memory.totals.keys.any((k) => k.$1 == '2026-01-08'), isTrue);
+      await learn();
+      expect(journal.entries, isEmpty);
+      journal.dispose();
+    },
+  );
+
+  test(
+    'cross-scene breadth counts different works only, never extra days',
+    () async {
+      account = 'demo';
+      await memory.setEnabled(true);
+      await memory.setPlatformLearning(true);
+      Future<void> choose(String name, String scene) async {
+        final track = TransientTrack(
+          owner: Object(),
+          historyAccount: account,
+          title: name,
+          artist: '青山',
+          durationMs: 60000,
+          musicRow: CloudMusicRow((
+            platform: AccountPlatform.qq,
+            web: true,
+          ), AccountItem('item-$name', name, '青山')),
+          resolve: (_) => throw StateError('unused'),
+        );
+        await deck.openRecommendations(
+          [track],
+          0,
+          pickedTrack: true,
+          scene: scene,
+        );
+        deck.playSeconds(60);
+        deck.end();
+        now = now.add(const Duration(hours: 1));
+      }
+
+      const breadth = ('2026-01-05', '青山', '', 'breadth');
+      await choose('第一首', '专注');
+      await choose('第一首', '通勤');
+      expect(memory.totals[breadth], isNull);
+      await choose('第二首', '运动');
+      expect(memory.totals[breadth], 2);
+      expect(memory.preferenceTotals({memory.events.last.id})[breadth], isNull);
+      expect(memory.week.platformDays, {'青山': 1});
+      memory.purgeCloud();
+      await reopen();
+      expect(memory.totals[breadth], 2);
+      expect(memory.week.platformDays, {'青山': 1});
+      final data = await File('${dir.path}/sense-memory.json').readAsString();
+      expect(data, isNot(contains('第一首')));
+      expect(data, isNot(contains('第二首')));
+      await memory.setPlatformLearning(false);
+      expect(memory.hasPlatformSummaries, isFalse);
+    },
+  );
 
   test(
     'active platform dates reject impossible days and passive totals',
@@ -540,11 +570,13 @@ void main() {
         }),
       );
       await reopen();
-      expect(memory.platformActiveDates, {'2026-02-28'});
+      expect(memory.platformActivity.dates, {'2026-02-28'});
+      expect(memory.platformActivity.artistDays, 1);
       expect(memory.totals, hasLength(4));
       expect(memory.week.platformDays, {'Solo': 1});
       now = DateTime(2026, 5, 29);
-      expect(memory.platformActiveDates, isEmpty);
+      expect(memory.platformActivity.dates, isEmpty);
+      expect(memory.platformActivity.artistDays, 0);
       memory.expire();
       expect(memory.week.platformDays, isEmpty);
     },

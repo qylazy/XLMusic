@@ -4297,6 +4297,9 @@ class CollectionTrackRow extends StatelessWidget {
     final artistText = item.artist.isEmpty
         ? tr(context, '未知艺术家', 'Unknown artist')
         : item.artist;
+    // The artwork and both text lines share a fixed-height virtualized row.
+    // Font fallback must not change the available space for the second line.
+    final detailStyle = TextStyle(fontSize: 12, height: 1.3, color: p.muted);
     final heartColor = favorite
         ? (p.isDark ? const Color(0xfff47892) : const Color(0xffde4a6b))
         : (hovered || active ? p.muted : p.subtle);
@@ -4418,7 +4421,7 @@ class CollectionTrackRow extends StatelessWidget {
                     artistText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: p.muted),
+                    style: detailStyle,
                   ),
                 ],
               ),
@@ -4452,7 +4455,7 @@ class CollectionTrackRow extends StatelessWidget {
                           ].join('  ·  '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: p.muted),
+                          style: detailStyle,
                         ),
                       ),
                       if ((queueDurationMs != null || alignActions) &&
@@ -4462,6 +4465,7 @@ class CollectionTrackRow extends StatelessWidget {
                           durationLabel,
                           style: TextStyle(
                             fontSize: 11,
+                            height: 1.3,
                             color: p.muted,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),

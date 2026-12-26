@@ -3,6 +3,7 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -118,6 +119,51 @@ class _SilentDeck extends Deck {
   Future<void> setVolume(double value) async => volume = value;
 }
 
+// Flutter's default test target is Android, even on a Windows runner.
+// Exercise both real desktop themes for every desktop-sized viewport.
+void _layout(Size size, String name, WidgetTesterCallback run) {
+  if (size.width < 640) {
+    testWidgets(name, run);
+    return;
+  }
+  testWidgets(
+    name,
+    run,
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }),
+  );
+}
+
+Future<void> _capture(
+  WidgetTester tester,
+  GlobalKey key,
+  Size size,
+  String state,
+  String? frames,
+) async {
+  await tester.pump();
+  await tester.pumpAndSettle();
+  if (frames == null) return;
+  final variant = defaultTargetPlatform == TargetPlatform.windows
+      ? '-windows'
+      : '';
+  await tester.runAsync(() async {
+    final boundary =
+        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = await boundary.toImage();
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      await Directory(frames).create(recursive: true);
+      await File('$frames/${size.width.toInt()}-$state$variant.png')
+          .writeAsBytes(data!.buffer.asUint8List());
+    } finally {
+      image.dispose();
+    }
+  });
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final frames = Platform.environment['XL_FRAME_DIR'];
@@ -138,6 +184,7 @@ void main() {
     final latin = File('/System/Library/Fonts/SFNS.ttf');
     for (final family in [
       'Roboto',
+      'Segoe UI',
       'Ahem',
       'FlutterTest',
       '.AppleSystemUIFont',
@@ -147,6 +194,7 @@ void main() {
       await register(family, latin);
     }
     await register('PingFang SC', chinese);
+    await register('Microsoft YaHei UI', chinese);
     await (FontLoader(
       'MaterialIcons',
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
@@ -162,7 +210,7 @@ void main() {
     (Size(930.4, 460), 1.25),
     (Size(1092, 542), 1.5),
   ]) {
-    testWidgets('layout ${size.width} at rest and during playback · ${scale}x', (
+    _layout(size, 'layout ${size.width} at rest and during playback · ${scale}x', (
       tester,
     ) async {
       tester.view.physicalSize = size * scale;
@@ -201,21 +249,8 @@ void main() {
           ),
         ),
       );
-      Future<void> capture(String state) async {
-        await tester.pump();
-        await tester.pumpAndSettle();
-        if (frames == null) return;
-        await tester.runAsync(() async {
-          final boundary =
-              key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-          final image = await boundary.toImage();
-          final data = await image.toByteData(format: ui.ImageByteFormat.png);
-          await Directory(frames).create(recursive: true);
-          await File('$frames/${size.width.toInt()}-$state.png')
-              .writeAsBytes(data!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
+      Future<void> capture(String state) =>
+          _capture(tester, key, size, state, frames);
 
       Future<void> choose(String label) async {
         await tester.tap(find.byKey(const ValueKey('nav-settings')));
@@ -449,7 +484,7 @@ void main() {
   }
 
   for (final size in [const Size(640, 460), const Size(1440, 900)]) {
-    testWidgets('reduced motion play-all and word lyrics at ${size.width}', (
+    _layout(size, 'reduced motion play-all and word lyrics at ${size.width}', (
       tester,
     ) async {
       tester.view.physicalSize = size;
@@ -487,21 +522,8 @@ void main() {
         ),
       );
 
-      Future<void> capture(String state) async {
-        await tester.pump();
-        await tester.pumpAndSettle();
-        if (frames == null) return;
-        await tester.runAsync(() async {
-          final boundary =
-              key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-          final image = await boundary.toImage();
-          final data = await image.toByteData(format: ui.ImageByteFormat.png);
-          await Directory(frames).create(recursive: true);
-          await File('$frames/${size.width.toInt()}-$state.png')
-              .writeAsBytes(data!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
+      Future<void> capture(String state) =>
+          _capture(tester, key, size, state, frames);
 
       await tester.pumpAndSettle();
       final ctx = tester.element(find.byType(Scaffold).first);

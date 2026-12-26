@@ -243,6 +243,7 @@ void main() {
     Size size, {
     bool settings = false,
     bool onDevice = false,
+    bool restoreMemory = false,
     _Library? library,
     Future<void> Function(bool folder)? addMusic,
     bool overlay = false,
@@ -272,11 +273,22 @@ void main() {
       library ?? _Library(),
     );
     if (onDevice) store.audio!.toggle();
-    c = SenseController(null, store, cloud, player, plugins, ai);
-    if (onDevice) {
-      await tester.runAsync(() => c.load(store.load()));
-    } else {
+    Future<void> loadController() async {
+      c = SenseController(
+        restoreMemory ? temp : null,
+        store,
+        cloud,
+        player,
+        plugins,
+        ai,
+      );
       await c.load(store.load());
+    }
+
+    if (onDevice || restoreMemory) {
+      await tester.runAsync(loadController);
+    } else {
+      await loadController();
     }
     c.select(plugins.firstRecommender!);
     if (catalog != null) {
@@ -1069,6 +1081,55 @@ void main() {
       expect(find.byType(AlertDialog), findsNothing);
     },
   );
+
+  for (final language in [AppLanguage.chinese, AppLanguage.english]) {
+    testWidgets(
+      'daily readiness explains retained platform picks in $language',
+      (tester) async {
+        final today = DateTime.now().toIso8601String().substring(0, 10);
+        await tester.runAsync(() async {
+          await File('${temp.path}/sense-memory.json').writeAsString(
+            jsonEncode({
+              'version': 1,
+              'platformLearning': true,
+              'enabled': true,
+              'events': [],
+              'totals': [
+                [today, 'Tides', '下午', 'chosen', 2],
+                [today, 'Tides', '上午', 'chosen', 1],
+                [today, 'Vale', '下午', 'chosen', 1],
+              ],
+            }),
+          );
+        });
+        final frame = await show(
+          tester,
+          const Size(640, 460),
+          restoreMemory: true,
+          language: language,
+        );
+        await _tap(tester, _key('growth'));
+        final en = language == AppLanguage.english;
+        await _tap(
+          tester,
+          find.textContaining(en ? 'Daily mix readiness' : '每日推荐准备度'),
+        );
+        expect(find.text(en ? 'Platform picks' : '平台点播'), findsOneWidget);
+        expect(find.text('2 / 100'), findsOneWidget);
+        expect(find.text('0 / 100'), findsOneWidget);
+        expect(find.text('0.0 / 5'), findsOneWidget);
+        await captureReviewFrame(
+          tester,
+          frame,
+          'daily-platform-${language.name}',
+        );
+        expect(c.budget.calls, 0);
+        expect(c.dailyEnabled, isFalse);
+        expect(tester.takeException(), isNull);
+        await _tap(tester, find.text(en ? 'Done' : '完成').last);
+      },
+    );
+  }
 
   testWidgets(
     'growth shows five signals and daily size without AI or a ready profile',

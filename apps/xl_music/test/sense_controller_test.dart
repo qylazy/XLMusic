@@ -318,6 +318,7 @@ void main() {
     await sense.memory.flush();
     // Drain queued journal updates and daily invalidations before deleting the fixture.
     await sense.journal.flush();
+    await sense.interactions.flush();
     await sense.daily.save();
     sense.dispose();
     await store.refresh();
@@ -683,6 +684,54 @@ void main() {
       expect(platform.pages, isEmpty);
     },
   );
+
+  for (final days in [1, 4, 5]) {
+    test(
+      'platform-only readiness after restart ($days active dates) preserves listening time',
+      () async {
+        sense.dispose();
+        cloud.dispose();
+        final now = DateTime.now();
+        String day(int back) => DateTime(
+          now.year,
+          now.month,
+          now.day - back,
+        ).toIso8601String().substring(0, 10);
+        await File(p.join(dir.path, 'sense-memory.json')).writeAsString(
+          jsonEncode({
+            'version': 1,
+            'enabled': true,
+            'platformLearning': true,
+            'events': [],
+            'totals': [
+              for (var i = 0; i < days; i++) ...[
+                for (var n = 0; n < (i == 0 ? 120 : 20); n++)
+                  [day(i), 'Artist $n', '上午', 'chosen', 1],
+                [day(i), 'artist 1', '晚间', 'chosen', 2],
+              ],
+              [day(7), 'Passive', '上午', 'completed', 12],
+              [day(8), 'Unknown', '上午', 'chosen', 1],
+              [day(9), 'A & B', '上午', 'chosen', 1],
+              [day(90), 'Expired', '上午', 'chosen', 1],
+            ],
+          }),
+        );
+        await startSense();
+        expect(sense.journal.portrait, isEmpty);
+        expect(sense.progress.platformArtistDays, days * 20);
+        expect(sense.progress.ms, 0);
+        expect(sense.progress.distinct, 0);
+        expect(sense.mature, days == 5);
+        expect(sense.canDaily, isFalse); // No automatic consent.
+        expect(sense.budget.calls, 0);
+        await sense.memory.setPlatformLearning(false);
+        expect(sense.progress.platformArtistDays, 0);
+        expect(sense.mature, isFalse);
+        await sense.memory.setPlatformLearning(true);
+        expect(sense.progress.platformArtistDays, 0);
+      },
+    );
+  }
 
   test('weekly prompts use deliberate tracks and ignore skips, favorites and unknown origins', () async {
     final now = DateTime.now();
@@ -2007,6 +2056,14 @@ void main() {
     expect(combined.days, 7);
     expect(combined.ms, p.ms);
     expect(combined.distinct, p.distinct);
+    final partial = ListeningProgress(
+      events.take(50).toList(),
+      0,
+      0,
+      platformDates: {'2026-01-01'},
+      platformArtistDays: 75,
+    );
+    expect(partial.fraction, .75);
   });
 
   test('an explicit AI request sends just the intent, templates and budget fallback stay local', () async {

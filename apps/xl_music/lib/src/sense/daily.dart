@@ -6,6 +6,7 @@ class ListeningProgress {
     this.searches,
     this.favorites, {
     Set<String> platformDates = const {},
+    this.platformArtistDays = 0,
   }) {
     final tracks = <String>{}, dates = {...platformDates};
     for (final e in events) {
@@ -18,9 +19,12 @@ class ListeningProgress {
     days = dates.length;
   }
   int ms = 0, distinct = 0, days = 0;
+  static const platformGoal = 100;
+  static const dailyArtistLimit = SenseMemory.dailyArtistLimit;
+  final int platformArtistDays;
   final int searches, favorites;
   double get hours => ms / 3600000;
-  double get fraction {
+  double get detailedFraction {
     double score(num n, int goal) => (n / goal).clamp(0.0, 1.0);
     final total =
         30 * score(hours, 5) +
@@ -29,6 +33,14 @@ class ListeningProgress {
         15 * score(favorites, 20) +
         15 * score(days, 5);
     return (total / 70).clamp(0.0, 1.0);
+  }
+
+  double get fraction {
+    // A current cloud song can appear in both sources. Use the stronger
+    // route without adding aggregate choices to track counts or durations.
+    final detailed = detailedFraction;
+    final retained = (platformArtistDays / platformGoal).clamp(0.0, 1.0);
+    return detailed > retained ? detailed : retained;
   }
 }
 
@@ -242,12 +254,17 @@ extension DailySense on SenseController {
     );
   }
 
-  ListeningProgress get progress => ListeningProgress(
-    learning ? memory.events : const [],
-    store.searchHistory.length,
-    store.favorites.length + store.bookmarks.length,
-    platformDates: learning ? memory.platformActiveDates : const {},
-  );
+  ListeningProgress get progress {
+    final activity = learning ? memory.platformActivity : null;
+    return ListeningProgress(
+      learning ? memory.events : const [],
+      store.searchHistory.length,
+      store.favorites.length + store.bookmarks.length,
+      platformDates: activity?.dates ?? const {},
+      platformArtistDays: activity?.artistDays ?? 0,
+    );
+  }
+
   bool get dailyNeedsPreparation => hasModel && senseTarget(ai!).model.isEmpty;
 
   Future<void> prepareDailyTarget() async {

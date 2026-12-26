@@ -731,11 +731,13 @@ class _DisclosureSection extends StatelessWidget {
   const _DisclosureSection({
     required this.title,
     required this.children,
+    this.storageId,
     this.subtitle,
     this.icon,
   });
 
   final String title;
+  final String? storageId;
   final String? subtitle;
   final IconData? icon;
   final List<Widget> children;
@@ -754,7 +756,7 @@ class _DisclosureSection extends StatelessWidget {
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
           // Distinguish the expansion flag from the parent scroll offset.
-          key: PageStorageKey('sense-section-$title'),
+          key: PageStorageKey('sense-section-${storageId ?? title}'),
           tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           visualDensity: VisualDensity.compact,

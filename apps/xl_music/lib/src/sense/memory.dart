@@ -157,30 +157,48 @@ final class SenseMemory extends ChangeNotifier {
     return Map.unmodifiable(adjusted);
   }
 
-  // A day is the only readiness metric that a persisted platform summary
-  // can still establish without reconstructing tracks or play durations.
-  Set<String> get platformActiveDates {
-    if (!_platformLearning || _totals.isEmpty) return const {};
+  // Artist/day evidence survives a restart without retaining song identifiers.
+  // A single busy day must not satisfy a multi-day readiness criterion.
+  static const dailyArtistLimit = 20;
+  int? _activityDay;
+  late ({Set<String> dates, int artistDays}) _activity;
+  ({Set<String> dates, int artistDays}) get platformActivity {
+    if (!_platformLearning || _totals.isEmpty) {
+      return const (dates: <String>{}, artistDays: 0);
+    }
     final now = _now().toLocal();
+    final date = listeningDay(now);
+    if (date == _activityDay) return _activity;
     final oldest = DateTime(
       now.year,
       now.month,
       now.day - _retention.inDays + 1,
     ).toIso8601String().substring(0, 10);
     final today = now.toIso8601String().substring(0, 10);
-    return {
-      for (final key in _totals.keys)
-        if (key.$4 == 'chosen' &&
-            key.$1.compareTo(oldest) >= 0 &&
-            key.$1.compareTo(today) <= 0)
-          key.$1,
-    };
+    final artists = <String, Set<String>>{};
+    for (final (day, credit, _, kind) in _totals.keys) {
+      if (kind != 'chosen' ||
+          day.compareTo(oldest) < 0 ||
+          day.compareTo(today) > 0) {
+        continue;
+      }
+      final names = artists[day] ??= {};
+      if (names.length < dailyArtistLimit && individualArtist(credit)) {
+        names.add(credit.trim().toLowerCase());
+      }
+    }
+    _activityDay = date;
+    return _activity = (
+      dates: Set<String>.unmodifiable(artists.keys),
+      artistDays: artists.values.fold<int>(0, (n, names) => n + names.length),
+    );
   }
 
   Future<void> setPlatformLearning(bool value) async {
     if (!_loaded) await load();
     if (_disposed || _platformLearning == value) return;
     _platformLearning = value;
+    _activityDay = null;
     _weekKey = null;
     _platformPoints = Expando<({int points, String? work})>();
     _firstWork.clear();
@@ -210,6 +228,7 @@ final class SenseMemory extends ChangeNotifier {
   }
 
   void _trimTotals() {
+    _activityDay = null;
     final now = _now().toLocal();
     final cutoff = DateTime(
       now.year,
@@ -463,6 +482,7 @@ final class SenseMemory extends ChangeNotifier {
     _updateFeedback();
     _events = const [];
     _weekKey = null;
+    _activityDay = null;
     _onState();
     _totals.clear();
     _firstWork.clear();

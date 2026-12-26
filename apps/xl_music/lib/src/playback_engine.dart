@@ -1236,25 +1236,31 @@ class PlaybackDeck extends Deck {
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
-    _closed.complete(
-      Future.wait([_tail, saved]).then((_) async {
-        try {
-          await _preparing;
-          await Future.wait([
-            _output.dispose(),
-            if (_standby case final other?) other.dispose(),
-          ]);
-        } finally {
-          await Future.wait([
-            if (_loadedFile case final file?) file.release(),
-            if (_transition?.file case final file?) file.release(),
-          ]);
-          _loadedFile = null;
-          _transition = null;
-        }
-      }),
-    );
+    _closed.complete(_finishClosing(saved));
     super.dispose();
+  }
+
+  Future<void> _finishClosing(Future<void> saved) async {
+    // A failed checkpoint must never strand a live decoder or its file lease.
+    try {
+      await Future.wait([_tail, saved]).whenComplete(() => _preparing);
+    } finally {
+      try {
+        await Future.wait([
+          _output.dispose(),
+          if (_standby case final other?) other.dispose(),
+        ]);
+      } finally {
+        final loaded = _loadedFile;
+        final transition = _transition?.file;
+        _loadedFile = null;
+        _transition = null;
+        await Future.wait([
+          if (loaded != null) loaded.release(),
+          if (transition != null) transition.release(),
+        ]);
+      }
+    }
   }
 
   /// Completes after [dispose] has saved the checkpoint and released output.

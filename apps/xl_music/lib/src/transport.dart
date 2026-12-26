@@ -1273,13 +1273,25 @@ class _RightControlsState extends State<_RightControls> {
                   ),
                   if (count > 0) ...[
                     const SizedBox(width: 5),
-                    Text(
-                      '$count',
-                      style: TextStyle(
-                        fontSize: widget.compact ? 12 : 13,
-                        fontWeight: FontWeight.w600,
-                        color: widget.queueActive ? widget.accentInk : p.muted,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    // Reserve two digits so that a count change or a system
+                    // font fallback cannot move the queue icon mid-playback.
+                    SizedBox(
+                      width:
+                          (widget.compact ? 8.5 : 9) *
+                          count.toString().length.clamp(2, 6).toDouble(),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '$count',
+                          style: TextStyle(
+                            fontSize: widget.compact ? 12 : 13,
+                            fontWeight: FontWeight.w600,
+                            color: widget.queueActive
+                                ? widget.accentInk
+                                : p.muted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ),
                     ),
                   ],

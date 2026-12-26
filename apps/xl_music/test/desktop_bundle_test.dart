@@ -14,12 +14,54 @@ class _Catalog extends Fake implements Library {
   final LibraryTrack song;
 
   @override
-  Future<List<LibraryTrack>> search(String query, int offset, int limit) async =>
-      offset == 0 ? [song] : [];
+  Future<List<LibraryTrack>> search(
+    String query,
+    int offset,
+    int limit,
+  ) async => offset == 0 ? [song] : [];
+}
+
+class _LockedDirectory extends Fake implements Directory {
+  _LockedDirectory(this.errors);
+  final List<int> errors;
+  int attempts = 0;
+  @override
+  Future<bool> exists() async => true;
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) async {
+    expect(recursive, isTrue);
+    if (attempts++ < errors.length) {
+      throw FileSystemException(
+        'fixture',
+        '',
+        OSError('', errors[attempts - 1]),
+      );
+    }
+    return this;
+  }
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'package cleanup tolerates released handles and concurrent writers',
+    () async {
+      final root = _LockedDirectory([32, 145, 2]);
+      await cleanVerificationDirectory(root);
+      expect(root.attempts, 4);
+      final missing = await Directory.systemTemp.createTemp('xl-gone-');
+      await missing.delete();
+      await cleanVerificationDirectory(missing);
+    },
+  );
+  test('package cleanup fails on a permanent error', () async {
+    final root = _LockedDirectory([87]);
+    await expectLater(
+      cleanVerificationDirectory(root),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(root.attempts, 1);
+  });
   test('desktop package runs the worker and reopens music memory', () async {
     final root = File('Cargo.toml').existsSync()
         ? Directory.current
@@ -52,7 +94,8 @@ void main() {
       expect(deck.tracks, isEmpty);
     } finally {
       deck.dispose();
-      await sandbox.delete(recursive: true);
+      await deck.closed;
+      await cleanVerificationDirectory(sandbox);
     }
   });
 }

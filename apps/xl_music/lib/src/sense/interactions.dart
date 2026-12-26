@@ -204,6 +204,7 @@ class LearningLog {
   }
 
   Future<void> _writes = Future.value();
+  Future<void> flush() => _writes;
   bool failed = false;
   Future<void> load() async {
     if (path == null) return;

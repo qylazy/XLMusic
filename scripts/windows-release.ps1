@@ -133,11 +133,26 @@ function Test-PackedPlayer([string]$Directory) {
             24='XL Sense worker';25='Windows credential storage';26='libmpv playback and seek';
             27='queue restoration';28='Flutter workspace';29='temporary directory cleanup';
             30='desktop lyrics and island';31='XL Sense mix and music memory restoration';
-            32='single player relaunch signal'}
+            32='single player relaunch signal';33='closing the restored player';34='restored player shutdown timeout';
+            35='temporary file access denied';36='temporary file still in use';37='temporary directory still receiving writes'}
         $what = $checks[$process.ExitCode]
         throw "Packaged player failed ($($process.ExitCode)) $what"
     }
     Write-Host 'Release app launched. Rust import, audio, artwork, worker, credentials, silent playback, restoration and UI passed.'
+}
+
+function Invoke-VerificationGroup([string]$Title, [scriptblock]$Check) {
+    Write-Host "::group::$Title"
+    try {
+        & $Check
+        if ($env:GITHUB_STEP_SUMMARY) { "- Passed — $Title" >> $env:GITHUB_STEP_SUMMARY }
+    } catch {
+        $verificationFailures.Add($Title)
+        $reason = $_.Exception.Message.Replace('%','%25').Replace("`r",' ').Replace("`n",' ')
+        Write-Host "::error title=${Title}::$reason"
+    } finally {
+        Write-Host '::endgroup::'
+    }
 }
 
 $before = $env:XL_TEST_BUNDLE_DIR
@@ -188,18 +203,36 @@ try {
             Assert-Bundle $unpacked
             $env:XL_TEST_BUNDLE_DIR = $unpacked
             if ($Stage -in 'All','Verify') {
-                Test-PackedPlayer $unpacked
-                Get-Command ffmpeg,ffprobe -CommandType Application -ErrorAction Stop | Out-Null
-                Invoke-Checked dart @('tool/mac_audio_fallback_test.dart','--windows')
-                Invoke-Checked dart @('tool/check_decoder.dart')
-                Invoke-Checked flutter @('test','--no-pub','-j1','-r','expanded','tool/deck_test.dart','tool/mac_cloud_playback_test.dart')
-                if ($env:GITHUB_STEP_SUMMARY) {
-                    'Verified 20 direct formats, CAF PCM and E-AC-3 via the player, and a simulated 127-track QQ library with null audio output.' >> $env:GITHUB_STEP_SUMMARY
+                # Report every independent failure, but never upload unless all pass.
+                $verificationFailures = [Collections.Generic.List[string]]::new()
+                Invoke-VerificationGroup 'Unpacked app startup, playback, memory and shutdown' {
+                    Test-PackedPlayer $unpacked
                 }
-                Push-Location (Join-Path $root 'packages/core_bridge')
-                try { Invoke-Checked dart @('test','--reporter','expanded') } finally { Pop-Location }
-                Push-Location (Join-Path $root 'packages/lyrics')
-                try { Invoke-Checked dart @('test','--reporter','expanded') } finally { Pop-Location }
+                Invoke-VerificationGroup 'Native audio compatibility' {
+                    Get-Command ffmpeg,ffprobe -CommandType Application -ErrorAction Stop | Out-Null
+                    Invoke-Checked dart @('tool/mac_audio_fallback_test.dart','--windows')
+                }
+                Invoke-VerificationGroup 'Bundled libmpv, 20 direct audio formats' {
+                    Invoke-Checked dart @('tool/check_decoder.dart')
+                }
+                Invoke-VerificationGroup 'Silent playlist, CAF PCM, E-AC-3 and simulated 127-track QQ library' {
+                    Invoke-Checked flutter @('test','--no-pub','-j1','-r','expanded','tool/deck_test.dart','tool/mac_cloud_playback_test.dart')
+                }
+                foreach ($package in 'core_bridge','lyrics') {
+                    Invoke-VerificationGroup "Dart package $package" {
+                        Push-Location (Join-Path $root "packages/$package")
+                        try { Invoke-Checked dart @('test','--reporter','expanded') } finally { Pop-Location }
+                    }
+                }
+                Invoke-VerificationGroup 'Rust workspace including FFmpeg integration' {
+                    Push-Location $root
+                    try {
+                        Invoke-Checked cargo @('test','--locked','--workspace','--','--include-ignored')
+                    } finally { Pop-Location }
+                }
+                if ($verificationFailures.Count) {
+                    throw "Verification failed: $($verificationFailures -join ' / ')"
+                }
             }
             if ($Stage -in 'All','Test') {
                 Test-Application
