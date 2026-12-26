@@ -147,18 +147,46 @@ class _LearningStatus extends StatelessWidget {
                   Text(
                     t(
                       '你在 ${support.days} 天里选择过${support.platform ? "至少 " : ""}${support.works} 首${main.tag ? "“${main.value}”风格的歌" : "${main.value} 的歌"}，会优先推荐。',
-                      'More ${main.value} · ${support.works} tracks chosen across ${support.days} days.',
+                      'More ${main.value} · ${support.platform ? "at least " : ""}${support.works} tracks chosen across ${support.days} days.',
                     ),
                   )
                 else if (observing != null &&
-                    journal.eligible(TasteNote(observing.artist)))
+                    journal.eligible(TasteNote(observing.artist))) ...[
                   Text(
-                    t(
-                      '正在观察${observing.artist}的歌。跨天选择不同作品后，才会记成长久偏好。',
-                      'Watching for repeated choices of different tracks by ${observing.artist} across days.',
+                    observing.support.works < 2
+                        ? t(
+                            '有 ${observing.support.days} 天，你主动选过${observing.artist}的歌。还不确定你也喜欢这位歌手的其他作品。',
+                            'You chose music by ${observing.artist} on ${observing.support.days} ${observing.support.days == 1 ? "day" : "days"}. It’s unclear whether you like their other songs too.',
+                          )
+                        : t(
+                            '你已在 ${observing.support.days} 天里主动选过${observing.artist}的多首歌。再多主动点播几天，就能判断是不是长期偏好。',
+                            'You chose different songs by ${observing.artist} on ${observing.support.days} ${observing.support.days == 1 ? "day" : "days"}. More recent picks can turn this into a long-term preference.',
+                          ),
+                  ),
+                  if (observing.support.days >= 2 &&
+                      observing.support.works < 2)
+                    TextButton.icon(
+                      key: const ValueKey('sense-confirm-artist'),
+                      icon: const Icon(Icons.push_pin_outlined, size: 16),
+                      label: Text(
+                        t(
+                          '也喜欢其他歌，记为长期偏好',
+                          'I like their other songs too · Remember artist',
+                        ),
+                      ),
+                      onPressed: c.busy
+                          ? null
+                          : () => guard(context, () async {
+                              final note = TasteNote(
+                                observing.artist,
+                                locked: true,
+                              );
+                              if (journal.eligible(note)) {
+                                await journal.edit(null, note);
+                              }
+                            }),
                     ),
-                  )
-                else
+                ] else
                   Text(
                     t(
                       '不同天主动听过的多首歌，才会影响长期偏好。自动播放不会单独算作喜欢。',

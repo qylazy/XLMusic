@@ -46,6 +46,17 @@ function Test-Application {
     try {
         Invoke-Checked flutter @('test','--no-pub','--reporter','expanded',
             "--file-reporter=json:$report",'--concurrency=2','test','tool/layout_test.dart')
+        if ($env:GITHUB_ACTIONS) {
+            $passed = $skipped = 0
+            foreach ($row in [IO.File]::ReadLines((Resolve-Path $report).Path)) {
+                if ($row -notmatch '"type":"testDone"') { continue }
+                $event = $row | ConvertFrom-Json -AsHashtable
+                if ($event.skipped) { $skipped++ }
+                elseif (!$event.hidden -and $event.result -eq 'success') { $passed++ }
+            }
+            Write-Host "::notice title=Windows application tests::$passed passed, $skipped skipped"
+            "Windows Flutter application and layout tests — $passed passed, $skipped skipped." >> $env:GITHUB_STEP_SUMMARY
+        }
     } catch {
         if ($env:GITHUB_ACTIONS -and (Test-Path $report)) {
             # Log only failing test events. Keep the JSON file off the artifact.
@@ -147,6 +158,9 @@ try {
             Copy-AppRuntime $stageRoot
             Copy-Item (Join-Path $root 'LICENSE'),(Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $stageRoot
             Copy-Item (Join-Path $root 'docs/windows.md') -Destination (Join-Path $stageRoot 'README-Windows.md')
+            if ($env:GITHUB_SHA -match '^[0-9a-f]{40}$') {
+                "XLMusic Windows x64 / $env:GITHUB_SHA" | Set-Content (Join-Path $stageRoot 'BUILD.txt') -Encoding utf8
+            }
             Assert-Bundle $stageRoot
             New-Item -ItemType Directory -Path $dist -Force | Out-Null
             $candidate = "$zip.$([guid]::NewGuid()).tmp"
@@ -169,6 +183,9 @@ try {
             $env:XL_TEST_BUNDLE_DIR = $unpacked
             if ($Stage -in 'All','Verify') {
                 Test-PackedPlayer $unpacked
+                Get-Command ffmpeg,ffprobe -CommandType Application -ErrorAction Stop | Out-Null
+                Invoke-Checked dart @('tool/check_decoder.dart')
+                Invoke-Checked flutter @('test','--no-pub','-j1','-r','expanded','tool/deck_test.dart','tool/mac_cloud_playback_test.dart')
                 Push-Location (Join-Path $root 'packages/core_bridge')
                 try { Invoke-Checked dart @('test','--reporter','expanded') } finally { Pop-Location }
                 Push-Location (Join-Path $root 'packages/lyrics')

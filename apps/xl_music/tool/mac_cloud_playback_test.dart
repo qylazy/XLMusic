@@ -1,4 +1,5 @@
-// Run from apps/xl_music with a cached Flutter SDK and ffmpeg on PATH:
+// Windows runs through windows-release.ps1. On macOS run from apps/xl_music
+// with a cached Flutter SDK and ffmpeg on PATH:
 // XL_TEST_BUNDLE_DIR=/path/to/XLMusic.app/Contents/MacOS \
 //   FLUTTER_SUPPRESS_ANALYTICS=true /usr/bin/sandbox-exec \
 //   -p '(version 1) (allow default) (deny network*) (allow network-bind network-inbound (local ip "localhost:*")) (allow network-outbound (remote ip "localhost:*"))' \
@@ -31,7 +32,7 @@ const _accountsChannel = MethodChannel('com.xinglanzhenke.xlmusic/accounts');
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final bundlePath = Platform.environment['XL_TEST_BUNDLE_DIR'] ?? '';
-  if (Platform.isMacOS && bundlePath.isNotEmpty) {
+  if ((Platform.isMacOS || Platform.isWindows) && bundlePath.isNotEmpty) {
     setUpAll(() async {
       final root = await Directory.systemTemp.createTemp('xl-mpv-acceptance-');
       addTearDown(() => root.delete(recursive: true));
@@ -241,16 +242,21 @@ void _testQueue(
         });
       }, createHttpClient: (_) => http.client());
     },
-    skip: !Platform.isMacOS
-        ? 'macOS only'
+    skip: !(Platform.isMacOS || Platform.isWindows)
+        ? 'macOS and Windows only'
         : bundlePath.isEmpty
-        ? 'Set XL_TEST_BUNDLE_DIR to the app’s Contents/MacOS directory'
+        ? 'Set XL_TEST_BUNDLE_DIR to the directory containing the executable'
         : false,
     timeout: const Timeout(Duration(minutes: 2)),
   );
 }
 
 Future<String> _bundledMpv(Directory bundle, Directory root) async {
+  if (Platform.isWindows) {
+    final dll = File(p.join(bundle.path, 'libmpv-2.dll'));
+    expect(dll.existsSync(), isTrue);
+    return dll.path;
+  }
   expect(p.basename(bundle.path), 'MacOS');
   expect(p.basename(bundle.parent.path), 'Contents');
   final frameworks = p.join(bundle.parent.path, 'Frameworks');

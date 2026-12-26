@@ -1,5 +1,7 @@
 # macOS 音乐平台账号
 
+Windows 用户请参阅 [Windows 使用与验证](windows.md)。两端共用账号入口。Windows 使用 WebView2、当前用户凭据保护和系统媒体会话，以下钥匙串、自动化授权和 MusicKit 步骤适用于 macOS。
+
 打开「设置 → 插件中心 → 平台账号」。可先看[各平台能读取哪些内容](#平台范围)，再选连接方式。账号、歌词源和音源插件分别管理。
 
 ## Apple Music 与 Spotify 快速连接

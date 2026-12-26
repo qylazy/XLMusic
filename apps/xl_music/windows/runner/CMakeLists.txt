@@ -13,6 +13,7 @@ add_executable(${BINARY_NAME} WIN32
   "media_host.cpp"
   "player_host.cpp"
   "soda_client.cpp"
+  "netease_verification.cpp"
   "web_host.cpp"
   "qq_web_request.cpp"
   "secure_store.cpp"

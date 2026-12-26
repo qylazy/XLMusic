@@ -5,15 +5,17 @@
 在 [Windows Release](https://github.com/qylazy/XLMusic/actions/workflows/windows-release.yml) 选择通过验证的提交，在页面底部下载 `XLMusic-Windows-x64.zip`。请完整解压到可读写的普通文件夹，再打开 `xl_music.exe`。保留相邻的 `data` 子目录、DLL 和 `xl-source-worker.exe`。这是 x64 便携测试包，未做发行签名或系统安装器。
 
 - 曲库、搜索、播放队列、收藏、历史、账号、插件、设置、歌词和 XL Sense 共用桌面界面。默认遵循系统主题，支持分别切换语言、明暗和强调色。
+- 解锁桌面歌词后可拖动窗口，拖动右下角可缩放，位置和大小会保留。灵动岛在指针悬停时展开，移开后稍候收起。拖动进度条时预览时间，松手后跳转。显示翻译或罗马音需要歌词源提供相应内容或支持本机转换。
 - XL Sense 可离线扫描曲库和提取特征。联网补选、AI 服务、授权账号分别控制，详见 [XL Sense](sense.md) 和[验证记录](sense-verification.md)。
 - Windows 账号凭据由当前用户的 DPAPI 保护。请在目标电脑重新连接账号。不要直接从 Mac 复制账号文件或依赖绝对路径的队列。
 - 点击“打开汽水音乐”会查找官方客户端的安装位置并验证启动器签名、发行方和产品名称。客户端与 XLMusic 的登录会话相互独立。找不到应用或无法验证时，仍可使用内置的扫码入口。
 - 官方网页使用单独的 WebView2 配置目录。如果系统没有 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)，需要先安装才能打开内嵌网页。本机播放不需要登录网页。
+- 网易云扫码后如平台要求额外验证，请在弹出的隐私窗口中亲自完成。关闭或超时会结束本次验证。QQ 音乐的官网曲库与当前个人页绑定，退出、跳转或切换账号时会使旧请求失效。
 - 系统媒体控制、托盘、全局快捷键、桌面歌词及灵动岛由 Windows 原生宿主提供。控制其他播放器需要对方公开当前系统媒体会话。Apple Music 在 Windows 使用官网和系统媒体控制。MusicKit 和 Sparkle 依赖 macOS，Windows 测试包更新时请先退出，再解压新包。
 
 ## 构建
 
-使用 Windows x64、PowerShell 7、[Visual Studio 的 C++ 桌面开发工作负载和 Windows SDK](https://docs.flutter.dev/platform-integration/windows/setup)、Node.js 22、Flutter 与 Rust MSVC 工具链。版本见[工作流](../.github/workflows/windows-release.yml)。从仓库根目录执行以下命令。
+使用 Windows x64、PowerShell 7、[Visual Studio 的 C++ 桌面开发工作负载和 Windows SDK](https://docs.flutter.dev/platform-integration/windows/setup)、Node.js 22、Flutter 与 Rust MSVC 工具链。验证和测试还需能从 PATH 调用 ffmpeg 和 ffprobe 来生成和检查静音样本。版本见[工作流](../.github/workflows/windows-release.yml)。从仓库根目录执行以下命令。
 
 ```powershell
 flutter doctor -v
@@ -27,7 +29,9 @@ flutter config --enable-windows-desktop
 2. **Verify** 将 ZIP 解压至含中文和空格的临时目录。运行 `xl_music.exe --verify-package`，用临时数据完成离线验证。检查原生通道、导入、音频特征缓存、封面、插件、XL Sense 选歌及收藏记忆重载、凭据往返、两种歌词窗口、静音播放、暂停、定位、队列恢复和 Flutter 主界面。再用包内库运行桥接和歌词测试。
 3. **Test** 重新解压并运行应用测试及布局测试。即使原生编译失败，CI 仍尝试用调试库运行应用测试以收集失败信息。只有完整流程成功才上传本次 ZIP，保留 14 天。
 
-本地输出位于 `dist/XLMusic-Windows-x64.zip`。可用 `Get-FileHash .\dist\XLMusic-Windows-x64.zip -Algorithm SHA256` 核对摘要。测试构建不创建 GitHub Release，也不更新已有安装。
+解码测试直接加载解压目录的播放器，验证多种编码、播放时钟、暂停、定位、连续切换和跳过损坏的文件。模拟 QQ 网页返回两页共 127 首，静音播放第 101 和 127 首，检查注销后的队列和临时文件。测试用的命令行工具不会打进 ZIP。
+
+本地输出位于 `dist/XLMusic-Windows-x64.zip`。可用 `Get-FileHash .\dist\XLMusic-Windows-x64.zip -Algorithm SHA256` 核对摘要。GitHub 构建的包内 `BUILD.txt` 标明对应提交。测试构建不创建 GitHub Release，也不更新已有安装。
 
 ## 需要实际设备的复核
 

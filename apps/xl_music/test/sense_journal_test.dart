@@ -213,6 +213,29 @@ void main() {
     expect(await Directory('$root/memories').list().isEmpty, true);
     expect(await File('$root/MEMORY.md').readAsString(), isNot(contains('南岸')));
   });
+  test('a comparison requires two valid chosen days for the same artist', () async {
+    final journal = SenseJournal(null);
+    final active = {
+      for (int i = 18; i <= 20; i++) ('2026-12-$i', '甲', '通勤', 'chosen'): 1,
+      ('2026-12-17', '乙', '通勤', 'chosen'): 1,
+    };
+    for (final gap in [-1, 0, 3, 90]) {
+      await journal.refresh([], [], [], now: now, totals: {
+        ...active,
+        ('2026-12-20', '甲', '', 'differentWork'): gap,
+      });
+      expect(journal.entries, isEmpty);
+      expect(journal.observing!.support.days, 3);
+    }
+    await journal.refresh([], [], [], now: now, totals: {
+      ...active,
+      ('2026-12-20', '甲', '', 'differentWork'): 1,
+    });
+    expect(journal.entries.single.value, '甲');
+    expect(journal.supportFor(journal.entries.single)!.days, 3);
+    journal.dispose();
+  });
+
   test('two different works across scenes help only the overall artist', () async {
     final journal = SenseJournal(null);
     final rows = {

@@ -1,6 +1,7 @@
 // Exercise the actual WebView2 wrapper without any outside connections.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {test} from 'node:test';
 import {Script, runInNewContext} from 'node:vm';
 
@@ -94,4 +95,49 @@ test('pagination, favorite changes and playback errors keep their own types', as
   const refused = await fixture('stream', {reply: {status: 'stream_not_authorized'}});
   assert.equal(refused.status, 'stream_not_authorized');
   assert.equal(refused.body, '');
+});
+
+function challengeTemplate() {
+  const source = load('macos/Runner/NeteaseVerification.swift');
+  let html = source.slice(source.indexOf('<!doctype html>'), source.indexOf('</html>') + 7);
+  for (const field of ['staticHosts', 'captchaHosts', 'riskHosts', 'imageHosts']) {
+    const list = source.match(new RegExp('let ' + field + ' = "([^"]+)"'))[1];
+    html = html.replaceAll('\\#(' + field + ')', list);
+  }
+  const adapter = load('windows/runner/netease_verification.js');
+  return html.replaceAll('\\#(nonce)', '__XL_NONCE__')
+    .replace('const handler = window.webkit.messageHandlers.neteaseVerification;', () => adapter);
+}
+
+test('the Windows verification page preserves the exact SDK and CSP, with a per-window nonce', () => {
+  const html = challengeTemplate();
+  assert.equal(html.match(/__XL_NONCE__/g).length, 2);
+  assert.match(html, /default-src 'none'; base-uri 'none'; form-action 'none'/);
+  assert.doesNotMatch(html, /\\#\(|window.webkit/);
+  assert.match(html, /script-src 'nonce-__XL_NONCE__'/);
+  new Script(html.match(/<script nonce="__XL_NONCE__">([\s\S]+)<\/script>/)[1]);
+  if (process.env.XL_WEB_READER) {
+    const built = join(dirname(process.env.XL_WEB_READER), 'xl_verification.html');
+    assert.equal(readFileSync(built, 'utf8').replaceAll('\r\n', '\n'), html);
+  }
+});
+
+test('the one-way sign-in adapter ignores early and synthetic input, and stops on failure', () => {
+  const messages = [];
+  const listeners = new Map();
+  const adapter = runInNewContext(load('windows/runner/netease_verification.js') + '\nhandler', {
+    document: {
+      currentScript: {nonce: 'local'},
+      addEventListener: (name, fn) => listeners.set(name, fn),
+    },
+    window: {chrome: {webview: {postMessage: message => messages.push(message)}}},
+  });
+  adapter.postMessage({event: 'verified'});
+  adapter.postMessage({event: 'ready'});
+  adapter.postMessage({event: 'ready'});
+  listeners.get('click')({isTrusted: false, target: {closest: () => true}});
+  adapter.postMessage({event: 'verified'});
+  adapter.postMessage({event: 'unavailable'});
+  adapter.postMessage({event: 'ready'});
+  assert.deepEqual(messages, ['local|ready', 'local|unavailable']);
 });

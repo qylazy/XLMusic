@@ -120,13 +120,14 @@ Future<void> verifyWindowsPackage(
             'startMs': 0,
             'endMs': 1500,
             'text': '测试',
-            'translation': 'Test',
+            'translation': 'Test\ncè shì',
             'words': [
               {'text': '测试', 'startMs': 0, 'endMs': 1500},
             ],
           },
         ],
       });
+      await lyrics.send({'type': 'verifyLayout'});
       await lyrics.send({'type': 'clock', 'positionMs': 900, 'playing': true});
       await lyrics.send({'type': 'clear'});
     } finally {

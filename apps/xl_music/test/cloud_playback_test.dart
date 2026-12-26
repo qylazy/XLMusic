@@ -771,18 +771,21 @@ void main() {
       await enable(AccountPlatform.netease);
     });
 
-    test('a manual retry with a full grant restores recommendation eligibility', () async {
-      final row = CloudMusicRow(_netease, _songs.first);
-      provider.track = (_) => throw qrStreamNotAuthorized;
-      await playNetease();
-      expect(playback.recentlyDenied(row), isTrue);
-      expect(playback.canQueue(row), isTrue);
+    test(
+      'a manual retry with a full grant restores recommendation eligibility',
+      () async {
+        final row = CloudMusicRow(_netease, _songs.first);
+        provider.track = (_) => throw qrStreamNotAuthorized;
+        await playNetease();
+        expect(playback.recentlyDenied(row), isTrue);
+        expect(playback.canQueue(row), isTrue);
 
-      provider.track = (_) => original;
-      await playNetease();
-      expect(output.paths, hasLength(1));
-      expect(playback.recentlyDenied(row), isFalse);
-    });
+        provider.track = (_) => original;
+        await playNetease();
+        expect(output.paths, hasLength(1));
+        expect(playback.recentlyDenied(row), isFalse);
+      },
+    );
 
     for (final (status, alternate) in [
       (401, false),
@@ -883,8 +886,14 @@ void main() {
         final expired = error.code == AccountErrorCode.unauthorized;
         final row = CloudMusicRow(_netease, _songs.first);
         expect(playback.recentlyDenied(row), error == qrStreamNotAuthorized);
-        expect(playback.recentlyDenied(CloudMusicRow(_netease, _songs.last)), isFalse);
-        expect(playback.recentlyDenied(CloudMusicRow(_source, _songs.first)), isFalse);
+        expect(
+          playback.recentlyDenied(CloudMusicRow(_netease, _songs.last)),
+          isFalse,
+        );
+        expect(
+          playback.recentlyDenied(CloudMusicRow(_source, _songs.first)),
+          isFalse,
+        );
         expect(provider.reads, [_songs.first.id]);
         expect(provider.mp3Reads, [_songs.first.id]);
         expect(urls, [original]);
@@ -2347,7 +2356,9 @@ void main() {
       final encodedCachePath = jsonEncode(cache.path);
       expect(
         value,
-        isNot(contains(encodedCachePath.substring(1, encodedCachePath.length - 1))),
+        isNot(
+          contains(encodedCachePath.substring(1, encodedCachePath.length - 1)),
+        ),
       );
       expect(value, isNot(contains(_host)));
       expect(value, isNot(contains(_token)));
@@ -2387,8 +2398,7 @@ void main() {
   test(
     'real libmpv decodes CDN MP3 and M4A from private files with null output',
     () async {
-      await decoder.openMpv(root);
-      MediaKit.ensureInitialized(libmpv: '${root.path}/Mpv');
+      MediaKit.ensureInitialized(libmpv: await decoder.preparePlayer(root));
       final (nativeDeck, backend) = await openSilentDeck();
       final nativePlayback = CloudPlayback.withDependencies(
         nativeDeck,
@@ -2431,7 +2441,8 @@ void main() {
       }
     },
     skip:
-        !Platform.isMacOS ||
-        Process.runSync('/usr/bin/which', ['ffmpeg']).exitCode != 0,
+        !decoder.nativeDecoderAvailable ||
+        (Platform.isMacOS &&
+            Process.runSync('/usr/bin/which', ['ffmpeg']).exitCode != 0),
   );
 }

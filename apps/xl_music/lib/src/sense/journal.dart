@@ -421,10 +421,11 @@ class SenseJournal extends ChangeNotifier {
       }
     }
     final platformDays = <String, List<String>>{};
+    final activeDays = <(String, String)>{};
     for (final row in totals.entries) {
       final (day, artist, scene, reason) = row.key;
-      // Breadth describes the active day and adds no extra observation.
-      if (reason == 'breadth') continue;
+      // Comparisons are not additional plays, days or scene observations.
+      if (reason == 'breadth' || reason == 'differentWork') continue;
       final date = listeningDate(day);
       if (date == null ||
           date.isAfter(clock) ||
@@ -442,9 +443,22 @@ class SenseJournal extends ChangeNotifier {
       // Legacy aggregates cannot distinguish autopilot from intent.
       if (!individualArtist(artist) || row.value < 1 || row.value > 2) continue;
       count(day, date, scene);
+      activeDays.add((day, artist));
       final acrossScenes = totals[(day, artist, '', 'breadth')] == 2;
       group(artist, '').addCloud(day, acrossScenes ? 2 : row.value);
       if (scene.isNotEmpty) group(artist, scene).addCloud(day, row.value);
+    }
+    for (final entry in totals.entries) {
+      final (day, artist, scene, reason) = entry.key;
+      if (reason != 'differentWork' ||
+          scene.isNotEmpty ||
+          !activeDays.contains((day, artist))) {
+        continue;
+      }
+      final previous = comparedDay(day, entry.value);
+      if (previous != null && activeDays.contains((previous, artist))) {
+        group(artist, '')._cloudMinimum = 2;
+      }
     }
     _support.clear();
     observing = null;

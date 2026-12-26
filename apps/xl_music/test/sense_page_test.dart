@@ -1346,6 +1346,32 @@ void main() {
   );
 
   testWidgets(
+    'only the listener can confirm an artist from ambiguous daily summaries',
+    (tester) async {
+      await show(tester, const Size(1000, 680));
+      await c.memory.setEnabled(true);
+      await c.memory.setPlatformLearning(true);
+      await tester.pumpAndSettle();
+      final now = DateTime.now();
+      await c.journal.refresh([], [], [], now: now, totals: {
+        for (var i = 1; i <= 3; i++)
+          (DateTime(now.year, now.month, now.day - i).toIso8601String().substring(0, 10),
+              '蓝岸', '通勤', 'chosen'): 1,
+      });
+      await _tap(tester, _key('memory-entry'));
+      expect(c.journal.entries, isEmpty);
+      expect(find.textContaining('有 3 天'), findsOneWidget);
+      await _tap(tester, _key('confirm-artist'));
+      expect(c.journal.entries.single.value, '蓝岸');
+      expect(c.journal.entries.single.locked, isTrue);
+      expect(_key('confirm-artist'), findsNothing);
+      expect(c.budget.used, 0);
+      await _tap(tester, find.text('完成'));
+    },
+    skip: !hasDesktopWorkspace,
+  );
+
+  testWidgets(
     'long profile and preferences scroll separately with a fixed header',
     (tester) async {
       final frame = await show(

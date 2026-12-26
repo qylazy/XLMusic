@@ -99,8 +99,9 @@ final class SenseMemory extends ChangeNotifier {
   bool get platformLearning => _platformLearning;
   // Only daily artist aggregates survive logout when explicitly enabled.
   final _totals = <(String, String, String, String), int>{};
-  // Only the number 1 or 2 (two or more distinct works that day) can
-  // leave this session. Never persist a cloud song, title or fingerprint.
+  // Store only daily breadth (one or at least two works) and the gap
+  // between days when we actually observed two different works in memory.
+  // Never persist a cloud song, title or fingerprint here.
   final _firstWork = <(String, String, String), String>{};
   // Only reverse points actually contributed in this consent period.
   var _platformPoints = Expando<({int points, String? work})>();
@@ -119,12 +120,15 @@ final class SenseMemory extends ChangeNotifier {
     }
     final removed = <(String, String, String, String), Set<String>>{};
     final retained = <(String, String, String, String), Set<String>>{};
+    final withdrawn = <(String, String)>{};
     for (final event in events) {
       final work = _platformPoints[event]?.work;
       final artist = _artists[event];
       if (work == null || artist == null) continue;
       final day = event.time.toLocal().toIso8601String().substring(0, 10);
-      final target = isolated.contains(event.id) ? removed : retained;
+      final hide = isolated.contains(event.id);
+      if (hide) withdrawn.add((day, artist));
+      final target = hide ? removed : retained;
       for (final key in [
         (day, artist, listeningScope(event), 'chosen'),
         (day, artist, '', 'breadth'),
@@ -132,8 +136,16 @@ final class SenseMemory extends ChangeNotifier {
         if (_totals.containsKey(key)) (target[key] ??= {}).add(work);
       }
     }
-    if (removed.isEmpty) return totals;
+    if (withdrawn.isEmpty) return totals;
     final adjusted = Map.of(_totals);
+    // A summary cannot tell which song supplied a comparison. Conservatively
+    // set it aside when either day's artist evidence has been withdrawn.
+    adjusted.removeWhere(
+      (key, gap) =>
+          key.$4 == 'differentWork' &&
+          (withdrawn.contains((key.$1, key.$2)) ||
+              withdrawn.contains((comparedDay(key.$1, gap) ?? '', key.$2))),
+    );
     for (final entry in removed.entries) {
       final other = retained[entry.key]?.difference(entry.value).length ?? 0;
       if (other == 0 || entry.key.$4 == 'breadth' && other < 2) {
@@ -207,6 +219,11 @@ final class SenseMemory extends ChangeNotifier {
     final today = now.toIso8601String().substring(0, 10);
     _totals.removeWhere(
       (k, _) => k.$1.compareTo(cutoff) <= 0 || k.$1.compareTo(today) > 0,
+    );
+    _totals.removeWhere(
+      (key, gap) =>
+          key.$4 == 'differentWork' &&
+          (comparedDay(key.$1, gap) ?? '').compareTo(cutoff) <= 0,
     );
     _firstWork.removeWhere((k, _) => k.$1 != today);
     while (_totals.length > 2048) {
@@ -361,15 +378,20 @@ final class SenseMemory extends ChangeNotifier {
             String reason,
             int points,
           ]) {
-            if (validTaste(artist) &&
+            final validValue = switch (reason) {
+              'differentWork' =>
+                scene.isEmpty && comparedDay(day, points) != null,
+              'chosen' => points == 1 || points == 2,
+              'breadth' => scene.isEmpty && points == 2,
+              _ =>
+                _weights.containsKey(reason) && points >= -12 && points <= 12,
+            };
+            if (validValue &&
+                validTaste(artist) &&
                 listeningDate(day) != null &&
                 (scene.isEmpty ||
                     senseScenes.contains(scene) ||
-                    sensePeriods.contains(scene)) &&
-                (_weights.containsKey(reason) ||
-                    reason == 'chosen' && points >= 1 && points <= 2 ||
-                    reason == 'breadth' && scene.isEmpty && points == 2) &&
-                points.abs() <= 12) {
+                    sensePeriods.contains(scene))) {
               _totals[(day, artist, scene, reason)] = points;
             }
           }
@@ -748,6 +770,9 @@ final class SenseMemory extends ChangeNotifier {
         if (firstToday != work && first == work) {
           _totals[(day, singer, '', 'breadth')] = 2;
         }
+        if (firstToday == work && first == work) {
+          _compareEarlierChoice(recent, now, day, singer, work, id);
+        }
       }
       _trimTotals();
       _saveInBackground();
@@ -756,6 +781,41 @@ final class SenseMemory extends ChangeNotifier {
     }
     onRecorded?.call(next.last);
     _decision(id, reason, replace == null ? 'recorded' : 'updated', sample);
+  }
+
+  void _compareEarlierChoice(
+    List<SenseEvent> earlier,
+    DateTime now,
+    String day,
+    String artist,
+    String work,
+    String id,
+  ) {
+    final key = (day, artist, '', 'differentWork');
+    if (_totals.containsKey(key) ||
+        _totals.containsKey((day, artist, '', 'breadth'))) {
+      return;
+    }
+    final local = now.toLocal();
+    final today = DateTime.utc(local.year, local.month, local.day);
+    for (final event in earlier.reversed) {
+      if (event.id == id || _artists[event] != artist) continue;
+      final previous = _platformPoints[event]?.work;
+      if (previous == null ||
+          previous.isEmpty ||
+          previous == work ||
+          trackOnly?.call(event.id) == true) {
+        continue;
+      }
+      final at = event.time.toLocal();
+      final gap = today
+          .difference(DateTime.utc(at.year, at.month, at.day))
+          .inDays;
+      if (gap <= 0) continue;
+      if (gap >= _retention.inDays) break;
+      _totals[key] = gap;
+      return;
+    }
   }
 
   void _saveInBackground() {

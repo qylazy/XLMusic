@@ -39,6 +39,18 @@ jobs:
       - name: Build Windows x64 Release and package the runtime
         id: build
         run: ./scripts/windows-release.ps1 -Stage Build
+      - name: Prepare silent media test tools outside the package
+        run: |
+          # Pin the portable FFmpeg build to the Microsoft WinGet manifest
+          # manifests/g/Gyan/FFmpeg/Essentials/8.0.1. Never ship these tools.
+          $zip = Join-Path $env:RUNNER_TEMP 'xl-test-tools.zip'
+          $tools = Join-Path $env:RUNNER_TEMP 'xl-test-tools'
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/8.0.1/ffmpeg-8.0.1-essentials_build.zip' -OutFile $zip -MaximumRetryCount 2
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'E2AAEAA0FDBC397D4794828086424D4AAA2102CEF1FB6874F6FFD29C0B88B673') {
+            throw 'Unexpected checksum for silent media test tools'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $tools
+          Join-Path $tools 'ffmpeg-8.0.1-essentials_build/bin' >> $env:GITHUB_PATH
       - name: Launch the unpacked app, verify native libraries and lyrics
         id: smoke
         run: ./scripts/windows-release.ps1 -Stage Verify

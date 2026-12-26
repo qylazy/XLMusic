@@ -38,6 +38,19 @@ DateTime? listeningDate(String day) {
   return date != null && date.toIso8601String().startsWith(day) ? date : null;
 }
 
+// An optional platform summary can establish that two active dates contained
+// different songs. The gap is in local calendar days, even across DST.
+String? comparedDay(String day, int gap) {
+  if (gap < 1 || gap >= senseRetention.inDays) return null;
+  final date = listeningDate(day);
+  if (date == null) return null;
+  return DateTime.utc(
+    date.year,
+    date.month,
+    date.day - gap,
+  ).toIso8601String().substring(0, 10);
+}
+
 // A descriptive timeline and evidence of preference are different views of
 // the same events. Retain skips for per-recording cooldowns, never as votes
 // against artists. Reversing a favorite retracts that vote across days.

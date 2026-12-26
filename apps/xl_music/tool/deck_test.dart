@@ -1,4 +1,4 @@
-// Local macOS integration test. No system media sessions or audio output.
+// Desktop integration test. No system media sessions or audio output.
 import 'dart:async';
 import 'dart:io';
 
@@ -71,13 +71,20 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   Directory? mpvDirectory;
   setUpAll(() async {
-    if (!Platform.isMacOS) return;
+    if (!decoder.nativeDecoderAvailable) return;
     final temp = mpvDirectory = await Directory.systemTemp.createTemp(
       'xl-deck-mpv-',
     );
-    await decoder.openMpv(temp);
-    MediaKit.ensureInitialized(libmpv: '${temp.path}/Mpv');
-    await RustLib.init();
+    MediaKit.ensureInitialized(libmpv: await decoder.preparePlayer(temp));
+    if (Platform.isWindows) {
+      await initializeBundledCore(
+        executableDirectory: Directory(
+          Platform.environment['XL_TEST_BUNDLE_DIR']!,
+        ),
+      );
+    } else {
+      await RustLib.init();
+    }
   });
   tearDownAll(() async {
     await mpvDirectory?.delete(recursive: true);
@@ -149,7 +156,7 @@ void main() {
       await plays(0, 'flac');
       await deck.clearQueue();
     },
-    skip: !Platform.isMacOS,
+    skip: !decoder.nativeDecoderAvailable,
   );
 
   test(

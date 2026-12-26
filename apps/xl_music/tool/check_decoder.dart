@@ -1,4 +1,4 @@
-// macOS, after dependency resolution and CocoaPods setup:
+// macOS after CocoaPods setup, or Windows with XL_TEST_BUNDLE_DIR set:
 //   dart apps/xl_music/tool/check_decoder.dart
 // FFmpeg with libmp3lame and libopus synthesizes silent inputs. This opens
 // the exact libmpv distributed by media_kit, without starting a Flutter app.
@@ -10,9 +10,32 @@ import 'dart:typed_data';
 // Reuse media_kit's C string allocator and generated libmpv bindings.
 import 'package:ffi/ffi.dart';
 import 'package:media_kit/generated/libmpv/bindings.dart';
+import 'package:path/path.dart' as p;
+
+String? get windowsMpv {
+  final bundle = Platform.environment['XL_TEST_BUNDLE_DIR'];
+  if (!Platform.isWindows || bundle == null || bundle.isEmpty) return null;
+  final dll = p.join(bundle, 'libmpv-2.dll');
+  return File(dll).existsSync() ? dll : null;
+}
+
+bool get nativeDecoderAvailable => Platform.isMacOS || windowsMpv != null;
+
+Future<String> preparePlayer(Directory temp) async {
+  final dll = windowsMpv;
+  if (dll != null) return dll;
+  await openMpv(temp);
+  return p.join(temp.path, 'Mpv');
+}
 
 Future<MPV> openMpv(Directory temp) async {
-  if (!Platform.isMacOS) throw UnsupportedError('This test targets macOS');
+  final dll = windowsMpv;
+  if (dll != null) return MPV(DynamicLibrary.open(dll));
+  if (!Platform.isMacOS) {
+    throw UnsupportedError(
+      'Set XL_TEST_BUNDLE_DIR to the unpacked Windows app',
+    );
+  }
   final workspace = File('Cargo.toml').existsSync()
       ? Directory.current
       : Directory.current.parent.parent;
@@ -146,7 +169,7 @@ void verify(MPV mpv, File sample, FormatCase format) {
       throw StateError('Refusing to play without null outputs and mute');
     }
     command(['loadfile', sample.path]);
-    if (!format.bundledPlayback) {
+    if (Platform.isMacOS && !format.bundledPlayback) {
       waitFor('expected unsupported format', () => playbackError != null);
       checkUnsupported(playbackError!, format.filename);
       return;
@@ -368,7 +391,7 @@ Map<FormatCase, File> generateFormats(
 }) {
   final files = <FormatCase, File>{};
   for (final format in cases) {
-    final file = File('${dir.path}/${format.filename}');
+    final file = File(p.join(dir.path, format.filename));
     if (format.encoder == 'dsd') {
       writeDsf(file, format.rate);
     } else {

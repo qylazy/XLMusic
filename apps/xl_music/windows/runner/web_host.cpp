@@ -1,5 +1,6 @@
 #include "web_host.h"
 #include "qq_web_request.h"
+#include "netease_verification.h"
 
 #include <wrl.h>
 #if defined(_MSC_VER)
@@ -17,6 +18,7 @@ using Microsoft::WRL::ComPtr;
 constexpr wchar_t kClass[] = L"XLMusic.AccountWindow";
 constexpr UINT_PTR kLimit = 1;
 constexpr UINT_PTR kQqDeadline = 2;
+constexpr UINT kVerified = WM_APP + 81;
 
 struct Site {
   std::wstring title;
@@ -191,12 +193,17 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
   bool loading = false;
   bool personalQQ = false;
   QqWebRequest qq;
+  const bool verifying;
+  NeteaseVerification challenge;
+  ULONGLONG deadline = 0;
 
-  Page(Channel& channel, const std::string& name, const std::wstring& root)
+  Page(Channel& channel, const std::string& name, const std::wstring& root,
+       bool verify = false)
       : accounts(channel),
         id(name),
         site(kSites.at(name)),
-        directory(root + L"\\web-" + Wide(name)) {}
+        directory(root + L"\\web-" + Wide(name) + (verify ? L"-verification" : L"")),
+        verifying(verify) {}
   ~Page() { Close(false); }
 
   void Event(const char* name) {
@@ -219,8 +226,14 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     if (old) DestroyWindow(old);
     loading = clearing = false;
     selection.clear();
-    if (auto reply = std::move(pending)) reply->Error("web_closed", "官网窗口已关闭");
-    if (notify && old) Event("webClosed");
+    if (auto reply = std::move(pending)) {
+      if (verifying)
+        reply->Success();
+      else
+        reply->Error("web_closed", "官网窗口已关闭");
+    }
+    if (verifying) challenge = {};
+    if (notify && old && !verifying) Event("webClosed");
   }
 
   void Resize() {
@@ -236,6 +249,19 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     }
     if (self) {
       switch (msg) {
+        case kVerified:
+          if (self->verifying && self->pending && self->generation == w) {
+            auto value = Utf8(self->challenge.answer().c_str());
+            if (value.empty() || value.size() > 4096 || GetTickCount64() >= self->deadline) {
+              self->Fail("verification_unavailable",
+                         "暂时无法完成网易云音乐安全验证，请重试");
+            } else {
+              auto reply = std::move(self->pending);
+              self->Close(false);
+              reply->Success(Value(value));
+            }
+          }
+          return 0;
         case WM_CLOSE:
           self->Close(true);
           return 0;
@@ -272,9 +298,13 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
     if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
-    auto title = L"XLMusic · " + site.title + L" · https://" + site.host;
+    auto title = verifying ? L"XLMusic · 网易云音乐安全验证"
+                           : L"XLMusic · " + site.title + L" · https://" + site.host;
+    const auto dpi = GetDpiForSystem();
     window = CreateWindowExW(0, kClass, title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                             CW_USEDEFAULT, 1050, 740, nullptr, nullptr, wc.hInstance, this);
+                             CW_USEDEFAULT, MulDiv(verifying ? 434 : 1050, dpi, 96),
+                             MulDiv(verifying ? 470 : 740, dpi, 96), nullptr, nullptr,
+                             wc.hInstance, this);
     return window != nullptr;
   }
 
@@ -292,6 +322,13 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
   }
 
   void Go() {
+    if (verifying) {
+      if (FAILED(view->NavigateToString(challenge.html().c_str())))
+        return Fail("verification_unavailable", "无法打开网易云音乐安全验证");
+      ShowWindow(window, SW_SHOW);
+      SetForegroundWindow(window);
+      return;
+    }
     if (clearing) {
       ComPtr<ICoreWebView2_13> api;
       ComPtr<ICoreWebView2Profile> profile;
@@ -330,29 +367,48 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
         FAILED(view.As(&downloads)) || FAILED(settings->put_AreDevToolsEnabled(FALSE)) ||
         FAILED(settings->put_AreHostObjectsAllowed(FALSE)) ||
         FAILED(settings->put_AreDefaultContextMenusEnabled(FALSE)) ||
-        FAILED(settings->put_IsWebMessageEnabled(id == "qq")) ||
+        FAILED(settings->put_IsWebMessageEnabled(id == "qq" || verifying)) ||
+        (verifying && FAILED(settings->put_AreDefaultScriptDialogsEnabled(FALSE))) ||
         FAILED(privacy->put_IsGeneralAutofillEnabled(FALSE)) ||
         FAILED(privacy->put_IsPasswordAutosaveEnabled(FALSE)))
       return false;
     const auto weak = weak_from_this();
     const auto token = generation;
     EventRegistrationToken event{};
-    // The only page-to-host message is a bounded reply. It is checked
-    // against the exact top-level URL, active window and one-use ticket.
-    if (id == "qq" &&
+    // Only bounded replies to a pending native action are accepted. Match
+    // the exact top-level URL, active window and one-use ticket.
+    if ((id == "qq" || verifying) &&
         FAILED(view->add_WebMessageReceived(
             Callback<ICoreWebView2WebMessageReceivedEventHandler>(
                 [weak, token](
                     ICoreWebView2*,
                     ICoreWebView2WebMessageReceivedEventArgs* eventArgs) -> HRESULT {
                   auto self = weak.lock();
-                  if (!self || self->generation != token || !self->qq.pending()) return S_OK;
+                  if (!self || self->generation != token ||
+                      (self->verifying ? !self->pending : !self->qq.pending()))
+                    return S_OK;
                   PWSTR source = nullptr, value = nullptr;
                   if (FAILED(eventArgs->get_Source(&source))) return S_OK;
                   const auto origin = Take(source);
-                  if (!QqWebRequest::PersonalPage(origin) ||
-                      FAILED(eventArgs->TryGetWebMessageAsString(&value)))
+                  if (FAILED(eventArgs->TryGetWebMessageAsString(&value)) || !value)
                     return S_OK;
+                  if (self->verifying) {
+                    const auto signal = wcsnlen_s(value, 4161) > 4160
+                                            ? NeteaseVerification::Signal::ignored
+                                            : self->challenge.Receive(
+                                                  origin, Source(self->view.Get()), value);
+                    CoTaskMemFree(value);
+                    if (signal == NeteaseVerification::Signal::ready) {
+                      const auto now = GetTickCount64();
+                      if (now < self->deadline)
+                        SetTimer(self->window, kLimit,
+                                 static_cast<UINT>(self->deadline - now), nullptr);
+                    } else if (signal != NeteaseVerification::Signal::ignored) {
+                      // Close the controller after leaving the WebView2 callback.
+                      PostMessageW(self->window, kVerified, token, 0);
+                    }
+                    return S_OK;
+                  }
                   const auto message = Utf8(value);
                   CoTaskMemFree(value);
                   self->qq.Receive(origin, Source(self->view.Get()), message);
@@ -370,6 +426,9 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
             PWSTR uri = nullptr;
             args->get_Uri(&uri);
             const auto url = Take(uri);
+            if (self && self->generation == token && self->verifying)
+              return self->challenge.AllowNavigation(url, frame) ? S_OK
+                                                                 : args->put_Cancel(TRUE);
             if (!self || self->generation != token || !Allowed(self->site, url, frame)) {
               return args->put_Cancel(TRUE);
             }
@@ -429,7 +488,8 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
               args->get_IsUserInitiated(&gesture);
               const auto url = Take(uri);
               auto self = weak.lock();
-              if (gesture && self && token == self->generation && Allowed(self->site, url)) {
+              if (gesture && self && !self->verifying && token == self->generation &&
+                  Allowed(self->site, url)) {
                 current->Navigate(url.c_str());
               }
               return S_OK;
@@ -439,34 +499,51 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
   }
 
   void Attach(ICoreWebView2Environment* environment) {
-    const auto hr = environment->CreateCoreWebView2Controller(
-        window,
-        Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-            [weak = weak_from_this(), token = generation](
-                HRESULT status, ICoreWebView2Controller* host) -> HRESULT {
-              auto self = weak.lock();
-              if (!self || self->generation != token) {
-                if (host) host->Close();
-                return S_OK;
-              }
-              self->controller = host;
-              if (FAILED(status) || !host || FAILED(host->get_CoreWebView2(&self->view)) ||
-                  !self->view || !self->Configure()) {
-                self->Fail("web_open_failed", "无法创建隔离窗口，请检查 WebView2 运行时");
-              } else {
-                self->Resize();
-                self->Go();
-              }
-              return S_OK;
-            })
-            .Get());
+    auto callback = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+        [weak = weak_from_this(), token = generation](
+            HRESULT status, ICoreWebView2Controller* host) -> HRESULT {
+          auto self = weak.lock();
+          if (!self || self->generation != token) {
+            if (host) host->Close();
+            return S_OK;
+          }
+          self->controller = host;
+          if (FAILED(status) || !host || FAILED(host->get_CoreWebView2(&self->view)) ||
+              !self->view || !self->Configure()) {
+            self->Fail("web_open_failed", "无法创建隔离窗口，请检查 WebView2 运行时");
+          } else {
+            self->Resize();
+            self->Go();
+          }
+          return S_OK;
+        });
+    HRESULT hr;
+    if (verifying) {
+      ComPtr<ICoreWebView2Environment10> api;
+      ComPtr<ICoreWebView2ControllerOptions> options;
+      if (FAILED(environment->QueryInterface(IID_PPV_ARGS(&api))) ||
+          FAILED(api->CreateCoreWebView2ControllerOptions(&options)) || !options ||
+          FAILED(options->put_IsInPrivateModeEnabled(TRUE))) {
+        return Fail("verification_unavailable", "验证需要支持隐私窗口的 WebView2 版本");
+      }
+      hr =
+          api->CreateCoreWebView2ControllerWithOptions(window, options.Get(), callback.Get());
+    } else {
+      hr = environment->CreateCoreWebView2Controller(window, callback.Get());
+    }
     if (FAILED(hr)) Fail("web_open_failed", "无法初始化官网窗口");
   }
 
   void Open(const std::string& action, bool erase, Reply reply) {
     if (pending) return reply->Error("busy", "正在处理官网窗口");
-    target = Destination(id, action);
-    if (target.empty()) return reply->Error("web_unsafe_destination", "无效的官网入口");
+    if (verifying) {
+      if (!challenge.Prepare(action, Reader(203)))
+        return reply->Error("verification_unavailable", "无效的验证请求");
+      deadline = GetTickCount64() + 120000;
+    } else {
+      target = Destination(id, action);
+      if (target.empty()) return reply->Error("web_unsafe_destination", "无效的官网入口");
+    }
     selection = action.find("/playlist") != std::string::npos ||
                         action.find("/songlist/") != std::string::npos
                     ? action
@@ -485,7 +562,8 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     if (!window && !MakeWindow()) return reply->Error("web_open_failed", "无法创建官网窗口");
     pending = std::move(reply);
     clearing = erase;
-    SetTimer(window, kLimit, erase ? 12000 : 10000, nullptr);
+    if (!SetTimer(window, kLimit, verifying ? 30000 : (erase ? 12000 : 10000), nullptr))
+      return Fail("timeout", "无法启动官网窗口");
     if (view) return Go();
     const auto hr = CreateCoreWebView2EnvironmentWithOptions(
         nullptr, directory.c_str(), nullptr,
@@ -588,6 +666,17 @@ void WebHost::Invoke(const Call& call, Reply reply) {
   const auto id = Text(call.arguments(), "provider");
   if (root_.empty()) return reply->Error("web_open_failed", "无法打开本机数据目录");
   if (!kSites.count(id)) return reply->Error("unsupported", "此平台不支持官网窗口");
+  if (id == "netease" && (method == "neteaseVerify" || method == "neteaseVerifyCancel")) {
+    auto& verification = pages_["netease-verification"];
+    const auto attempt = Text(call.arguments(), "attempt");
+    if (method == "neteaseVerifyCancel") {
+      if (verification && verification->challenge.Matches(attempt))
+        verification->Close(false);
+      return reply->Success();
+    }
+    if (!verification) verification = std::make_shared<Page>(accounts_, id, root_, true);
+    return verification->Open(attempt, false, std::move(reply));
+  }
   auto& page = pages_[id];
   if (!page) page = std::make_shared<Page>(accounts_, id, root_);
   if (method == "qqLibraryPage" || method == "qqStreamUri" || method == "qqSetFavorite") {
@@ -612,7 +701,8 @@ void WebHost::Invoke(const Call& call, Reply reply) {
 bool WebHost::CheckPolicy() {
   const auto& site = kSites.at("apple");
   return Reader().size() > 10000 && Reader(202).size() > 30000 &&
-         QqWebRequest::CheckPolicy() && Allowed(site, L"https://music.apple.com/library/") &&
+         NeteaseVerification::CheckPolicy(Reader(203)) && QqWebRequest::CheckPolicy() &&
+         Allowed(site, L"https://music.apple.com/library/") &&
          Allowed(site, L"https://idmsa.apple.com/") &&
          !Readable(site, L"https://idmsa.apple.com/") &&
          Allowed(site, L"about:blank", true) && !Allowed(site, L"about:blank") &&

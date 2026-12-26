@@ -91,8 +91,10 @@ DesktopHost::DesktopHost(HWND window, flutter::BinaryMessenger* messenger, bool 
       return players_.Invoke(call, std::move(reply));
     }
     if (!verification_ &&
-        (call.method_name().rfind("web", 0) == 0 || call.method_name() == "qqLibraryPage" ||
-         call.method_name() == "qqStreamUri" || call.method_name() == "qqSetFavorite")) {
+        (call.method_name().rfind("web", 0) == 0 || call.method_name() == "neteaseVerify" ||
+         call.method_name() == "neteaseVerifyCancel" ||
+         call.method_name() == "qqLibraryPage" || call.method_name() == "qqStreamUri" ||
+         call.method_name() == "qqSetFavorite")) {
       return web_.Invoke(call, std::move(reply));
     }
     if (store_.Handle(call, reply.get())) return;
