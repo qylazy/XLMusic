@@ -1158,11 +1158,51 @@ class _MemoryHubDialog extends StatelessWidget {
   final SenseController c;
   final bool showSettingsEntries;
 
+  // Measure once per layout, outside the activity listener. Both columns
+  // may fit while the translated or enlarged toolbar labels do not.
+  bool _labelsFit(
+    BuildContext context,
+    double available,
+    String title,
+    List<String> actions,
+    String done,
+  ) {
+    final theme = Theme.of(context);
+    final labelStyle =
+        theme.textButtonTheme.style?.textStyle?.resolve({}) ??
+        theme.textTheme.labelLarge;
+    final width = TextPainter.computeWidth(
+      text: TextSpan(
+        children: [
+          TextSpan(
+            text: title,
+            style: DefaultTextStyle.of(context).style
+                .copyWith(fontSize: 20, fontWeight: FontWeight.w700),
+          ),
+          TextSpan(text: [...actions, done].join(' '), style: labelStyle),
+        ],
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    const iconAndPadding = 17 + 8 + 28;
+    const doneAndSpacing = 12 + 14 + 16;
+    return width + actions.length * iconAndPadding + doneAndSpacing <=
+        available;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
     String t(String zh, String en) => tr(context, zh, en);
     final j = c.journal;
+    final title = t('音乐记忆', 'Music memory');
+    final daily = t('每日推荐', 'Daily mix');
+    final inspector = t('学习记录', 'Learning activity');
+    final settings = t('学习与隐私', 'Learning & privacy');
+    final files = t('本地记忆文件', 'Local files');
+    final done = t('完成', 'Done');
     return Dialog(
       key: const ValueKey('sense-memory-window'),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
@@ -1178,8 +1218,18 @@ class _MemoryHubDialog extends StatelessWidget {
         child: LayoutBuilder(
           builder: (ctx, box) {
             final wide = box.maxWidth >= 760;
-            final compact = box.maxWidth < (hasDesktopWorkspace ? 760 : 620);
             final pad = box.maxWidth < 420 ? 12.0 : 22.0;
+            // Reserve the files action while the journal finishes loading.
+            final compact =
+                box.maxWidth < (hasDesktopWorkspace ? 760 : 620) ||
+                !_labelsFit(ctx, box.maxWidth - 2 * pad, title, [
+                  if (showSettingsEntries) ...[
+                    if (hasDesktopWorkspace) daily,
+                    inspector,
+                    settings,
+                  ],
+                  files,
+                ], done);
             return ListenableBuilder(
               listenable: Listenable.merge([
                 j,
@@ -1249,7 +1299,7 @@ class _MemoryHubDialog extends StatelessWidget {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      t('音乐记忆', 'Music memory'),
+                                      title,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -1264,19 +1314,19 @@ class _MemoryHubDialog extends StatelessWidget {
                                       action(
                                         'sense-memory-daily',
                                         Icons.insights_rounded,
-                                        t('每日推荐', 'Daily mix'),
+                                        daily,
                                         () => _dailyDialog(ctx, c),
                                       ),
                                     action(
                                       'sense-memory-inspector',
                                       Icons.manage_search_rounded,
-                                      t('学习记录', 'Learning activity'),
+                                      inspector,
                                       () => showSenseInspector(ctx, c),
                                     ),
                                     action(
                                       'sense-memory-settings',
                                       Icons.tune_rounded,
-                                      t('学习与隐私', 'Learning & privacy'),
+                                      settings,
                                       () => _memory(ctx, c),
                                     ),
                                   ],
@@ -1285,7 +1335,7 @@ class _MemoryHubDialog extends StatelessWidget {
                                     action(
                                       'sense-memory-files',
                                       Icons.folder_outlined,
-                                      t('本地记忆文件', 'Local files'),
+                                      files,
                                       () => _files(ctx),
                                     ),
                                   SizedBox(width: compact ? 2 : 14),
@@ -1299,7 +1349,7 @@ class _MemoryHubDialog extends StatelessWidget {
                                           MaterialTapTargetSize.shrinkWrap,
                                     ),
                                     onPressed: () => Navigator.pop(ctx),
-                                    child: Text(t('完成', 'Done')),
+                                    child: Text(done),
                                   ),
                                 ],
                               ),

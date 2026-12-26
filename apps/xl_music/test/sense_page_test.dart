@@ -1436,7 +1436,8 @@ void main() {
       );
       await _tap(tester, _key('memory-entry'));
       expect(c.journal.entries, isEmpty);
-      expect(find.textContaining('有 3 天'), findsOneWidget);
+      expect(find.text('近 90 天 · 点播记录（3 天）'), findsOneWidget);
+      expect(find.textContaining('还不确定你是否也喜欢蓝岸的其他歌'), findsOneWidget);
       await _tap(tester, _key('confirm-artist'));
       expect(c.journal.entries.single.value, '蓝岸');
       expect(c.journal.entries.single.locked, isTrue);
@@ -1446,6 +1447,45 @@ void main() {
     },
     skip: !hasDesktopWorkspace,
   );
+
+  for (final language in [AppLanguage.chinese, AppLanguage.english]) {
+    testWidgets(
+      'open memory distinguishes saves from plays and responds to removal · $language',
+      (tester) async {
+        final zh = language == AppLanguage.chinese;
+        await show(tester, const Size(920, 610), language: language);
+        await c.memory.setEnabled(true);
+        final song = store.allTracks.first;
+        await store.toggleFavorite(song);
+        await store.createPlaylist('Autumn');
+        final id = store.playlists.single.id;
+        await store.addToPlaylist(id, song);
+        await tester.pumpAndSettle();
+        await _tap(tester, _key('memory-entry'));
+        for (final entry in ['daily', 'inspector', 'settings', 'files']) {
+          expect(_key('memory-$entry').hitTestable(), findsOneWidget);
+        }
+        final both = find.textContaining(
+          zh ? '收藏、加入歌单记录（1 天）' : 'Favorites, Playlist adds on 1 day',
+        );
+        expect(both, findsOneWidget);
+        expect(c.memory.week.localPicks, 0);
+        await store.deletePlaylist(id);
+        await tester.pumpAndSettle();
+        expect(both, findsNothing);
+        final saved = find.textContaining(
+          zh ? '收藏记录（1 天）' : 'Favorites on 1 day',
+        );
+        expect(saved, findsOneWidget);
+        await store.toggleFavorite(song);
+        await tester.pumpAndSettle();
+        expect(saved, findsNothing);
+        expect(c.journal.observing, isNull);
+        expect(tester.takeException(), isNull);
+      },
+      skip: !hasDesktopWorkspace,
+    );
+  }
 
   testWidgets(
     'long profile and preferences scroll separately with a fixed header',
