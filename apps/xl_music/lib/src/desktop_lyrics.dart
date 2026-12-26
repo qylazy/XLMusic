@@ -70,11 +70,15 @@ final class DesktopLyricsController extends ChangeNotifier {
     Deck deck,
     LyricsController lyrics, {
     @visibleForTesting String? helperPath,
+    @visibleForTesting DesktopLyricsTransport Function()? nativeTransport,
   }) : _settings = root == null
            ? null
            : File(p.join(root.path, 'desktop-lyrics-v1.json')),
        _deck = deck,
        _lyrics = lyrics,
+       _nativeTransport =
+           nativeTransport ??
+           (Platform.isWindows ? WindowsLyricsTransport.new : null),
        _helperPath =
            helperPath ??
            p.join(p.dirname(Platform.resolvedExecutable), 'xl-lyrics-desktop') {
@@ -85,6 +89,7 @@ final class DesktopLyricsController extends ChangeNotifier {
   final File? _settings;
   final Deck _deck;
   final LyricsController _lyrics;
+  final DesktopLyricsTransport Function()? _nativeTransport;
   final String _helperPath;
   final _clock = Stopwatch()..start();
 
@@ -284,7 +289,8 @@ final class DesktopLyricsController extends ChangeNotifier {
     try {
       await _closing;
       if (!_live(generation)) return;
-      if (!Platform.isWindows &&
+      final native = _nativeTransport;
+      if (native == null &&
           (!Platform.isMacOS || !await File(_helperPath).exists())) {
         if (_live(generation)) {
           _reconnect('此版本未提供 macOS 歌词桌面配套进程');
@@ -292,8 +298,8 @@ final class DesktopLyricsController extends ChangeNotifier {
         return;
       }
       if (!_live(generation)) return;
-      final DesktopLyricsTransport pipe = Platform.isWindows
-          ? WindowsLyricsTransport()
+      final DesktopLyricsTransport pipe = native != null
+          ? native()
           : DesktopLyricsPipe(
               await Process.start(_helperPath, const [
                 '--stdio-v1',
@@ -447,7 +453,7 @@ final class DesktopLyricsController extends ChangeNotifier {
         'appearance': (style ?? const DesktopAppearance(desktop: true))
             .toJson(),
       };
-      if (Platform.isWindows &&
+      if (session.pipe is WindowsLyricsTransport &&
           artwork != null &&
           artwork.length <= 512 * 1024) {
         fields['cover'] = artwork;

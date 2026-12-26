@@ -26,6 +26,9 @@
 | --- | --- |
 | Flutter 与 Dart | [Flutter SDK 许可](https://github.com/flutter/flutter/blob/master/LICENSE)；Dart 依赖版本见 [pubspec.lock](pubspec.lock)，其中 [dbus 0.8.1](https://pub.dev/packages/dbus/versions/0.8.1) 使用 MPL-2.0。 |
 | media_kit 与 macOS 音频库 | 当前锁定的 [macOS 音频插件 1.1.4](https://pub.dev/packages/media_kit_libs_macos_audio/versions/1.1.4) 引入 [libmpv-darwin-build v0.6.0](https://github.com/media-kit/libmpv-darwin-build/releases/tag/v0.6.0)。插件的 MIT 声明不覆盖全部原生库。 |
+| media_kit 与 Windows 音频库 | [Windows 音频插件 1.0.9](https://pub.dev/packages/media_kit_libs_windows_audio/versions/1.0.9) 引入 [libmpv-win32-audio-build 2023-09-24](https://github.com/media-kit/libmpv-win32-audio-build/releases/tag/2023-09-24)。打包使用 x86_64 的 libmpv-2.dll。 |
+| Windows 桌面集成 | 安装包附带 [Microsoft WebView2 1.0.3537.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50) 的加载器和 WebView2-LICENSE.txt。网页运行时由系统管理。应用目录内的 Visual C++ 运行库来自构建机的 Visual Studio Redistributable。 |
+| 本地音频分析 | [Symphonia 0.5.5 及其解码组件的源代码](https://github.com/pdeljanov/Symphonia/tree/v0.5.5)使用 [MPL-2.0](apps/xl_music/assets/licenses/mpl-2.0.txt)。[RustFFT 6.4.1](https://crates.io/crates/rustfft/6.4.1)使用 [MIT 许可](apps/xl_music/assets/licenses/rustfft.txt)。 |
 | mpv、FFmpeg 与 Mbed TLS | macOS 样包包含 mpv 0.36.0、FFmpeg 组件及 Mbed TLS 系列框架。样包中的 libavcodec 标注 LGPL-3.0-or-later。发布时需按实际构建逐项核对[上游构建脚本](https://github.com/media-kit/libmpv-darwin-build)、[FFmpeg 许可说明](https://ffmpeg.org/legal.html)和对应源码。 |
 | Rust 工作区 | [Cargo.lock](Cargo.lock) 固定依赖版本。分发前应保留各组件的许可和版权声明，特别核对嵌入的 QuickJS、SQLite 等原生代码。 |
 

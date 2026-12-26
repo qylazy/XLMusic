@@ -39,6 +39,8 @@ flutter:
     - assets/branding/vinyl-lp.png
     - assets/licenses/qmweb-sign.txt
     - assets/licenses/lyric-readings.txt
+    - assets/licenses/mpl-2.0.txt
+    - assets/licenses/rustfft.txt
     - assets/jyutping.tsv.gz
     - assets/pinyin.tsv.gz
     - assets/platforms/

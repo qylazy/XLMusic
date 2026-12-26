@@ -18,7 +18,7 @@ class WebHost {
   struct Page;
   Channel& accounts_;
   const std::wstring root_;
-  std::map<std::string,std::shared_ptr<Page>> pages_;
+  std::map<std::string, std::shared_ptr<Page>> pages_;
 };
 }  // namespace xl
 #endif

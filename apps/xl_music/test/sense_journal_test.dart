@@ -213,6 +213,26 @@ void main() {
     expect(await Directory('$root/memories').list().isEmpty, true);
     expect(await File('$root/MEMORY.md').readAsString(), isNot(contains('南岸')));
   });
+  test('two different works across scenes help only the overall artist', () async {
+    final journal = SenseJournal(null);
+    final rows = {
+      for (int i = 18; i <= 20; i++) ...{
+        ('2026-12-$i', '北岸', '通勤', 'chosen'): 1,
+        ('2026-12-$i', '北岸', '晚间', 'chosen'): 1,
+      },
+    };
+    await journal.refresh([], [], [], now: now, totals: rows);
+    expect(journal.entries, isEmpty);
+    rows[('2026-12-19','北岸','','breadth')] = 2;
+    await journal.refresh([], [], [], now: now, totals: rows);
+    expect(journal.entries.single.value, '北岸');
+    expect(journal.entries.single.scene, isEmpty);
+    await journal.refresh([], [], [], now: now, totals: {
+      for (int i = 18; i <= 20; i++) ('2026-12-$i','北岸','','breadth'): 2,
+    });
+    expect(journal.entries, isEmpty);
+  });
+
   test(
     'platform totals transfer only artist preferences to local ranking by time',
     () async {

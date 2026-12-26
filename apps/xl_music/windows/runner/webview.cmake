@@ -20,8 +20,15 @@ endif()
 set(web_native "${web_dir}/build/native")
 target_include_directories(${BINARY_NAME} SYSTEM PRIVATE "${web_native}/include")
 target_link_libraries(${BINARY_NAME} PRIVATE "${web_native}/x64/WebView2Loader.dll.lib")
-install(FILES "${web_native}/x64/WebView2Loader.dll" DESTINATION "." COMPONENT Runtime)
-install(FILES "${web_dir}/LICENSE.txt" DESTINATION "." RENAME "WebView2-LICENSE.txt" COMPONENT Runtime)
+# Flutter uses a generator expression for CMAKE_INSTALL_PREFIX. Relative
+# destinations can pass that literal expression to the VS INSTALL target.
+set(web_destination "$<TARGET_FILE_DIR:${BINARY_NAME}>")
+install(FILES "${web_native}/x64/WebView2Loader.dll"
+  DESTINATION "${web_destination}" COMPONENT Runtime)
+foreach(notice IN ITEMS LICENSE NOTICE)
+  install(FILES "${web_dir}/${notice}.txt" DESTINATION "${web_destination}"
+    RENAME "WebView2-${notice}.txt" COMPONENT Runtime)
+endforeach()
 
 # Compile the same bounded DOM reader as WKWebView into the executable.
 # No editable script file or caller-supplied JavaScript is loaded at runtime.

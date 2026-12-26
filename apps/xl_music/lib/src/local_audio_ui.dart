@@ -185,7 +185,7 @@ class LocalAnalysisStatus extends StatelessWidget {
         : index.paused
         ? t('声音分析已暂停', 'Sound analysis paused')
         : index.busy
-        ? t('正在本机分析歌曲', 'Analyzing on this Mac')
+        ? t('正在本机分析歌曲', 'Analyzing on this device')
         : t('${index.failed} 首歌无法分析', '${index.failed} unreadable tracks');
     final progress = (index.busy || index.paused) && !index.error
         ? ' · ${index.processed}/$total'
@@ -385,7 +385,7 @@ class _AudioDialogState extends State<_AudioDialog> {
               final label = song == null
                   ? t(
                       '选一首歌，在本机曲库里找听感接近的歌。',
-                      'Pick a song to find similar tracks on this Mac.',
+                      'Pick a song to find similar tracks in your local library.',
                     )
                   : related.isNotEmpty
                   ? (index.skipped(song.path) || index.error

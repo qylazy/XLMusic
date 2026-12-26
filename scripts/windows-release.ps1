@@ -96,7 +96,9 @@ function Assert-Bundle([string]$Directory) {
             }
         } finally { $inputFile.Dispose() }
     }
-    foreach ($asset in 'data/app.so','data/icudtl.dat','data/flutter_assets/assets/plugins/sense.xlplugin',
+    foreach ($asset in 'WebView2-LICENSE.txt','WebView2-NOTICE.txt',
+             'data/app.so','data/icudtl.dat','data/flutter_assets/assets/plugins/sense.xlplugin',
+             'data/flutter_assets/assets/licenses/rustfft.txt','data/flutter_assets/assets/licenses/mpl-2.0.txt',
              'data/flutter_assets/assets/skills/xl-music-portrait/SKILL.md',
              'data/flutter_assets/assets/pinyin.tsv.gz','data/flutter_assets/assets/jyutping.tsv.gz') {
         if ((Get-Item (Join-Path $Directory $asset)).Length -eq 0) { throw "Empty asset $asset" }
@@ -133,12 +135,13 @@ try {
         try {
             Copy-Item (Join-Path $bundle 'data') -Destination $stageRoot -Recurse
             Copy-Item (Join-Path $bundle '*.dll') -Destination $stageRoot
-            Copy-Item (Join-Path $bundle 'WebView2-LICENSE.txt') -Destination $stageRoot
+            Copy-Item (Join-Path $bundle 'WebView2-*.txt') -Destination $stageRoot
             foreach ($exe in 'xl_music.exe','xl-source-worker.exe') {
                 Copy-Item (Join-Path $bundle $exe) -Destination $stageRoot
             }
             Copy-AppRuntime $stageRoot
             Copy-Item (Join-Path $root 'LICENSE'),(Join-Path $root 'THIRD_PARTY_NOTICES.md') -Destination $stageRoot
+            Copy-Item (Join-Path $root 'docs/windows.md') -Destination (Join-Path $stageRoot 'README-Windows.md')
             Assert-Bundle $stageRoot
             New-Item -ItemType Directory -Path $dist -Force | Out-Null
             $candidate = "$zip.$([guid]::NewGuid()).tmp"

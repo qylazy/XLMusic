@@ -82,6 +82,12 @@ Future<void> main([List<String> arguments = const []]) async {
       'rime-cantonese',
       'python-pinyin',
     ], await rootBundle.loadString('assets/licenses/lyric-readings.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Symphonia',
+    ], await rootBundle.loadString('assets/licenses/mpl-2.0.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'RustFFT',
+    ], await rootBundle.loadString('assets/licenses/rustfft.txt'));
   });
   final preferences = PlayerPreferences();
   final desktop = hasDesktopWorkspace ? DesktopControls() : null;

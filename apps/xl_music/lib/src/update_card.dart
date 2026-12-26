@@ -389,8 +389,8 @@ class _AccessState extends State<_Access> {
             children: [
               Text(
                 t(
-                  '创建 GitHub 细粒度令牌，只选择 ${c.repository}，将 Contents 设为只读。令牌保存在此 Mac 上。',
-                  'Create a fine-grained token for ${c.repository} only. Set Contents to read-only. It stays on this Mac.',
+                  '创建 GitHub 细粒度令牌，只选择 ${c.repository}，将 Contents 设为只读。令牌保存在本机。',
+                  'Create a fine-grained token for ${c.repository} only. Set Contents to read-only. It stays on this device.',
                 ),
                 style: const TextStyle(height: 1.55),
               ),

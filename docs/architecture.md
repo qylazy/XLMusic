@@ -1,14 +1,16 @@
-# XLMusic macOS 0.5.1+19 架构与实施范围
+# XLMusic 桌面版架构与实施范围
+
+[Windows 构建与验收](windows.md) · [Mac 验收](macos-roadmap.md) · [音乐记忆验证](sense-verification.md)
 
 ## 当前调用路径
 
 | 模块 | 边界 |
 | --- | --- |
-| `apps/xl_music` | 界面、全曲库与播放队列、收藏与历史、宿主网络请求，以及 Mac 原生媒体、封面和账号通道 |
+| `apps/xl_music` | 界面、全曲库与播放队列、收藏与历史、宿主网络请求，以及 macOS 和 Windows 原生媒体、封面和账号通道 |
 | [`packages/lyrics`](lyrics.md) | 纯 Dart 的歌词源权限、适配器、候选评分、时间线与本机缓存 |
 | `packages/core_bridge` | Flutter 构建钩子与 flutter_rust_bridge 自动生成的绑定 |
 | `crates/core` | 把跨语言值对象映射至内部接口，屏蔽数据库实现 |
-| `crates/library` | 文件扫描、Lofty 元数据、SQLite FTS5 曲库和迁移 |
+| `crates/library` | 文件扫描、Lofty 元数据、SQLite FTS5 曲库、迁移、音频特征与封面读取 |
 | `crates/plugin-runtime` | XLMusic v1 音源和 v2 平台、界面及分类插件清单、Ed25519 验签、QuickJS 调用、URL 和权限校验 |
 | `crates/source-worker` | 每次请求启动一个进程，通过标准输入输出交换 JSON |
 | `crates/updater` | GitHub 发布清单和安装包验签 |
@@ -49,7 +51,7 @@ XLMusic 自行定义音源 `.xlplugin` 协议。音源的 `audio.resolve` 仅接
 
 宿主区分未签名、签名有效且发布者未知、签名有效且发布者可信。安装时由用户批准权限，记录包摘要，签名包绑定插件 ID 与发布者公钥。音源缓存按授权包、曲目和音质分隔，单插件最多 64 个文件、256 MiB，可独立清理。换源要求显式启用，逐个核验权限并沿用所选音质。 [播放源接口](source-api.md)
 
-M13 的下载策略默认要求公网直连，拒绝内网、保留地址和重定向。点歌时用户可仅为本次允许系统代理。仅当 DNS 结果非空且全部落在 Fake-IP 范围 `198.18.0.0/15` 时，才使用 macOS 为该 URL 配置的本机 HTTP CONNECT 代理（`127.0.0.1`）。应用和插件均无自定义代理入口。代理路径仍校验源站 TLS 并拒绝重定向。无适用代理或下载校验失败时返回错误，只有有效音频才可进入缓存并交给播放器。0.2.0+2 候选 Release 包的巴赫示例已有实包联调记录。 [复现命令与实测范围](source-api.md#验证-macos-系统代理)
+M13 的下载策略默认要求公网直连，拒绝内网、保留地址和重定向。点歌时用户可仅为本次允许系统代理。仅当 DNS 结果非空且全部落在 Fake-IP 范围 `198.18.0.0/15` 时，才使用 macOS 或 Windows 为该 URL 配置的本机 HTTP CONNECT 代理（`127.0.0.1`）。应用和插件均无自定义代理入口。代理路径仍校验源站 TLS 并拒绝重定向。无适用代理或下载校验失败时返回错误，只有有效音频才可进入缓存并交给播放器。0.2.0+2 候选 Release 包的巴赫示例已有实包联调记录。 [复现命令与实测范围](source-api.md#验证-macos-系统代理)
 
 歌词源拥有独立的授权、匹配和缓存。用户启用歌词桌面后，`xl-lyrics-desktop` 由 XLMusic 通过同包固定路径启动，用两条匿名管道传送曲目、播放时钟、行词时间和译文。XLMusic 持有播放时钟，原生面板在接收间隔内有限插值。现有官网版和商店版歌词桌面需要由原应用开发者接入接收模块与适配层，再编译后使用这套协议。 [歌词来源](lyrics.md) · [IPC 与原应用适配](desktop-lyrics.md)
 

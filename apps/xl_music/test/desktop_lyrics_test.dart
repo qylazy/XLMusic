@@ -178,6 +178,16 @@ void main() {
     testWidgets(
       'desktop controls and website fit a small window without launching a browser ($brightness)',
       (tester) async {
+        const channel = MethodChannel(
+          'com.xinglanzhenke.xlmusic/desktop-lyrics',
+        );
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final messages = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          messages.add(call.method);
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(640, 460);
         addTearDown(tester.view.resetPhysicalSize);
@@ -188,7 +198,7 @@ void main() {
           null,
           deck,
           lyrics,
-          helperPath: '/missing-xl-test-helper',
+          nativeTransport: WindowsLyricsTransport.new,
         );
         addTearDown(() {
           controller.dispose();
@@ -222,8 +232,12 @@ void main() {
         expect(controller.appearance.attachToNotch, isFalse);
         await tester.tap(find.byType(Switch).first);
         await tester.pumpAndSettle();
-        await tester.tap(find.byType(Switch).last);
+        final desktop = find.byType(Switch).last;
+        await tester.ensureVisible(desktop);
         await tester.pumpAndSettle();
+        await tester.tap(desktop);
+        await tester.pumpAndSettle();
+        expect(controller.appearance.desktop, isTrue);
         expect(find.text('锁定面板'), findsOneWidget);
         expect(find.byType(Slider), findsNWidgets(2));
         final opacity = find.byType(Slider).last;
@@ -251,6 +265,11 @@ void main() {
         expect(find.text('https://gc.xinglanzhenke.com/'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
+        await controller.setEnabled(false);
+        expect(
+          messages,
+          containsAllInOrder(['hello', 'close', 'hello', 'close']),
+        );
       },
     );
   }

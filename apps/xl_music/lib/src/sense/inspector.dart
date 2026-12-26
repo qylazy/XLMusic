@@ -637,7 +637,7 @@ class _InspectorState extends State<_Inspector> {
         if (c.daily.sources case final report? when c.showingDaily)
           _note(
             c.previewRun == null
-                ? t('今日歌单 · 已从本机恢复', 'Today’s mix · Saved on this Mac')
+                ? t('今日歌单 · 已从本机恢复', 'Today’s mix · Saved locally')
                 : t('今日歌单来源', 'Where today’s mix came from'),
             [
               if (report.feeds == 0)

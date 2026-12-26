@@ -12,7 +12,7 @@ final class _SourceFlight {
     Future<List<InternetAddress>> lookup() =>
         InternetAddress.lookup(uri.host).timeout(ioDeadline);
 
-    // Opted-in macOS calls need DNS before HttpClient chooses DIRECT or CONNECT.
+    // Opted-in desktop calls need DNS before HttpClient chooses DIRECT or CONNECT.
     final checkedAddresses =
         useSystemProxy && (Platform.isMacOS || Platform.isWindows)
         ? await lookup()

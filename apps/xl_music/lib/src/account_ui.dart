@@ -50,8 +50,10 @@ final class AccountPlatformMeta {
       lightTint: Color(0xffd6456b),
       darkTint: Color(0xfff385a2),
       limitNote: appLanguage.value.text(
-        '系统授权不返回 Apple 账号标识。当前无法单独读取 Apple Music 的「我喜欢的」。未授权或 MusicKit 不可用时，可在隔离官网手动同步可见歌单与曲目。',
-        'MusicKit does not return an Apple ID or a separate favorites list. You can sync visible playlists in the isolated browser.',
+        windowsDesktop ? '当前无法单独读取 Apple Music 的「我喜欢的」。可在隔离窗口手动同步官网上可见的歌单与曲目。' : '系统授权不返回 Apple 账号标识。当前无法单独读取 Apple Music 的「我喜欢的」。未授权或 MusicKit 不可用时，可在隔离官网手动同步可见歌单与曲目。',
+        windowsDesktop
+            ? 'You can sync visible Apple Music playlists and tracks in the isolated browser. Favorites are not available separately.'
+            : 'MusicKit does not return an Apple ID or a separate favorites list. You can sync visible playlists in the isolated browser.',
       ),
     ),
     AccountPlatform.spotify => AccountPlatformMeta(
@@ -367,8 +369,10 @@ class AccountStatusPill extends StatelessWidget {
         Icons.admin_panel_settings_outlined,
       ),
       AccountAuthorization.unavailable => (
-        appLanguage.value.text('MusicKit 不可用', 'MusicKit unavailable'),
-        AccountBadgeTone.warm,
+        windowsDesktop
+            ? appLanguage.value.text('可从官网同步', 'Web sync available')
+            : appLanguage.value.text('MusicKit 不可用', 'MusicKit unavailable'),
+        windowsDesktop ? AccountBadgeTone.neutral : AccountBadgeTone.warm,
         Icons.info_outline_rounded,
       ),
       AccountAuthorization.signedOut => (
@@ -465,15 +469,27 @@ class AccountPermissionStrip extends StatelessWidget {
         ? (
             tr(
               context,
-              '登录：启用后检测 MusicKit',
-              'Sign-in: enable to check MusicKit',
+              windowsDesktop ? '登录：启用后可从官网同步' : '登录：启用后检测 MusicKit',
+              windowsDesktop
+                  ? 'Enable for website sign-in'
+                  : 'Sign-in: enable to check MusicKit',
             ),
             AccountBadgeTone.neutral,
           )
         : isApple && state.authorization == AccountAuthorization.unavailable
         ? (
-            tr(context, '登录：MusicKit 不可用', 'Sign-in: MusicKit unavailable'),
-            AccountBadgeTone.warm,
+            windowsDesktop
+                ? tr(
+                    context,
+                    '登录：Apple Music 官网',
+                    'Sign-in: Apple Music website',
+                  )
+                : tr(
+                    context,
+                    '登录：MusicKit 不可用',
+                    'Sign-in: MusicKit unavailable',
+                  ),
+            windowsDesktop ? AccountBadgeTone.neutral : AccountBadgeTone.warm,
           )
         : spotifyMissingClient
         ? (
@@ -2135,7 +2151,7 @@ class _PlaybackControlSection extends StatelessWidget {
                       )
                     : tr(
                         context,
-                        '未发现可控设备。请先在 Mac 或其他设备打开 Spotify，再点击“刷新设备”。',
+                        '未发现可控设备。请先打开 Spotify，再点击“刷新设备”。',
                         'Open Spotify on a device, then refresh devices.',
                       ),
                 style: TextStyle(fontSize: 11.8, color: p.muted, height: 1.45),

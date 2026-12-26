@@ -599,7 +599,7 @@ Future<void> _memory(BuildContext context, SenseController c) {
                 if (!c.hasModel)
                   _Note(t('本地选歌无需连接 AI。', 'Local mixes need no setup.')),
                 if (m.count > 0 ||
-                    m.totals.isNotEmpty ||
+                    m.hasPlatformSummaries ||
                     c.tags.count > 0 ||
                     book.rules.isNotEmpty)
                   ExpansionTile(
@@ -616,8 +616,16 @@ Future<void> _memory(BuildContext context, SenseController c) {
                             'Listening signals · ${m.count}',
                           ),
                         ),
+                        subtitle: m.hasPlatformSummaries
+                            ? Text(
+                                t(
+                                  '另存有平台汇总，清空时一并删除。',
+                                  'Clearing also removes saved streaming summaries.',
+                                ),
+                              )
+                            : null,
                         trailing: _ifAny(
-                          m.count + m.totals.length,
+                          m.count + (m.hasPlatformSummaries ? 1 : 0),
                           clear(
                             t('清空听歌行为？', 'Clear signals?'),
                             t(

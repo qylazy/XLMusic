@@ -414,6 +414,46 @@ void main() {
     },
   );
 
+  test('cross-scene breadth counts different works only, never extra days', () async {
+    account = 'demo';
+    await memory.setEnabled(true);
+    await memory.setPlatformLearning(true);
+    Future<void> choose(String name, String scene) async {
+      final track = TransientTrack(
+        owner: Object(),
+        historyAccount: account,
+        title: name,
+        artist: '青山',
+        durationMs: 60000,
+        musicRow: CloudMusicRow((
+          platform: AccountPlatform.qq, web: true,
+        ), AccountItem('item-$name', name, '青山')),
+        resolve: (_) => throw StateError('unused'),
+      );
+      await deck.openRecommendations([track], 0, pickedTrack: true, scene: scene);
+      deck.playSeconds(60);
+      deck.end();
+      now = now.add(const Duration(hours: 1));
+    }
+    const breadth = ('2026-01-05', '青山', '', 'breadth');
+    await choose('第一首', '专注');
+    await choose('第一首', '通勤');
+    expect(memory.totals[breadth], isNull);
+    await choose('第二首', '运动');
+    expect(memory.totals[breadth], 2);
+    expect(memory.preferenceTotals({memory.events.last.id})[breadth], isNull);
+    expect(memory.week.platformDays, {'青山': 1});
+    memory.purgeCloud();
+    await reopen();
+    expect(memory.totals[breadth], 2);
+    expect(memory.week.platformDays, {'青山': 1});
+    final data = await File('${dir.path}/sense-memory.json').readAsString();
+    expect(data, isNot(contains('第一首')));
+    expect(data, isNot(contains('第二首')));
+    await memory.setPlatformLearning(false);
+    expect(memory.hasPlatformSummaries, isFalse);
+  });
+
   test(
     'active platform dates reject impossible days and passive totals',
     () async {

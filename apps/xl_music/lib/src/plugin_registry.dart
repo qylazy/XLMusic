@@ -100,11 +100,16 @@ final class _Activation {
   final _calls = <AccountOperation>{};
   bool live = true;
 
-  Future<T> read<T>(AccountOperation op, Future<T> Function() action) async {
+  Future<T> read<T>(
+    AccountOperation op,
+    Future<T> Function() action, {
+    bool awaitCleanup = false,
+  }) async {
     if (!live) throw accountCancelled;
+    op.check();
     _calls.add(op);
     try {
-      final result = await op.wait(action());
+      final result = await (awaitCleanup ? action() : op.wait(action()));
       op.check();
       return result;
     } finally {
@@ -153,6 +158,9 @@ final class ClassifierPlugin {
       tracks: tracks,
       predict: predict,
     ),
+    // The AI client cancels the transport as soon as op is cancelled. Let
+    // it record usage and release the connection before exposing Retry.
+    awaitCleanup: predict != null,
   );
 }
 

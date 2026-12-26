@@ -48,7 +48,8 @@ inline std::wstring Wide(const std::string& text) {
   if (text.empty() || text.size() > INT_MAX || text.find('\0') != std::string::npos)
     return {};
   const int size = static_cast<int>(text.size());
-  const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, nullptr, 0);
+  const int count =
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, nullptr, 0);
   if (count <= 0) return {};
   std::wstring out(static_cast<size_t>(count), L'\0');
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, out.data(), count);

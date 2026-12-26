@@ -255,6 +255,16 @@ final class SourceStore {
     return _validId(id) ? (id: id, enabled: enabled) : null;
   }
 
+  // Close the enumeration handle before reading approvals or starting a
+  // worker. An open iterator can lock this directory on Windows throughout
+  // every slow manifest validation.
+  Future<List<({FileSystemEntity entry, String id, bool enabled})>>
+  _pluginFiles() async => [
+    await for (final entry in _plugins.list(followLinks: false))
+      if (_entryName(entry) case final name?)
+        (entry: entry, id: name.id, enabled: name.enabled),
+  ];
+
   Future<void> _prepareStore() async {
     final marker = File(p.join(_state.path, 'migration-v1'));
     if (await _type(marker) == FileSystemEntityType.file) return;
@@ -265,10 +275,8 @@ final class SourceStore {
         throw const FormatException('音源迁移记录不可访问');
       }
       if (await _ensureDirectory(_plugins, create: false)) {
-        await for (final entry in _plugins.list(followLinks: false)) {
-          final name = _entryName(entry);
-          if (name == null || entry is! File) continue;
-          final (:id, :enabled) = name;
+        for (final (:entry, :id, :enabled) in await _pluginFiles()) {
+          if (entry is! File) continue;
           try {
             await _withState(id, () async {
               if (await _readApproval(id) != null ||
@@ -448,10 +456,7 @@ final class SourceStore {
     if (!await _ensureDirectory(_plugins, create: false)) {
       return publish();
     }
-    await for (final entry in _plugins.list(followLinks: false)) {
-      final name = _entryName(entry);
-      if (name == null) continue;
-      final (:id, :enabled) = name;
+    for (final (:id, :enabled, entry: _) in await _pluginFiles()) {
       final file = _file(id, enabled);
       try {
         await _withState(id, () async {

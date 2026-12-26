@@ -106,6 +106,7 @@ final class SenseMemory extends ChangeNotifier {
   var _platformPoints = Expando<({int points, String? work})>();
   Map<(String, String, String, String), int> get totals =>
       Map.unmodifiable(_totals);
+  bool get hasPlatformSummaries => _totals.isNotEmpty;
 
   /// A later “just this song” answer can withdraw evidence already counted
   /// during this session. Rebuild only the affected day/artist/scope from
@@ -123,16 +124,19 @@ final class SenseMemory extends ChangeNotifier {
       final artist = _artists[event];
       if (work == null || artist == null) continue;
       final day = event.time.toLocal().toIso8601String().substring(0, 10);
-      final key = (day, artist, listeningScope(event), 'chosen');
-      if (!_totals.containsKey(key)) continue;
       final target = isolated.contains(event.id) ? removed : retained;
-      (target[key] ??= {}).add(work);
+      for (final key in [
+        (day, artist, listeningScope(event), 'chosen'),
+        (day, artist, '', 'breadth'),
+      ]) {
+        if (_totals.containsKey(key)) (target[key] ??= {}).add(work);
+      }
     }
     if (removed.isEmpty) return totals;
     final adjusted = Map.of(_totals);
     for (final entry in removed.entries) {
       final other = retained[entry.key]?.difference(entry.value).length ?? 0;
-      if (other == 0) {
+      if (other == 0 || entry.key.$4 == 'breadth' && other < 2) {
         adjusted.remove(entry.key);
       } else {
         adjusted[entry.key] = math.min(other, _totals[entry.key]!);
@@ -363,7 +367,8 @@ final class SenseMemory extends ChangeNotifier {
                     senseScenes.contains(scene) ||
                     sensePeriods.contains(scene)) &&
                 (_weights.containsKey(reason) ||
-                    reason == 'chosen' && points >= 1 && points <= 2) &&
+                    reason == 'chosen' && points >= 1 && points <= 2 ||
+                    reason == 'breadth' && scene.isEmpty && points == 2) &&
                 points.abs() <= 12) {
               _totals[(day, artist, scene, reason)] = points;
             }
@@ -732,6 +737,17 @@ final class SenseMemory extends ChangeNotifier {
         final first = _firstWork.putIfAbsent((day, singer, scope), () => work);
         final key = (day, singer, scope, 'chosen');
         _totals[key] = math.max(_totals[key] ?? 0, first == work ? 1 : 2);
+        // Two deliberate plays can be in different periods. Only retain
+        // that they were different, never the work names or identifiers.
+        // A second scene alone is not proof of a second work.
+        final firstToday = _firstWork.putIfAbsent((
+          day,
+          singer,
+          '',
+        ), () => work);
+        if (firstToday != work && first == work) {
+          _totals[(day, singer, '', 'breadth')] = 2;
+        }
       }
       _trimTotals();
       _saveInBackground();

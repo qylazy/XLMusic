@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -1613,7 +1614,56 @@ void main() {
     expect(c.showingDaily, isTrue, reason: c.notice);
   }, skip: !hasDesktopWorkspace);
 
-  testWidgets('Mac Sense uses the available width when resizing', (
+  for (final (language, brightness, size) in [
+    (AppLanguage.chinese, Brightness.dark, const Size(1000, 650)),
+    (AppLanguage.english, Brightness.light, const Size(1440, 900)),
+  ]) {
+    testWidgets(
+      'macOS and Windows share the desktop controls and layout at $size',
+      (tester) async {
+        await show(tester, size, language: language, brightness: brightness);
+        await deck.open(_Library().songs, 0);
+        await tester.pumpAndSettle();
+        final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+        final previous = debugDefaultTargetPlatformOverride;
+        Future<List<Rect>> positions(TargetPlatform platform) async {
+          debugDefaultTargetPlatformOverride = platform;
+          await tester.pumpWidget(
+            MaterialApp(
+              key: ValueKey(platform),
+              theme: musicTheme(brightness, ThemeAccent.sky),
+              builder: app.builder,
+              home: app.home,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          final controls = [
+            _key('request'),
+            _key('generate'),
+            _key('memory-entry'),
+            _key('similar'),
+            find.byKey(ValueKey(c.results[0].id)),
+            find.byKey(ValueKey(c.results[2].id)),
+          ];
+          for (final control in controls) {
+            expect(control.hitTestable(), findsOneWidget, reason: platform.name);
+          }
+          return controls.map(tester.getRect).toList();
+        }
+
+        try {
+          final mac = await positions(TargetPlatform.macOS);
+          expect(await positions(TargetPlatform.windows), mac);
+        } finally {
+          debugDefaultTargetPlatformOverride = previous;
+        }
+      },
+      skip: !hasDesktopWorkspace,
+    );
+  }
+
+  testWidgets('desktop Sense uses the available width when resizing', (
     tester,
   ) async {
     final frame = await show(

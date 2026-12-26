@@ -216,7 +216,7 @@ class _LocalMixPanelState extends State<LocalMixPanel> {
               ),
               if (!narrow || widget.embedded)
                 Text(
-                  t('本机曲库 · $total 首', 'On this Mac · $total tracks'),
+                  t('本机曲库 · $total 首', 'Local library · $total tracks'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: p.muted, fontSize: 12),

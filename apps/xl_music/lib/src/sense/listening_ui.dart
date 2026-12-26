@@ -129,7 +129,7 @@ class _LearningStatus extends StatelessWidget {
                     label: Text(
                       resumeCloud
                           ? t('恢复学习', 'Resume learning')
-                          : t('开启本机学习', 'Start learning on this Mac'),
+                          : t('开启本机学习', 'Start learning on this device'),
                     ),
                   ),
                 ],
