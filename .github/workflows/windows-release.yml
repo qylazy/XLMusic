@@ -43,7 +43,7 @@ jobs:
         id: smoke
         run: ./scripts/windows-release.ps1 -Stage Verify
       - name: Run the full Windows application and layout suite
-        if: always() && steps.build.outcome == 'success' && !cancelled()
+        if: always() && !cancelled()
         run: ./scripts/windows-release.ps1 -Stage Test
       - name: Upload verified Windows ZIP
         uses: actions/upload-artifact@v7

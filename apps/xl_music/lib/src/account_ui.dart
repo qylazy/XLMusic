@@ -1145,6 +1145,11 @@ Future<AccountInstallChoice> showAccountInstallDialog(
       state.platform == AccountPlatform.spotify;
 
   final authScopeLabel = switch (state.platform) {
+    AccountPlatform.apple when windowsDesktop => tr(
+      context,
+      '在隔离窗口登录 Apple Music 官网，或连接已打开的播放器。',
+      'Sign in on the Apple Music website or connect the running player.',
+    ),
     AccountPlatform.apple => tr(
       context,
       '启用后由 macOS MusicKit 发起系统授权（安装与启用均不会自动弹窗）',
@@ -1167,6 +1172,11 @@ Future<AccountInstallChoice> showAccountInstallDialog(
     ),
   };
   final readScopeLabel = switch (state.platform) {
+    AccountPlatform.apple when windowsDesktop => tr(
+      context,
+      '手动同步官网页面中可见的歌单和歌曲。',
+      'Manually sync playlists and tracks visible on the website.',
+    ),
     AccountPlatform.apple => tr(
       context,
       'MusicKit 授权后可在「歌单」查看个人歌单、曲目和平台提供的推荐歌单。默认匿名加载封面缩略图。',
@@ -1189,6 +1199,11 @@ Future<AccountInstallChoice> showAccountInstallDialog(
     ),
   };
   final playScopeLabel = switch (state.platform) {
+    AccountPlatform.apple when windowsDesktop => tr(
+      context,
+      '可控制当前播放，无法通过系统媒体控制读取个人曲库。',
+      'Control the current session. System playback controls have no library access.',
+    ),
     AccountPlatform.apple => tr(
       context,
       'MusicKit 授权后可由系统播放器执行播放、暂停与继续',

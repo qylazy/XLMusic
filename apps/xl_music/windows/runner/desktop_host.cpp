@@ -59,12 +59,23 @@ DesktopHost::DesktopHost(HWND window, flutter::BinaryMessenger* messenger, bool 
       accounts_(messenger, "com.xinglanzhenke.xlmusic/accounts", Codec()),
       window_channel_(messenger, "com.xinglanzhenke.xlmusic/window", Codec()),
       playback_(messenger,window,verification),
+      players_(window),
+      web_(accounts_,store_.profile_root()),
       taskbar_created_(RegisterWindowMessageW(L"TaskbarCreated")) {
   controls_.SetMethodCallHandler([this](const Call& call, Reply reply) {
     Controls(call,std::move(reply));
   });
   accounts_.SetMethodCallHandler([this](const Call& call, Reply reply) {
-    if (call.method_name() == "verification") return reply->Success(Value(verification_));
+    if (call.method_name() == "verification") {
+      return reply->Success(Value(verification_ && PlayerHost::CheckPolicy() && WebHost::CheckPolicy()));
+    }
+    if (call.method_name() == "appleStatus") return reply->Success(Value("unavailable"));
+    if (!verification_ && call.method_name().rfind("desktop",0) == 0) {
+      return players_.Invoke(call, std::move(reply));
+    }
+    if (!verification_ && call.method_name().rfind("web",0) == 0) {
+      return web_.Invoke(call, std::move(reply));
+    }
     if (store_.Handle(call,reply.get())) return;
     reply->NotImplemented();
   });
@@ -218,6 +229,7 @@ void DesktopHost::Menu() {
 
 std::optional<LRESULT> DesktopHost::Message(UINT message, WPARAM wparam, LPARAM lparam) {
   if (playback_.Message(message,wparam,lparam)) return 0;
+  if (players_.Message(message,wparam)) return 0;
   if (taskbar_created_ && message == taskbar_created_ && icon_) {
     icon_ = false;
     if (!ShowIcon() && !IsWindowVisible(window_)) Reveal();

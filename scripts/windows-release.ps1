@@ -82,7 +82,7 @@ function Copy-AppRuntime([string]$Directory) {
 
 function Assert-Bundle([string]$Directory) {
     $binaries = 'xl_music.exe','xl-source-worker.exe','xl_core.dll','flutter_windows.dll','libmpv-2.dll',
-        'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll'
+        'msvcp140.dll','vcruntime140.dll','vcruntime140_1.dll','WebView2Loader.dll'
     foreach ($name in $binaries) {
         $file = Join-Path $Directory $name
         if (!(Test-Path $file -PathType Leaf)) { throw "Missing binary $name" }
@@ -133,6 +133,7 @@ try {
         try {
             Copy-Item (Join-Path $bundle 'data') -Destination $stageRoot -Recurse
             Copy-Item (Join-Path $bundle '*.dll') -Destination $stageRoot
+            Copy-Item (Join-Path $bundle 'WebView2-LICENSE.txt') -Destination $stageRoot
             foreach ($exe in 'xl_music.exe','xl-source-worker.exe') {
                 Copy-Item (Join-Path $bundle $exe) -Destination $stageRoot
             }
@@ -146,7 +147,13 @@ try {
         } finally { Remove-Item -LiteralPath $stageRoot -Recurse -Force }
         Get-FileHash $zip -Algorithm SHA256 | Format-List
     }
-    if ($Stage -in 'All','Verify','Test') {
+    if ($Stage -eq 'Test' -and !(Test-Path $zip)) {
+        # A runner compiler error should not hide unrelated Flutter failures.
+        # This diagnostic path never builds or uploads an unverified ZIP.
+        Invoke-Checked cargo @('build','--locked','-p','xl_core','-p','xl-source-worker')
+        $env:XL_TEST_BUNDLE_DIR = Join-Path $root 'target/debug'
+        Test-Application
+    } elseif ($Stage -in 'All','Verify','Test') {
         $unpacked = Join-Path ([IO.Path]::GetTempPath()) ('XLMusic 发行验证 ' + [guid]::NewGuid())
         [IO.Compression.ZipFile]::ExtractToDirectory($zip,$unpacked)
         try {

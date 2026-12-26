@@ -74,6 +74,42 @@ Matcher _code(AccountErrorCode code) =>
     isA<AccountException>().having((error) => error.code, 'code', code);
 
 void main() {
+  test('Windows media sessions control playback without fabricating library access', () async {
+    var playing = true;
+    var sentCatalogAction = false;
+    final controller = AccountController.withDependencies(nativeCall: (method, arguments) async {
+      if (method == 'desktopStatus' || method == 'desktopConnect') {
+        return {
+          'state': playing ? 'playing' : 'paused',
+          'library': false,
+          'track': {'id': 'desktop:now', 'name': '当前曲目', 'subtitle': '测试'},
+        };
+      }
+      if (method == 'desktopPause' || method == 'desktopResume') {
+        playing = method == 'desktopResume';
+        return null;
+      }
+      sentCatalogAction = true;
+      return null;
+    });
+    addTearDown(controller.dispose);
+    for (final platform in [apple, spotify]) {
+      await controller.connectPlayer(platform);
+      expect(controller.playerStatus(platform)!.track!.name, '当前曲目');
+      expect(controller.state(platform).capabilities.canReadPlaylists, isFalse);
+      expect(controller.state(platform).capabilities.canControlPlayback, isTrue);
+      await controller.pause(platform);
+      expect(controller.playerStatus(platform)!.playing, isFalse);
+      await controller.resume(platform);
+      expect(controller.playerStatus(platform)!.playing, isTrue);
+      await expectLater(controller.playlists(platform), throwsA(_code(AccountErrorCode.unsupported)));
+      await expectLater(controller.play(platform, platform == apple ? song : spotifySong), throwsA(_code(AccountErrorCode.unsupported)));
+      await expectLater(controller.play(platform, 'desktop:now'),
+          throwsA(_code(platform == apple ? AccountErrorCode.unsupported : AccountErrorCode.invalidInput)));
+      expect(sentCatalogAction, isFalse);
+    }
+  });
+
   test('Apple Music desktop reads stable library identifiers, routes controls and rejects cloud commands', () async {
     final native = _Players();
     final c = AccountController.withDependencies(nativeCall: native.call);

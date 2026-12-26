@@ -3,9 +3,10 @@ part of '../accounts.dart';
 /// A control connection to the installed player. No provider credential is
 /// imported and no catalog or subscription rights follow from this permission.
 final class DesktopPlayerStatus {
-  const DesktopPlayerStatus(this.state, this.track);
+  const DesktopPlayerStatus(this.state, this.track, {this.hasLibrary = true});
   final String state;
   final AccountItem? track;
+  final bool hasLibrary;
   bool get playing => state == 'playing';
 }
 
@@ -19,6 +20,7 @@ AccountItem _desktopItem(
   AccountPlatform platform,
   Object? item, {
   bool playlist = false,
+  bool displayOnly = false,
 }) {
   if (item case {'id': String id, 'name': String name}
       when name.trim().isNotEmpty) {
@@ -27,7 +29,7 @@ AccountItem _desktopItem(
         : playlist
         ? _desktopPlaylist
         : _desktopTrack;
-    if (pattern.hasMatch(id)) {
+    if (displayOnly ? id == 'desktop:now' : pattern.hasMatch(id)) {
       return AccountItem(
         id,
         name.trim(),
@@ -44,9 +46,13 @@ AccountItem _desktopItem(
 DesktopPlayerStatus _desktopStatus(AccountPlatform platform, Object? raw) {
   if (raw case {'state': String state}
       when const {'playing', 'paused', 'stopped'}.contains(state)) {
+    final hasLibrary = raw['library'] != false;
     return DesktopPlayerStatus(
       state,
-      raw['track'] == null ? null : _desktopItem(platform, raw['track']),
+      raw['track'] == null
+          ? null
+          : _desktopItem(platform, raw['track'], displayOnly: !hasLibrary),
+      hasLibrary: hasLibrary,
     );
   }
   throw invalidAccountResponse;
@@ -58,7 +64,7 @@ extension DesktopPlayerConnections on AccountController {
 
   bool canConnectPlayer(AccountPlatform platform) =>
       _nativeCall != null &&
-      (Platform.isMacOS || !identical(_nativeCall, _channelCall)) &&
+      (hasDesktopWorkspace || !identical(_nativeCall, _channelCall)) &&
       (platform == AccountPlatform.spotify ||
           platform == AccountPlatform.apple);
 
@@ -170,7 +176,10 @@ extension DesktopPlayerConnections on AccountController {
     int offset,
     int limit,
   ) async {
-    if (platform != AccountPlatform.apple) throw _desktopCloudUnavailable;
+    if (platform != AccountPlatform.apple ||
+        slot.desktopStatus?.hasLibrary == false) {
+      throw _desktopCloudUnavailable;
+    }
     if (id != null && !_desktopPlaylist.hasMatch(id)) throw _desktopBadID;
     final raw = await _playerCall(
       platform,
@@ -196,6 +205,9 @@ extension DesktopPlayerConnections on AccountController {
     String appleMethod,
     String? id,
   ) async {
+    if (id != null && slot.desktopStatus?.hasLibrary == false) {
+      throw _desktopUnsupported;
+    }
     if (id != null &&
         !(platform == AccountPlatform.spotify ? _spotifyTrack : _desktopTrack)
             .hasMatch(id)) {
@@ -213,6 +225,7 @@ extension DesktopPlayerConnections on AccountController {
     slot.desktopStatus = DesktopPlayerStatus(
       method == 'desktopPause' ? 'paused' : 'playing',
       id == null || old.track?.id == id ? old.track : null,
+      hasLibrary: old.hasLibrary,
     );
     try {
       final status = await op.wait(_invoke(platform, 'desktopStatus'));

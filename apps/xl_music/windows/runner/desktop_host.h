@@ -7,7 +7,9 @@
 #include "channels.h"
 #include "lyrics_host.h"
 #include "media_host.h"
+#include "player_host.h"
 #include "secure_store.h"
+#include "web_host.h"
 
 namespace xl {
 class DesktopHost {
@@ -39,6 +41,8 @@ class DesktopHost {
   Channel accounts_;
   Channel window_channel_;
   MediaHost playback_;
+  PlayerHost players_;
+  WebHost web_;
   std::map<int, Shortcut> shortcuts_;
   bool paused_ = false;
   bool background_ = false;

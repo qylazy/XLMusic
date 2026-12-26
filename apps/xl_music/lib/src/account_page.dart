@@ -17,7 +17,7 @@ import 'qq_signin_dialog.dart';
 
 const _pageSize = 20;
 
-/// macOS music-platform account management view designed to embed directly as a
+/// Desktop music-platform account management view designed to embed directly as a
 /// tab inside [PluginHub].
 ///
 /// Owns no [Scaffold], adapts cleanly to finite width/height constraints from
@@ -329,8 +329,12 @@ class _AccountPageState extends State<AccountPage> {
         _setNotice(
           tr(
             context,
-            '此版本暂时无法使用 MusicKit，可连接本机「音乐」或从官网同步歌单。',
-            'MusicKit unavailable. Connect Music on this Mac or sync on the web.',
+            windowsDesktop
+                ? '可连接 Windows 上的 Apple Music 或从官网同步歌单。'
+                : '此版本暂时无法使用 MusicKit，可连接本机「音乐」或从官网同步歌单。',
+            windowsDesktop
+                ? 'Connect Apple Music on Windows or sync on the web.'
+                : 'MusicKit unavailable. Connect Music on this Mac or sync on the web.',
           ),
         );
         await _scrollToPlatformCard(platform);
@@ -2749,8 +2753,12 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                                           )
                                         : tr(
                                             context,
-                                            '通过 Mac「音乐」查看歌单和曲目，控制播放。',
-                                            'Browse playlists and control Music on your Mac.',
+                                            windowsDesktop
+                                                ? '连接 Apple Music 控制播放，或从官网同步歌单。'
+                                                : '通过 Mac「音乐」查看歌单和曲目，控制播放。',
+                                            windowsDesktop
+                                                ? 'Control Apple Music or sync playlists on the web.'
+                                                : 'Browse playlists and control Music on your Mac.',
                                           ))
                                   : (activeAuthorized && !s.desktop
                                         ? tr(
@@ -2761,7 +2769,7 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                                         : tr(
                                             context,
                                             '通过 Spotify 桌面端查看当前歌曲和控制播放。',
-                                            'View and control Spotify on this Mac.',
+                                            'View and control Spotify on this computer.',
                                           ))
                             : caps.description,
                         style: TextStyle(
@@ -2871,8 +2879,12 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                   Text(
                     tr(
                       context,
-                      '首次连接会打开播放器并请求自动化权限。',
-                      'The first connection opens the player and requests Automation access.',
+                      windowsDesktop
+                          ? '请先在对应的播放器中播放一首歌，再连接。'
+                          : '首次连接会打开播放器并请求自动化权限。',
+                      windowsDesktop
+                          ? 'Play a song in the desktop app before connecting.'
+                          : 'The first connection opens the player and requests Automation access.',
                     ),
                     style: TextStyle(fontSize: 12, color: p.muted),
                   ),
@@ -3026,8 +3038,10 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                   icon: Icons.info_outline_rounded,
                   text: tr(
                     context,
-                    '当前构建或系统环境不支持 MusicKit 原生授权，但仍可使用隔离窗口打开 Apple Music 官网。',
-                    'MusicKit unavailable. You can still open Apple Music in the isolated browser.',
+                    windowsDesktop ? '在隔离窗口登录 Apple Music 官网后，可同步页面中可见的歌单和歌曲。' : '当前构建或系统环境不支持 MusicKit 原生授权，但仍可使用隔离窗口打开 Apple Music 官网。',
+                    windowsDesktop
+                        ? 'Sign in to Apple Music in the isolated browser to sync visible playlists and songs.'
+                        : 'MusicKit unavailable. You can still open Apple Music in the isolated browser.',
                   ),
                   tone: AccountBadgeTone.warm,
                 ),

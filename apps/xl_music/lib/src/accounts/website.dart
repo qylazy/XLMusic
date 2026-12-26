@@ -1,4 +1,8 @@
+import 'dart:convert';
+
 import 'models.dart';
+
+part 'website_evidence.dart';
 
 const websiteClosed = AccountException(
   AccountErrorCode.webClosed,
@@ -16,6 +20,9 @@ const invalidWebsiteDestination = AccountException(
 );
 
 AccountWebSnapshot readWebsiteSnapshot(AccountPlatform platform, Object? data) {
+  if (data case {'xlWebsiteEvidence': String json}) {
+    data = _desktopEvidence(platform, json, data['selectedPlaylist']);
+  }
   if (data
       case {
         'state': String state,

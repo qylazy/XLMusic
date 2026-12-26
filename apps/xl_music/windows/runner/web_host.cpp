@@ -1,0 +1,466 @@
+#include "web_host.h"
+
+#include <wrl.h>
+#if defined(_MSC_VER)
+#include <wrl/event.h>
+#endif
+#include <WebView2.h>
+#include <algorithm>
+#include <set>
+#include "resource.h"
+
+namespace xl {
+namespace {
+using Microsoft::WRL::Callback;
+using Microsoft::WRL::ComPtr;
+constexpr wchar_t kClass[] = L"XLMusic.AccountWindow";
+constexpr UINT_PTR kLimit = 1;
+
+struct Site {
+  std::wstring title;
+  std::wstring host;
+  std::wstring library;
+  std::set<std::wstring> login;
+};
+
+// Same top-level and subframe allowlist as AccountPolicy.swift. Never pass
+// arbitrary hosts to the system browser when an isolated page rejects them.
+const std::map<std::string,Site> kSites{
+  {"apple",{L"Apple Music",L"music.apple.com",L"/library/recently-added",
+    {L"account.apple.com",L"appleid.apple.com",L"idmsa.apple.com"}}},
+  {"netease",{L"网易云音乐",L"music.163.com",L"/#/my",
+    {L"y.music.163.com",L"reg.163.com",L"dl.reg.163.com",L"dl2.reg.163.com",
+     L"passport.163.com",L"ac.dun.163.com"}}},
+  {"qq",{L"QQ 音乐",L"y.qq.com",L"/n/ryqq_v2/profile",
+    {L"i.y.qq.com",L"u.y.qq.com",L"graph.qq.com",L"ptlogin2.qq.com",L"ui.ptlogin2.qq.com",
+     L"xui.ptlogin2.qq.com",L"ssl.xui.ptlogin2.qq.com",L"x.ptlogin2.qq.com",L"ssl.ptlogin2.qq.com",
+     L"ssl.ptlogin2.graph.qq.com",L"captcha.qq.com",L"t.captcha.qq.com",L"open.weixin.qq.com",
+     L"login.weixin.qq.com"}}},
+  {"kugou",{L"酷狗音乐",L"www.kugou.com",L"/newuc/user/uc/type=edit",
+    {L"kugou.com",L"m.kugou.com",L"login.kugou.com",L"login-user.kugou.com",L"user.kugou.com"}}},
+};
+
+std::wstring Host(const std::wstring& url) {
+  if (url.size() > 16384 || url.rfind(L"https://",0) != 0 ||
+      url.find_first_of(L"\\\r\n\t ") != std::wstring::npos) return {};
+  auto host = url.substr(8,url.find_first_of(L"/?#",8)-8);
+  if (host.size() > 4 && host.substr(host.size()-4) == L":443") host.resize(host.size()-4);
+  // WebView2 supplies normalized URIs. Reject ambiguous authorities, user
+  // information, escaped hosts, and ports other than the default.
+  if (host.find_first_not_of(L"abcdefghijklmnopqrstuvwxyz0123456789.-") != std::wstring::npos) {
+    return {};
+  }
+  return host;
+}
+
+bool Allowed(const Site& site, const std::wstring& url, bool frame = false) {
+  if (frame && (url == L"about:blank" || url == L"about:srcdoc")) return true;
+  auto host = Host(url);
+  return host == site.host || site.login.count(host) != 0;
+}
+
+bool Readable(const Site& site, const std::wstring& url) {
+  const auto host = Host(url);
+  return (host == site.host || (site.host == L"www.kugou.com" && host == L"kugou.com")) &&
+         url.find(L"wx_redirect.html") == std::wstring::npos;
+}
+
+std::wstring Destination(const std::string& id, const std::string& action) {
+  const Site& site = kSites.at(id);
+  const auto origin = L"https://" + site.host;
+  if (action.empty()) return origin + L"/";
+  if (action == "library") return origin + site.library;
+  if (action == "login") {
+    if (id == "netease") return origin + L"/#/login";
+    if (id != "qq") return origin + L"/";
+    GUID state{};
+    wchar_t value[40]{};
+    if (FAILED(CoCreateGuid(&state)) || !StringFromGUID2(state,value,40)) return {};
+    return std::wstring(L"https://graph.qq.com/oauth2.0/authorize?client_id=100497308"
+      L"&response_type=code&scope=get_user_info&display=pc&state=") + std::wstring(value+1,36) +
+      L"&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3Flogin_type%3D1"
+      L"%26surl%3Dhttps%253A%252F%252Fy.qq.com%252Fn%252Fryqq_v2%252Fprofile";
+  }
+  // Dart checks exact membership in the last verified snapshot. Re-check
+  // the fixed origin and canonical, public item routes at this boundary.
+  const auto url = Wide(action);
+  if (url.size() > 2048 || url.rfind(origin + L"/",0) != 0 || Host(url) != site.host ||
+      url.find(L"..") != std::wstring::npos || url.find_first_not_of(
+       L"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:/#?=") != std::wstring::npos) return {};
+  const auto path = url.substr(origin.size());
+  if (id == "qq" && (path.rfind(L"/n/ryqq_v2/playlist/",0) == 0 ||
+                     path.rfind(L"/n/ryqq_v2/songDetail/",0) == 0)) return url;
+  if (id == "netease" && (path.rfind(L"/#/playlist?id=",0) == 0 ||
+                          path.rfind(L"/#/song?id=",0) == 0)) return url;
+  if (id == "kugou" && (path.rfind(L"/songlist/gcid_",0) == 0 ||
+                        path.rfind(L"/mixsong/",0) == 0)) return url;
+  if (id == "apple" && (path.rfind(L"/library/playlist/p.",0) == 0 ||
+                        path.find(L"/playlist/pl.") == 3 || path.find(L"/song/") == 3)) return url;
+  return {};
+}
+
+std::wstring Reader() {
+  const auto module = GetModuleHandleW(nullptr);
+  const auto entry = FindResourceW(module,MAKEINTRESOURCEW(201),RT_RCDATA);
+  const auto data = entry ? LoadResource(module,entry) : nullptr;
+  const auto bytes = data ? static_cast<const char*>(LockResource(data)) : nullptr;
+  return bytes ? Wide(std::string(bytes,SizeofResource(module,entry))) : std::wstring();
+}
+
+std::wstring JsString(const std::wstring& input) {
+  // Escape every UTF-16 code unit, including quotes, backslashes and line
+  // separators. Only the compiled resource can supply executable source.
+  std::wstring result = L"\"";
+  constexpr wchar_t hex[] = L"0123456789abcdef";
+  for (auto c : input) {
+    result += L"\\u";
+    for (int shift = 12; shift >= 0; shift -= 4) result += hex[(c >> shift) & 15];
+  }
+  return result + L'"';
+}
+
+std::string Utf8(PCWSTR input) {
+  if (!input || wcsnlen_s(input,512001) > 512000) return {};
+  const int count = static_cast<int>(wcslen(input));
+  if (!count) return {};
+  const int size = WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,input,count,nullptr,0,nullptr,nullptr);
+  if (size <= 0 || size > 1048576) return {};
+  std::string output(static_cast<size_t>(size),'\0');
+  WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,input,count,output.data(),size,nullptr,nullptr);
+  return output;
+}
+
+std::wstring Take(PWSTR text) {
+  std::wstring out = text ? text : L"";
+  CoTaskMemFree(text);
+  return out;
+}
+
+std::wstring Source(ICoreWebView2* view) {
+  PWSTR text = nullptr;
+  if (view) view->get_Source(&text);
+  return Take(text);
+}
+}  // namespace
+
+struct WebHost::Page : std::enable_shared_from_this<Page> {
+  Channel& accounts;
+  const std::string id;
+  const Site& site;
+  const std::wstring directory;
+  HWND window = nullptr;
+  ComPtr<ICoreWebView2Controller> controller;
+  ComPtr<ICoreWebView2> view;
+  std::wstring target;
+  std::string selection;
+  Reply pending;
+  unsigned generation = 0;
+  unsigned navigation = 0;
+  bool clearing = false;
+  bool loading = false;
+
+  Page(Channel& channel, const std::string& name, const std::wstring& root)
+      : accounts(channel), id(name), site(kSites.at(name)), directory(root + L"\\web-" + Wide(name)) {}
+  ~Page() { Close(false); }
+
+  void Event(const char* name) {
+    Send(accounts,name,Value(Map{{Value("provider"),Value(id)}}));
+  }
+
+  void Close(bool notify) {
+    ++generation;
+    const auto old = window;
+    window = nullptr;
+    if (old) {
+      KillTimer(old,kLimit);
+      SetWindowLongPtrW(old,GWLP_USERDATA,0);
+    }
+    if (controller) controller->Close();
+    view.Reset();
+    controller.Reset();
+    if (old) DestroyWindow(old);
+    loading = clearing = false;
+    selection.clear();
+    if (auto reply = std::move(pending)) reply->Error("web_closed","官网窗口已关闭");
+    if (notify && old) Event("webClosed");
+  }
+
+  void Resize() {
+    RECT rect{};
+    if (window && controller && GetClientRect(window,&rect)) controller->put_Bounds(rect);
+  }
+
+  static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    auto self = reinterpret_cast<Page*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    if (msg == WM_NCCREATE) {
+      self = static_cast<Page*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+      SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));
+    }
+    if (self) {
+      switch (msg) {
+        case WM_CLOSE: self->Close(true); return 0;
+        case WM_SIZE: self->Resize(); return 0;
+        case WM_SETFOCUS:
+          if (self->controller) self->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+          break;
+        case WM_TIMER:
+          if (w == kLimit && self->pending) self->Fail("timeout","官网窗口响应超时，请重试");
+          return 0;
+        case WM_DPICHANGED: {
+          const auto r = reinterpret_cast<RECT*>(l);
+          SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,
+                       SWP_NOZORDER|SWP_NOACTIVATE);
+          return 0;
+        }
+      }
+    }
+    return DefWindowProcW(hwnd,msg,w,l);
+  }
+
+  bool MakeWindow() {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = Proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = kClass;
+    wc.hCursor = LoadCursorW(nullptr,IDC_ARROW);
+    wc.hIcon = LoadIconW(wc.hInstance,MAKEINTRESOURCEW(IDI_APP_ICON));
+    if (!RegisterClassW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+    auto title = L"XLMusic · " + site.title + L" · https://" + site.host;
+    window = CreateWindowExW(0,kClass,title.c_str(),WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT,CW_USEDEFAULT,1050,740,nullptr,nullptr,wc.hInstance,this);
+    return window != nullptr;
+  }
+
+  void Fail(const char* code, const char* message) {
+    auto reply = std::move(pending);
+    Close(false);
+    if (reply) reply->Error(code,message);
+  }
+
+  void Finish() {
+    if (window) KillTimer(window,kLimit);
+    auto reply = std::move(pending);
+    if (clearing) Close(false);
+    if (reply) reply->Success();
+  }
+
+  void Go() {
+    if (clearing) {
+      ComPtr<ICoreWebView2_13> api;
+      ComPtr<ICoreWebView2Profile> profile;
+      ComPtr<ICoreWebView2Profile2> clear;
+      if (FAILED(view.As(&api)) || FAILED(api->get_Profile(&profile)) || !profile ||
+          FAILED(profile.As(&clear)) || FAILED(clear->ClearBrowsingDataAll(
+            Callback<ICoreWebView2ClearBrowsingDataCompletedHandler>(
+            [weak = weak_from_this(), token = generation](HRESULT hr) -> HRESULT {
+              if (auto self = weak.lock(); self && token == self->generation) {
+                if (SUCCEEDED(hr)) self->Finish();
+                else self->Fail("web_clear_failed","无法清除官网会话");
+              }
+              return S_OK;
+            }).Get()))) {
+        Fail("web_clear_failed","无法清除官网会话，请更新 WebView2 后重试");
+      }
+      return;
+    }
+    if (FAILED(view->Navigate(target.c_str()))) return Fail("web_navigate_failed","无法打开官网");
+    loading = true;
+    ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(window);
+    Finish();
+  }
+
+  bool Configure() {
+    ComPtr<ICoreWebView2Settings> settings;
+    ComPtr<ICoreWebView2Settings4> privacy;
+    ComPtr<ICoreWebView2_4> downloads;
+    if (FAILED(view->get_Settings(&settings)) || !settings ||
+        FAILED(settings.As(&privacy)) || FAILED(view.As(&downloads)) ||
+        FAILED(settings->put_AreDevToolsEnabled(FALSE)) ||
+        FAILED(settings->put_AreHostObjectsAllowed(FALSE)) ||
+        FAILED(settings->put_AreDefaultContextMenusEnabled(FALSE)) ||
+        FAILED(settings->put_IsWebMessageEnabled(FALSE)) ||
+        FAILED(privacy->put_IsGeneralAutofillEnabled(FALSE)) ||
+        FAILED(privacy->put_IsPasswordAutosaveEnabled(FALSE))) return false;
+    const auto weak = weak_from_this();
+    const auto token = generation;
+    EventRegistrationToken event{};
+    auto guard = [weak,token](bool frame) {
+      return Callback<ICoreWebView2NavigationStartingEventHandler>(
+        [weak,token,frame](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+          auto self = weak.lock();
+          PWSTR uri = nullptr;
+          args->get_Uri(&uri);
+          const auto url = Take(uri);
+          if (!self || self->generation != token || !Allowed(self->site,url,frame)) {
+            return args->put_Cancel(TRUE);
+          }
+          if (!frame) {
+            self->loading = true;
+            ++self->navigation;
+            if (url != self->target) self->selection.clear();
+            SetWindowTextW(self->window,(L"XLMusic · " + self->site.title + L" · https://" + Host(url)).c_str());
+            self->Event("webInvalidated");
+          }
+          return S_OK;
+        });
+    };
+    if (FAILED(view->add_NavigationStarting(guard(false).Get(),&event)) ||
+        FAILED(view->add_FrameNavigationStarting(guard(true).Get(),&event))) return false;
+    if (FAILED(view->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
+        [weak,token](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+          if (auto self = weak.lock(); self && token == self->generation) self->loading = false;
+          return S_OK;
+        }).Get(),&event))) return false;
+    if (FAILED(view->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>(
+        [](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* args) -> HRESULT {
+          return args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+        }).Get(),&event))) return false;
+    if (FAILED(downloads->add_DownloadStarting(Callback<ICoreWebView2DownloadStartingEventHandler>(
+        [](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* args) -> HRESULT {
+          return args->put_Cancel(TRUE);
+        }).Get(),&event))) return false;
+    return SUCCEEDED(view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
+        [weak,token](ICoreWebView2* current, ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
+          args->put_Handled(TRUE);
+          PWSTR uri = nullptr;
+          BOOL gesture = FALSE;
+          args->get_Uri(&uri);
+          args->get_IsUserInitiated(&gesture);
+          const auto url = Take(uri);
+          auto self = weak.lock();
+          if (gesture && self && token == self->generation && Allowed(self->site,url)) {
+            current->Navigate(url.c_str());
+          }
+          return S_OK;
+        }).Get(),&event));
+  }
+
+  void Attach(ICoreWebView2Environment* environment) {
+    const auto hr = environment->CreateCoreWebView2Controller(window,
+      Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
+        [weak = weak_from_this(), token = generation](HRESULT status, ICoreWebView2Controller* host) -> HRESULT {
+          auto self = weak.lock();
+          if (!self || self->generation != token) {
+            if (host) host->Close();
+            return S_OK;
+          }
+          self->controller = host;
+          if (FAILED(status) || !host || FAILED(host->get_CoreWebView2(&self->view)) ||
+              !self->view || !self->Configure()) {
+            self->Fail("web_open_failed","无法创建隔离窗口，请检查 WebView2 运行时");
+          } else {
+            self->Resize();
+            self->Go();
+          }
+          return S_OK;
+        }).Get());
+    if (FAILED(hr)) Fail("web_open_failed","无法初始化官网窗口");
+  }
+
+  void Open(const std::string& action, bool erase, Reply reply) {
+    if (pending) return reply->Error("busy","正在处理官网窗口");
+    target = Destination(id,action);
+    if (target.empty()) return reply->Error("web_unsafe_destination","无效的官网入口");
+    selection = action.find("/playlist") != std::string::npos ||
+                action.find("/songlist/") != std::string::npos ? action : "";
+    if (erase && window) Close(false);
+    const DWORD flags = GetFileAttributesW(directory.c_str());
+    const DWORD error = GetLastError();
+    if (flags != INVALID_FILE_ATTRIBUTES && ((flags & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !(flags & FILE_ATTRIBUTE_DIRECTORY))) return reply->Error("forbidden","无效的官网数据目录");
+    if (erase && flags == INVALID_FILE_ATTRIBUTES &&
+        (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) return reply->Success();
+    if (!window && !MakeWindow()) return reply->Error("web_open_failed","无法创建官网窗口");
+    pending = std::move(reply);
+    clearing = erase;
+    SetTimer(window,kLimit,erase ? 12000 : 10000,nullptr);
+    if (view) return Go();
+    const auto hr = CreateCoreWebView2EnvironmentWithOptions(nullptr,directory.c_str(),nullptr,
+      Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+        [weak = weak_from_this(), token = generation](HRESULT status, ICoreWebView2Environment* env) -> HRESULT {
+          if (auto self = weak.lock(); self && token == self->generation) {
+            if (FAILED(status) || !env) self->Fail("web_open_failed","请安装或更新 Microsoft Edge WebView2 运行时");
+            else self->Attach(env);
+          }
+          return S_OK;
+        }).Get());
+    if (FAILED(hr)) Fail("web_open_failed","未能启动 Microsoft Edge WebView2 运行时");
+  }
+
+  void Read(Reply reply) {
+    if (!view || clearing) return reply->Error("web_closed","官网窗口已关闭");
+    const auto url = Source(view.Get());
+    if (loading || !Readable(site,url)) {
+      return reply->Success(Value(Map{{Value("xlWebsiteEvidence"),Value(
+        loading ? "{\"loading\":true}" : "{}")}}));
+    }
+    // Compare the page before execution, within the script and in the
+    // completion handler. Never run the reader on any sign-in origin.
+    static const std::wstring script = Reader();
+    if (script.empty()) return reply->Error("web_snapshot_failed","缺少官网页面读取组件");
+    const std::string selected = target == url ? selection : "";
+    const auto js = L"(function(site,expected,personalQQ,selectedPlaylist){\n" + script +
+        L"})(" + JsString(Wide(id)) + L"," + JsString(url) + L",false," + JsString(Wide(selected)) + L")";
+    std::shared_ptr<Result> once = std::move(reply);
+    const auto hr = view->ExecuteScript(js.c_str(),Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+        [weak = weak_from_this(),token = generation,page = navigation,url,selected,once]
+        (HRESULT status, LPCWSTR value) -> HRESULT {
+          auto self = weak.lock();
+          if (!self || self->generation != token || !self->view) {
+            once->Error("web_closed","官网窗口已关闭");
+          } else if (page != self->navigation || Source(self->view.Get()) != url) {
+            once->Error("web_changed","官网页面已切换，请重新同步");
+          } else {
+            const auto json = Utf8(value);
+            if (FAILED(status) || json.empty() || json.front() != '{') {
+              once->Error("web_snapshot_failed","无法读取官网页面，请重试");
+            } else {
+              once->Success(Value(Map{{Value("xlWebsiteEvidence"),Value(json)},
+                                      {Value("selectedPlaylist"),Value(selected)}}));
+            }
+          }
+          return S_OK;
+        }).Get());
+    if (FAILED(hr)) once->Error("web_snapshot_failed","无法读取官网页面");
+  }
+};
+
+WebHost::WebHost(Channel& accounts, std::wstring root) : accounts_(accounts),root_(std::move(root)) {}
+WebHost::~WebHost() = default;
+
+void WebHost::Invoke(const Call& call, Reply reply) {
+  const auto& method = call.method_name();
+  const auto id = Text(call.arguments(),"provider");
+  if (root_.empty()) return reply->Error("web_open_failed","无法打开本机数据目录");
+  if (!kSites.count(id)) return reply->Error("unsupported","此平台不支持官网窗口");
+  auto& page = pages_[id];
+  if (!page) page = std::make_shared<Page>(accounts_,id,root_);
+  if (method == "webSnapshot") return page->Read(std::move(reply));
+  if (method == "webClose") {
+    page->Close(false);
+    return reply->Success();
+  }
+  if (method == "webNavigate" || method == "webOpen" || method == "webClear") {
+    const auto action = method == "webNavigate" ? Text(call.arguments(),"destination") : "";
+    if (method == "webNavigate" && action.empty()) return reply->Error("invalid_arguments","缺少官网入口");
+    return page->Open(action,method == "webClear",std::move(reply));
+  }
+  reply->NotImplemented();
+}
+
+bool WebHost::CheckPolicy() {
+  const auto& site = kSites.at("apple");
+  return Reader().size() > 10000 && Allowed(site,L"https://music.apple.com/library/") &&
+         Allowed(site,L"https://idmsa.apple.com/") && !Readable(site,L"https://idmsa.apple.com/") &&
+         Allowed(site,L"about:blank",true) && !Allowed(site,L"about:blank") &&
+         !Allowed(site,L"https://music.apple.com.example.com/") &&
+         !Allowed(site,L"https://music.apple.com:8443/") &&
+         !Allowed(site,L"https://example.com@music.apple.com/") &&
+         !Allowed(site,L"http://music.apple.com/") &&
+         !Allowed(site,L"https://y.qq.com/") &&
+         Destination("apple","https://music.apple.com/login").empty() &&
+         !Destination("apple","https://music.apple.com/library/playlist/p.TEST").empty() &&
+         !Destination("netease","https://music.163.com/#/song?id=7").empty();
+}
+}  // namespace xl

@@ -2824,6 +2824,7 @@ final class AccountController extends ChangeNotifier {
         'unsupported' || 'unavailable' => AccountErrorCode.unsupported,
         'unauthorized' => AccountErrorCode.unauthorized,
         'not_found' => AccountErrorCode.notFound,
+        'no_device' => AccountErrorCode.noDevice,
         'busy' => AccountErrorCode.busy,
         'cancelled' || 'web_changed' => AccountErrorCode.cancelled,
         'timeout' => AccountErrorCode.timeout,
@@ -2953,7 +2954,8 @@ final class AccountController extends ChangeNotifier {
               !slot.config.desktop &&
               slot.authorization != AccountAuthorization.restricted),
       canReadPlaylists: slot.config.desktop
-          ? platform == AccountPlatform.apple && slot.desktopStatus != null
+          ? platform == AccountPlatform.apple &&
+                slot.desktopStatus?.hasLibrary == true
           : nativeAvailable || qrAvailable,
       canControlPlayback: slot.config.desktop
           ? slot.desktopStatus != null

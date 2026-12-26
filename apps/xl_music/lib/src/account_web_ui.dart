@@ -5,6 +5,7 @@ import 'app_language.dart';
 import 'account_ui.dart';
 import 'accounts/models.dart' hide AccountPage;
 import 'design.dart';
+import 'desktop_platform.dart';
 import 'motion.dart';
 
 /// Tracks the user's most recent manual website session action for contextual
@@ -71,6 +72,10 @@ String describePlatformBoundaryNote(
     );
   }
   return switch (state.platform) {
+    AccountPlatform.apple when windowsDesktop => appLanguage.value.text(
+      '可手动同步 Apple Music 官网页面中可见的歌单和曲目，或连接播放器控制当前播放。',
+      'Sync visible Apple Music playlists and songs on the web or control the current desktop session.',
+    ),
     AccountPlatform.apple =>
       state.authorized
           ? appLanguage.value.text(
