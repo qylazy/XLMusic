@@ -45,6 +45,32 @@ final class PlatformCatalog {
     };
   }
 
+  // External packages may enumerate their existing playlist collections.
+  // This does not grant them access to playlist search terms.
+  bool supportsPlaylistSearch(CloudSource source) =>
+      source.platform is AccountPlatform &&
+      source.platform.allows('library.playlists') &&
+      accounts.supportsPlaylistSearch(source.account, web: source.web);
+
+  Future<AccountPage> searchPlaylists(
+    CloudSource source,
+    String query, {
+    required int offset,
+    required int limit,
+    required AccountOperation cancellation,
+  }) async {
+    cancellation.check();
+    if (!supportsPlaylistSearch(source)) throw accountCancelled;
+    return accounts.searchPlaylists(
+      source.account,
+      query,
+      web: source.web,
+      offset: offset,
+      limit: limit,
+      search: cancellation,
+    );
+  }
+
   Future<AccountPage> query(
     CloudSource source,
     PluginQuery operation, {

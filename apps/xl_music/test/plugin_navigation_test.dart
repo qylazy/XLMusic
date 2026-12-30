@@ -111,6 +111,9 @@ void main() {
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('xl-plugin-navigation-');
     store = SourceStore(temp, workerPath: worker);
+    // Finish first-run migration with real file I/O before the widget test
+    // enters its fake clock and starts installing and removing plugins.
+    expect((await store.inventory()).sources, isEmpty);
     deck = _Deck();
     library = _Library();
   });
@@ -466,7 +469,7 @@ void main() {
       expect(tester.widget<TextField>(field).controller!.text, 'North');
       expect(
         tester.widget<TextField>(field).decoration!.hintText,
-        '搜索歌曲、歌手或专辑',
+        '搜索歌曲、歌手、专辑或歌单',
       );
       await tester.enterText(field, 'second');
       commands(field).last.action();

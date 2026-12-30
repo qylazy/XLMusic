@@ -1,14 +1,16 @@
-# XLMusic macOS 0.5.1+19 架构与实施范围
+# XLMusic 桌面版架构与实施范围
+
+[Android 构建与验收](android.md) · [Windows 构建与验收](windows.md) · [Mac 验收](macos-roadmap.md) · [音乐记忆验证](sense-verification.md)
 
 ## 当前调用路径
 
 | 模块 | 边界 |
 | --- | --- |
-| `apps/xl_music` | 界面、全曲库与播放队列、收藏与历史、宿主网络请求，以及 Mac 原生媒体、封面和账号通道 |
+| `apps/xl_music` | 界面、全曲库与播放队列、收藏与历史、宿主网络请求，以及 macOS 和 Windows 原生媒体、封面和账号通道 |
 | [`packages/lyrics`](lyrics.md) | 纯 Dart 的歌词源权限、适配器、候选评分、时间线与本机缓存 |
 | `packages/core_bridge` | Flutter 构建钩子与 flutter_rust_bridge 自动生成的绑定 |
 | `crates/core` | 把跨语言值对象映射至内部接口，屏蔽数据库实现 |
-| `crates/library` | 文件扫描、Lofty 元数据、SQLite FTS5 曲库和迁移 |
+| `crates/library` | 文件扫描、Lofty 元数据、SQLite FTS5 曲库、迁移、音频特征与封面读取 |
 | `crates/plugin-runtime` | XLMusic v1 音源和 v2 平台、界面及分类插件清单、Ed25519 验签、QuickJS 调用、URL 和权限校验 |
 | `crates/source-worker` | 每次请求启动一个进程，通过标准输入输出交换 JSON |
 | `crates/updater` | GitHub 发布清单和安装包验签 |
@@ -49,7 +51,7 @@ XLMusic 自行定义音源 `.xlplugin` 协议。音源的 `audio.resolve` 仅接
 
 宿主区分未签名、签名有效且发布者未知、签名有效且发布者可信。安装时由用户批准权限，记录包摘要，签名包绑定插件 ID 与发布者公钥。音源缓存按授权包、曲目和音质分隔，单插件最多 64 个文件、256 MiB，可独立清理。换源要求显式启用，逐个核验权限并沿用所选音质。 [播放源接口](source-api.md)
 
-M13 的下载策略默认要求公网直连，拒绝内网、保留地址和重定向。点歌时用户可仅为本次允许系统代理。仅当 DNS 结果非空且全部落在 Fake-IP 范围 `198.18.0.0/15` 时，才使用 macOS 为该 URL 配置的本机 HTTP CONNECT 代理（`127.0.0.1`）。应用和插件均无自定义代理入口。代理路径仍校验源站 TLS 并拒绝重定向。无适用代理或下载校验失败时返回错误，只有有效音频才可进入缓存并交给播放器。0.2.0+2 候选 Release 包的巴赫示例已有实包联调记录。 [复现命令与实测范围](source-api.md#验证-macos-系统代理)
+M13 的下载策略默认要求公网直连，拒绝内网、保留地址和重定向。点歌时用户可仅为本次允许系统代理。仅当 DNS 结果非空且全部落在 Fake-IP 范围 `198.18.0.0/15` 时，才使用 macOS 或 Windows 为该 URL 配置的本机 HTTP CONNECT 代理（`127.0.0.1`）。应用和插件均无自定义代理入口。代理路径仍校验源站 TLS 并拒绝重定向。无适用代理或下载校验失败时返回错误，只有有效音频才可进入缓存并交给播放器。0.2.0+2 候选 Release 包的巴赫示例已有实包联调记录。 [复现命令与实测范围](source-api.md#验证-macos-系统代理)
 
 歌词源拥有独立的授权、匹配和缓存。用户启用歌词桌面后，`xl-lyrics-desktop` 由 XLMusic 通过同包固定路径启动，用两条匿名管道传送曲目、播放时钟、行词时间和译文。XLMusic 持有播放时钟，原生面板在接收间隔内有限插值。现有官网版和商店版歌词桌面需要由原应用开发者接入接收模块与适配层，再编译后使用这套协议。 [歌词来源](lyrics.md) · [IPC 与原应用适配](desktop-lyrics.md)
 
@@ -79,13 +81,13 @@ Apple Music、网易云音乐、QQ 音乐和酷狗音乐保留各自的原生 `W
 
 `CloudPlayback` 对 QQ 和网易云支持点播的来源用当前列表创建临时队列，从选中曲目开始按需调用 `streamUri`。各平台适配器核定来源和单曲权益。宿主校验媒体地址和内容，将每首实际播放的完整授权音频保存到临时文件交给播放器。切歌、停止、失败或会话失效时回收，临时文件、签名音频地址和登录凭据不会写入播放快照或播放历史。试听、无完整权限、加密或 DRM 音频会被拒绝。Apple Music 与 Spotify 分别使用 MusicKit 系统播放器及 Spotify Connect，播放受设备、订阅和平台权益约束。 [来源范围与实机验收](accounts.md#在曲库页切换来源)
 
-QQ 直连和官网自动会话均按歌曲详情中的单个媒体编号构造 `M500<mediaMid>.mp3`，把 `CgiGetVkey` 和 `GetCdnDispatch` 放进同一批请求。取址结果仍须校验歌曲、媒体和会话，缺音源归为播放地址缺失。网易云适配器先通过同源接口核验本人会话及单曲权益，再以 AAC 为首选请求音质，最高为 `exhigh`。macOS 仅为授权后的 `/weapi/song/enhance/player/url/v1` 请求临时设置 Cookie `os=osx`，首选 AAC 和标准 MP3 续取共用该请求，保存的凭据保持原样。平台可在授权范围内返回较低档位。校验媒体地址、完整时长、签名和返回音质后，以 HTTPS 使用服务端签发的主机、路径和查询参数。明确拒绝播放授权时直接返回权限错误。 [QQ 会话与取址](account-sessions.md#qq-音乐的官方窗口自动会话) · [网易云请求](../apps/xl_music/lib/src/accounts/netease_qr.dart) · [签名地址校验](../apps/xl_music/lib/src/accounts/netease_playback.dart)
+QQ 直连和官网自动会话均按歌曲详情中的单个媒体编号构造 `M500<mediaMid>.mp3`，把 `CgiGetVkey` 和 `GetCdnDispatch` 放进同一批请求。取址结果仍须校验歌曲、媒体和会话，缺音源归为播放地址缺失。网易云适配器先通过同源接口核验本人会话及单曲权益，再以 AAC 为首选请求音质，最高为 `exhigh`。macOS 和 Android 仅为授权后的 `/weapi/song/enhance/player/url/v1` 请求临时设置 Cookie `os=osx` 或 `os=android`，首选 AAC 和标准 MP3 续取共用该请求，保存的凭据保持原样。平台可在授权范围内返回较低档位。校验媒体地址、完整时长、签名和返回音质后，以 HTTPS 使用服务端签发的主机、路径和查询参数。明确拒绝播放授权时直接返回权限错误。 [QQ 会话与取址](account-sessions.md#qq-音乐的官方窗口自动会话) · [网易云请求](../apps/xl_music/lib/src/accounts/netease_qr.dart) · [签名地址校验](../apps/xl_music/lib/src/accounts/netease_playback.dart)
 
 下载阶段的 CDN `401` 或 `403` 触发一次 `streamUri` 重新解析，沿用当前曲目、来源及会话版本。QQ 重试时跳过之前已被拒绝的地址。网易云在 AAC/M4A 下载被拒且适配器支持标准 MP3 时重新核验单曲权限，以 `level=standard`、`encodeType=mp3` 申请完整 MP3。初始地址位于 `m704` 或 `m804`、下载报 `403` 且适配器支持官方备用地址时，也走这条续取路径。适配器未提供对应能力时沿用普通取址。所申请的授权仍须经完整校验，试听、加密、DRM 或明确拒绝均终止。网易云用重新取得的有效地址尝试 `Range: bytes=0-`，平台重新返回同一地址时也可发这次范围请求。只接受通过完整性校验的整份 `200` 响应，或覆盖整份文件且长度一致的 `206` 响应。
 
 若网易云重新取得的有效签名地址未经跳转直接返回 `403`，仅在网易云官方 `/api/cdns` 的唯一相关分组同时包含 `m701.music.126.net` 和 `m801.music.126.net`，且换主机后的地址在前两次下载中均未请求过时，才保留原签名路径及查询参数，对备用地址请求一次 `Range: bytes=0-`。这次请求拒绝重定向，仍需校验完整响应。
 
-适配器支持官方备用地址时，只有首次下载返回 `403`，且续取的完整标准 MP3 在 `m704.music.126.net` 或 `m804.music.126.net` 直接返回 `403`，才额外核验同一账号、来源和曲目的完整标准 MP3 授权。核验通过后读取网易云 `song/media/outer/url` 的官方 `302`，对尚未尝试的 HTTPS 目标请求一次 `Range: bytes=0-`，禁止继续跳转。目标文件名须同时匹配两次标准 MP3 取址，整文件下载后的实际 MD5 须匹配文件名中的摘要。无可用备用音源时保留 CDN `403`。若额外核验时平台拒绝、仅提供试听或返回加密或 DRM 音频，则按授权或媒体错误终止。 [云端播放实现](../apps/xl_music/lib/src/cloud_playback.dart)
+适配器支持官方备用地址时，只有首次下载返回 `403`，且续取的完整标准 MP3 在 `m704.music.126.net` 或 `m804.music.126.net` 直接返回 `403`，才额外核验同一账号、来源和曲目的完整标准 MP3 授权。核验通过后读取网易云 `song/media/outer/url` 的官方 `302`，对尚未尝试的 HTTPS 目标请求一次 `Range: bytes=0-`，禁止继续跳转。目标文件名须同时匹配两次标准 MP3 取址，整文件下载后的实际 MD5 须匹配文件名中的摘要。Android 在官方备用地址（`m701` 或 `m801`）直接返回 CDN `403` 时，查询一次网易云 `/api/cdns`。只有该接口的唯一相关分组同时包含 `m701.music.126.net` 和 `m801.music.126.net`，且官方备用地址的标准 MP3 签名路径有效，才尝试一次尚未访问的同组节点。沿用签名路径和查询参数，禁止重定向，整文件摘要须与续取结果相符。无可用备用音源时保留 CDN `403`。若额外核验时平台拒绝、仅提供试听或返回加密或 DRM 音频，则按授权或媒体错误终止。 [云端播放实现](../apps/xl_music/lib/src/cloud_playback.dart)
 
 ## AI 服务连接
 

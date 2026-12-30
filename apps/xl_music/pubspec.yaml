@@ -2,7 +2,7 @@ name: xl_music
 description: XLMusic local-first desktop and mobile music player.
 publish_to: none
 repository: https://github.com/qylazy/XLMusic
-version: 0.5.1+19
+version: 0.6.0+20
 resolution: workspace
 environment:
   sdk: ^3.14.0
@@ -33,9 +33,15 @@ flutter:
   uses-material-design: true
   assets:
     - assets/plugins/sense.xlplugin
+    - assets/plugins/classifier.xlplugin
     - assets/skills/xl-music-portrait/SKILL.md
     - assets/branding/xlmusic-app-icon.png
     - assets/branding/xlmusic-app-icon-dark.png
     - assets/branding/vinyl-lp.png
     - assets/licenses/qmweb-sign.txt
+    - assets/licenses/lyric-readings.txt
+    - assets/licenses/mpl-2.0.txt
+    - assets/licenses/rustfft.txt
+    - assets/jyutping.tsv.gz
+    - assets/pinyin.tsv.gz
     - assets/platforms/

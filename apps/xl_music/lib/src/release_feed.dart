@@ -51,7 +51,10 @@ final class AvailableUpdate {
     'version': version,
     'build': build,
     'length': length,
-    'signature': signature,
+    if (name.endsWith('.apk') || name.endsWith('-windows-x64.zip'))
+      'sha256': digest
+    else
+      'signature': signature,
     'format': name.split('.').last,
   };
 }
@@ -205,7 +208,13 @@ final class GitHubReleaseFeed implements UpdateFeed {
         target: target,
         repo: repository,
       );
-    } catch (_) {
+    } catch (e) {
+      // The verifier reports this only after validating the manifest, its
+      // repository and the release version. A Mac-only release is normal.
+      if ((target.startsWith('android-') || target == 'windows-x64') &&
+          e.toString().contains('此版本未提供当前平台的安装包')) {
+        throw const UpdateException(UpdateIssue.noRelease);
+      }
       throw const UpdateException(UpdateIssue.signature);
     }
     if (info == null) return null;
@@ -223,14 +232,44 @@ final class GitHubReleaseFeed implements UpdateFeed {
         .singleWhere((a) => a['target'] == target);
     final name = signed['name'] as String;
     if (info.url !=
-            'https://github.com/$repository/releases/download/v${info.version}/$name' ||
-        !RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(zip|dmg)$').hasMatch(name)) {
+        'https://github.com/$repository/releases/download/v${info.version}/$name') {
       throw _invalidAsset;
     }
     final remote = private ? asset(name) : null;
     final digest = signed['sha256'] as String;
     final reported = remote?['digest'];
     if (reported != null && reported != 'sha256:$digest') throw _invalidAsset;
+    if (target == 'android-arm64' || target == 'windows-x64') {
+      // The target, filename, build and SHA-256 are covered by the envelope.
+      // Rust has also checked the separate signature over the package digest.
+      final match = RegExp(
+        target == 'windows-x64'
+            ? r'^XLMusic-(\d+\.\d+\.\d+)-([1-9]\d{0,8})-windows-x64\.zip$'
+            : r'^XLMusic-(\d+\.\d+\.\d+)-([1-9]\d{0,8})-arm64-v8a\.apk$',
+      ).firstMatch(name);
+      final build = int.tryParse(match?.group(2) ?? '');
+      final length = remote?['size'] as int? ?? 0;
+      if (match?.group(1) != info.version ||
+          signed.containsKey('sparkle') ||
+          build == null ||
+          build <= (int.tryParse(current.split('+').last) ?? 0) ||
+          length > 256 * 1024 * 1024) {
+        throw _invalidAsset;
+      }
+      return AvailableUpdate(
+        version: info.version,
+        notes: info.notes,
+        name: name,
+        build: build,
+        length: length,
+        signature: signed['signature'] as String,
+        assetId: remote?['id'] as int?,
+        digest: digest,
+      );
+    }
+    if (!RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9._-]*\.(zip|dmg)$').hasMatch(name)) {
+      throw _invalidAsset;
+    }
     if (signed['sparkle'] case {
       'build': int build,
       'length': int length,
@@ -277,10 +316,15 @@ final class GitHubReleaseFeed implements UpdateFeed {
         fresh.signature != release.signature) {
       throw _invalidAsset;
     }
-    if (private) return fresh.installArguments();
+    if (private && target == 'windows-x64') {
+      throw const UpdateException(UpdateIssue.unsupported);
+    }
+    if (private && target != 'android-arm64') return fresh.installArguments();
     final url = await _request(
-      null,
-      (d) => d.publicRedirect(fresh.version, fresh.name),
+      private ? token : null,
+      (d) => private
+          ? d.privateRedirect(fresh.assetId!)
+          : d.publicRedirect(fresh.version, fresh.name),
     );
     return fresh.installArguments(url: url);
   }
@@ -406,6 +450,10 @@ final class _Download {
     if (result.length != size) throw _invalidAsset;
     return result;
   }
+
+  Future<String> privateRedirect(int id) async =>
+      (await _location(await _get(_uri('assets/$id'), binary: true)))
+          .toString();
 
   Future<String> publicRedirect(String version, String name) async {
     final url = Uri.https(

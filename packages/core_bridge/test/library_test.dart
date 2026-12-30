@@ -47,6 +47,17 @@ void main() {
       await removeTrack(dbPath: db, path: row.path);
       expect(await query(), isEmpty);
       expect(await audio.exists(), isTrue);
+      final batch = [for (var i = 0; i < 129; i++) audio.path];
+      final steps = await importMusicFiles(dbPath: db, paths: batch).toList();
+      expect(steps.map((event) => event.checked), [128, 129]);
+      expect(steps.map((event) => event.updated), [null, 1]);
+      final next = await importMusicFiles(dbPath: db, paths: [audio.path]).last;
+      expect(next.updated, 0);
+      expect((await query()).single.durationMs, 1000);
+      await expectLater(
+        importMusicFiles(dbPath: db, paths: ['${root.path}/missing.mp3']).last,
+        throwsA(anything),
+      );
       await expectLater(updateEndpoint(repo: 'foo/../bad'), throwsA(anything));
     },
   );

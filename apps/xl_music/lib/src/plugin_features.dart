@@ -16,12 +16,14 @@ class PluginFeatures extends InheritedNotifier<PluginRegistry> {
   const PluginFeatures({
     required PluginRegistry registry,
     required this.onSearch,
+    this.onSearchAlbum,
     required this.onAction,
     required super.child,
     super.key,
   }) : super(notifier: registry);
 
   final void Function(String query, {required bool artists}) onSearch;
+  final ValueChanged<String>? onSearchAlbum;
   final void Function(
     BuildContext context,
     PluginPlatform platform,
@@ -107,7 +109,11 @@ List<TrackCommand> trackCommands(
             guard(context, () => Clipboard.setData(ClipboardData(text: text))),
           );
         } else {
-          host.onSearch(text, artists: entry.command == 'search.artist');
+          if (entry.command == 'search.album' && host.onSearchAlbum != null) {
+            host.onSearchAlbum!(text);
+          } else {
+            host.onSearch(text, artists: entry.command == 'search.artist');
+          }
         }
       },
     ));

@@ -27,7 +27,37 @@ class _Library implements Library {
   Future<void> remove(LibraryTrack track) async {}
 }
 
+class _Ordered extends _Library implements SortableLibrary {
+  _Ordered(this.items)
+    : super(
+        (_, offset, limit) async => items.skip(offset).take(limit).toList(),
+      );
+  final List<LibraryTrack> items;
+
+  @override
+  Library ordered(LibraryOrder order) =>
+      order == LibraryOrder.duration ? _Ordered(items.reversed.toList()) : this;
+}
+
 void main() {
+  test(
+    'one sort order drives each list page and play-all across pages',
+    () async {
+      final items = List.generate(252, _track);
+      final catalog = Catalog(_Ordered(items));
+      addTearDown(catalog.dispose);
+      await catalog.reload();
+      expect(catalog.tracks, items.take(100));
+      await catalog.orderBy(LibraryOrder.duration);
+      expect(catalog.tracks, items.reversed.take(100));
+      await catalog.reload(append: true);
+      expect(catalog.tracks, items.reversed.take(200));
+      expect(await catalog.allTracks(), items.reversed);
+      await catalog.orderBy(LibraryOrder.defaultOrder);
+      expect(await catalog.allTracks(), items);
+    },
+  );
+
   test(
     'full search follows raw offsets, de-duplicates, and respects order',
     () async {

@@ -9,11 +9,18 @@ final class LyricMatch {
     required this.score,
     required this.eligible,
     required this.reason,
+    this.sameSong = false,
+    this.checkVersionHeader = true,
   });
   final LyricCandidate candidate;
   final int score;
   final bool eligible;
+
+  /// The title, lead artist and version agree. Timing or album evidence can
+  /// still be too weak to mark this recording as [eligible].
+  final bool sameSong;
   final String reason;
+  final bool checkVersionHeader;
 }
 
 String _foldWidth(String input) => String.fromCharCodes(
@@ -146,6 +153,48 @@ final class _Identity {
 bool _sameSet(Set<String> a, Set<String> b) =>
     a.length == b.length && a.containsAll(b);
 
+/// Some search results omit the recording version even though the first
+/// synchronized line identifies a concert or a mix. Treat that as conflicting
+/// evidence only for a complete title/artist header, never a lyric fragment.
+LyricMatch reviewLyricHeading(LyricMatch match, String? firstLine) {
+  if (!match.checkVersionHeader ||
+      firstLine == null ||
+      firstLine.length > 256) {
+    return match;
+  }
+  final heading = _fold(firstLine);
+  if (!_versions.hasMatch(heading)) return match;
+  final candidate = match.candidate;
+  final identity = _Identity(candidate);
+  if (identity.version.isNotEmpty ||
+      identity.lead.isEmpty ||
+      _versions.hasMatch(_fold(candidate.album))) {
+    return match;
+  }
+  final parts = heading.split(RegExp(r'\s+[-–—]\s+'));
+  if (parts.length != 2) return match;
+  for (final (title, artist) in [
+    (parts.first, parts.last),
+    (parts.last, parts.first),
+  ]) {
+    final name =
+        _untranslatedTitle(artist, _suffix.firstMatch(artist)) ?? artist;
+    final credit = _Identity(LyricQuery(title: title, artist: name));
+    if (credit.title == identity.title &&
+        credit.lead == identity.lead &&
+        credit.version.isNotEmpty) {
+      return LyricMatch(
+        candidate: candidate,
+        score: math.max(0, match.score - 28),
+        eligible: false,
+        checkVersionHeader: false,
+        reason: '歌词内标注了其他录音版本，请手动核对',
+      );
+    }
+  }
+  return match;
+}
+
 /// Bounded edit distance is used only for ordering manual results.
 double _similarity(String a, String b) {
   if (a.isEmpty || b.isEmpty) return 0;
@@ -225,12 +274,20 @@ List<LyricQuery> fallbackSearchMetadata(LyricQuery track) {
 }
 
 class _Evidence {
-  _Evidence(this.row, this.identity, this.score, this.issue, this.gap);
+  _Evidence(
+    this.row,
+    this.identity,
+    this.score,
+    this.issue,
+    this.gap,
+    this.sameSong,
+  );
   final LyricCandidate row;
   final _Identity identity;
   final int score;
   final String? issue;
   final int? gap;
+  final bool sameSong;
 
   bool conflicts(_Evidence other) {
     final a = identity, b = other.identity;
@@ -289,12 +346,16 @@ _Evidence _evaluate(LyricQuery track, _Identity expected, LyricCandidate row) {
     issue = '主唱不一致';
   } else if (!sameGuests && !missingGuest) {
     issue = '合作歌手不同';
-  } else if (gap == null) {
-    issue = '缺少录音时长';
-  } else if (gap > math.min(4500, track.durationMs * .03)) {
-    issue = '时长差异过大';
-  } else if (points < 88) {
-    issue = '匹配证据不足';
+  }
+  final sameSong = issue == null;
+  if (sameSong) {
+    if (gap == null) {
+      issue = '缺少录音时长';
+    } else if (gap > math.min(4500, track.durationMs * .03)) {
+      issue = '时长差异过大';
+    } else if (points < 88) {
+      issue = '匹配证据不足';
+    }
   }
   return _Evidence(
     row,
@@ -302,6 +363,7 @@ _Evidence _evaluate(LyricQuery track, _Identity expected, LyricCandidate row) {
     points.clamp(0, issue == null ? 100 : 87),
     issue,
     gap,
+    sameSong,
   );
 }
 
@@ -366,10 +428,19 @@ List<LyricMatch> rankLyrics(LyricQuery track, Iterable<LyricCandidate> rows) {
       : trusted.where((item) => trusted.first.score - item.score <= 3).toList();
   // A source with unknown album can sit between two incompatible albums.
   final ambiguous = near.any((item) => near.any(item.conflicts));
-  return [for (final item in evidence) _asMatch(item, near, ambiguous)];
+  final checkHeader =
+      expected.version.isEmpty && !_versions.hasMatch(_fold(track.album));
+  return [
+    for (final item in evidence) _asMatch(item, near, ambiguous, checkHeader),
+  ];
 }
 
-LyricMatch _asMatch(_Evidence item, List<_Evidence> near, bool ambiguous) {
+LyricMatch _asMatch(
+  _Evidence item,
+  List<_Evidence> near,
+  bool ambiguous,
+  bool checkHeader,
+) {
   var reason = item.issue;
   if (reason == null) {
     if (ambiguous) {
@@ -381,6 +452,8 @@ LyricMatch _asMatch(_Evidence item, List<_Evidence> near, bool ambiguous) {
   return LyricMatch(
     candidate: item.row,
     score: item.score,
+    checkVersionHeader: checkHeader,
+    sameSong: item.sameSong,
     eligible: reason == null,
     reason:
         reason ??

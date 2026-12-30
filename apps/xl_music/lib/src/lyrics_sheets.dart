@@ -62,8 +62,8 @@ Future<void> _confirmAndInstallSources(
           targets.length == 1
               ? tr(
                   context,
-                  '安装「${targets.single.label}」歌词源？',
-                  'Install “${targets.single.label}” as a lyrics source?',
+                  '安装「${targets.single.labelFor(context)}」歌词源？',
+                  'Install “${targets.single.labelFor(context)}” as a lyrics source?',
                 )
               : isAll
               ? tr(
@@ -189,14 +189,18 @@ Future<void> _confirmUninstallSource(
           vertical: tight ? 12 : 24,
         ),
         title: Text(
-          tr(context, '卸载「${source.label}」？', 'Uninstall “${source.label}”?'),
+          tr(
+            context,
+            '卸载「${source.labelFor(context)}」？',
+            'Uninstall “${source.labelFor(context)}”?',
+          ),
           style: TextStyle(fontSize: tight ? 15.5 : 18),
         ),
         content: Text(
           tr(
             context,
-            '卸载后将不再连接「${source.label}」查询歌词，之后随时可以重新安装。',
-            'XLMusic will stop requesting lyrics from “${source.label}”. You can reinstall it later.',
+            '卸载后将不再连接「${source.labelFor(context)}」查询歌词，之后随时可以重新安装。',
+            'XLMusic will stop requesting lyrics from “${source.labelFor(context)}”. You can reinstall it later.',
           ),
           style: TextStyle(fontSize: tight ? 12.5 : 13.5, height: 1.5),
         ),
@@ -629,7 +633,7 @@ class _CandidatesModalState extends State<_CandidatesModal> {
                             for (final source in enabledSources) ...[
                               const SizedBox(width: 6),
                               _SourceFilterChip(
-                                label: source.label,
+                                label: source.labelFor(context),
                                 selected: _sourceFilter == source,
                                 compact: ultraCompact,
                                 onTap: () => _switchSource(source),
@@ -1545,7 +1549,7 @@ class _LyricSourceCard extends StatelessWidget {
                   children: [
                     Flexible(
                       child: Text(
-                        source.label,
+                        source.labelFor(context),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1620,8 +1624,8 @@ class _LyricSourceCard extends StatelessWidget {
                     Tooltip(
                       message: tr(
                         context,
-                        '卸载「${source.label}」',
-                        'Uninstall “${source.label}”',
+                        '卸载「${source.labelFor(context)}」',
+                        'Uninstall “${source.labelFor(context)}”',
                       ),
                       child: IconButton(
                         visualDensity: VisualDensity.compact,
@@ -1721,7 +1725,7 @@ class _LyricSourceBadge extends StatelessWidget {
         border: Border.all(color: tone.withValues(alpha: p.isDark ? .34 : .25)),
       ),
       child: Text(
-        source.label,
+        source.labelFor(context),
         style: TextStyle(
           fontSize: compact ? 11 : 12,
           fontWeight: FontWeight.w600,
@@ -1982,7 +1986,7 @@ class _LyricFailuresBanner extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
-                '${entry.key.label} · ${entry.value}',
+                '${entry.key.labelFor(context)} · ${entry.value}',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

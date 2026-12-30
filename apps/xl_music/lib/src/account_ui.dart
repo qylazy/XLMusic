@@ -1,11 +1,21 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'desktop_platform.dart';
 import 'app_language.dart';
 
 import 'accounts/models.dart' hide AccountPage;
 import 'design.dart';
 import 'motion.dart';
+
+String localizedPlatformName(BuildContext context, MusicPlatform source) =>
+    tr(context, source.displayName, switch (source) {
+      AccountPlatform.qq => 'QQ Music',
+      AccountPlatform.netease => 'NetEase Cloud Music',
+      AccountPlatform.kugou => 'KuGou Music',
+      AccountPlatform.soda => 'Soda Music',
+      _ => source.displayName,
+    });
 
 /// Concrete loopback Redirect URI example users can copy directly into the
 /// Spotify Developer Dashboard. Actual PKCE runtime ports are assigned by OS.
@@ -49,8 +59,10 @@ final class AccountPlatformMeta {
       lightTint: Color(0xffd6456b),
       darkTint: Color(0xfff385a2),
       limitNote: appLanguage.value.text(
-        '系统授权不返回 Apple 账号标识。当前无法单独读取 Apple Music 的「我喜欢的」。未授权或 MusicKit 不可用时，可在隔离官网手动同步可见歌单与曲目。',
-        'MusicKit does not return an Apple ID or a separate favorites list. You can sync visible playlists in the isolated browser.',
+        windowsDesktop ? '当前无法单独读取 Apple Music 的「我喜欢的」。可在隔离窗口手动同步官网上可见的歌单与曲目。' : '系统授权不返回 Apple 账号标识。当前无法单独读取 Apple Music 的「我喜欢的」。未授权或 MusicKit 不可用时，可在隔离官网手动同步可见歌单与曲目。',
+        windowsDesktop
+            ? 'You can sync visible Apple Music playlists and tracks in the isolated browser. Favorites are not available separately.'
+            : 'MusicKit does not return an Apple ID or a separate favorites list. You can sync visible playlists in the isolated browser.',
       ),
     ),
     AccountPlatform.spotify => AccountPlatformMeta(
@@ -366,8 +378,10 @@ class AccountStatusPill extends StatelessWidget {
         Icons.admin_panel_settings_outlined,
       ),
       AccountAuthorization.unavailable => (
-        appLanguage.value.text('MusicKit 不可用', 'MusicKit unavailable'),
-        AccountBadgeTone.warm,
+        windowsDesktop
+            ? appLanguage.value.text('可从官网同步', 'Web sync available')
+            : appLanguage.value.text('MusicKit 不可用', 'MusicKit unavailable'),
+        windowsDesktop ? AccountBadgeTone.neutral : AccountBadgeTone.warm,
         Icons.info_outline_rounded,
       ),
       AccountAuthorization.signedOut => (
@@ -464,15 +478,27 @@ class AccountPermissionStrip extends StatelessWidget {
         ? (
             tr(
               context,
-              '登录：启用后检测 MusicKit',
-              'Sign-in: enable to check MusicKit',
+              windowsDesktop ? '登录：启用后可从官网同步' : '登录：启用后检测 MusicKit',
+              windowsDesktop
+                  ? 'Enable for website sign-in'
+                  : 'Sign-in: enable to check MusicKit',
             ),
             AccountBadgeTone.neutral,
           )
         : isApple && state.authorization == AccountAuthorization.unavailable
         ? (
-            tr(context, '登录：MusicKit 不可用', 'Sign-in: MusicKit unavailable'),
-            AccountBadgeTone.warm,
+            windowsDesktop
+                ? tr(
+                    context,
+                    '登录：Apple Music 官网',
+                    'Sign-in: Apple Music website',
+                  )
+                : tr(
+                    context,
+                    '登录：MusicKit 不可用',
+                    'Sign-in: MusicKit unavailable',
+                  ),
+            windowsDesktop ? AccountBadgeTone.neutral : AccountBadgeTone.warm,
           )
         : spotifyMissingClient
         ? (
@@ -1027,25 +1053,25 @@ Future<AccountQrConsentChoice> showAccountQrConsentDialog(
                           label: isSoda
                               ? tr(
                                   context,
-                                  '登录凭据保存在 macOS 钥匙串，可随时退出并清除。与本机汽水音乐客户端的登录状态相互独立。',
-                                  'Credentials stay in macOS Keychain. Sign out to remove them. The Soda Music app has a separate session.',
+                                  '登录凭据保存在 $credentialStoreZh，可随时退出并清除。与本机汽水音乐客户端的登录状态相互独立。',
+                                  'Credentials stay in $credentialStoreEn. Sign out to remove them. The Soda Music app has a separate session.',
                                 )
                               : isNetease
                               ? tr(
                                   context,
-                                  '登录凭据保存在 macOS 钥匙串。如需网易易盾验证，可在隔离窗口完成。',
-                                  'Credentials stay in macOS Keychain. Complete any Yidun verification in the isolated window.',
+                                  '登录凭据保存在 $credentialStoreZh。如需网易易盾验证，可在隔离窗口完成。',
+                                  'Credentials stay in $credentialStoreEn. Complete any Yidun verification in the isolated window.',
                                 )
                               : isQq
                               ? tr(
                                   context,
-                                  '登录凭据保存在 macOS 钥匙串，可随时退出并清除。',
-                                  'Credentials stay in macOS Keychain. Sign out to remove them.',
+                                  '登录凭据保存在 $credentialStoreZh，可随时退出并清除。',
+                                  'Credentials stay in $credentialStoreEn. Sign out to remove them.',
                                 )
                               : tr(
                                   context,
-                                  '凭据保存在 macOS 钥匙串，可随时退出或卸载清理',
-                                  'Credentials stay in macOS Keychain until you sign out or uninstall.',
+                                  '凭据保存在 $credentialStoreZh，可随时退出或卸载清理',
+                                  'Credentials stay in $credentialStoreEn until you sign out or uninstall.',
                                 ),
                         ),
                         const SizedBox(height: 4),
@@ -1144,6 +1170,11 @@ Future<AccountInstallChoice> showAccountInstallDialog(
       state.platform == AccountPlatform.spotify;
 
   final authScopeLabel = switch (state.platform) {
+    AccountPlatform.apple when windowsDesktop => tr(
+      context,
+      '在隔离窗口登录 Apple Music 官网，或连接已打开的播放器。',
+      'Sign in on the Apple Music website or connect the running player.',
+    ),
     AccountPlatform.apple => tr(
       context,
       '启用后由 macOS MusicKit 发起系统授权（安装与启用均不会自动弹窗）',
@@ -1166,6 +1197,11 @@ Future<AccountInstallChoice> showAccountInstallDialog(
     ),
   };
   final readScopeLabel = switch (state.platform) {
+    AccountPlatform.apple when windowsDesktop => tr(
+      context,
+      '手动同步官网页面中可见的歌单和歌曲。',
+      'Manually sync playlists and tracks visible on the website.',
+    ),
     AccountPlatform.apple => tr(
       context,
       'MusicKit 授权后可在「歌单」查看个人歌单、曲目和平台提供的推荐歌单。默认匿名加载封面缩略图。',
@@ -1188,6 +1224,11 @@ Future<AccountInstallChoice> showAccountInstallDialog(
     ),
   };
   final playScopeLabel = switch (state.platform) {
+    AccountPlatform.apple when windowsDesktop => tr(
+      context,
+      '可控制当前播放，无法通过系统媒体控制读取个人曲库。',
+      'Control the current session. System playback controls have no library access.',
+    ),
     AccountPlatform.apple => tr(
       context,
       'MusicKit 授权后可由系统播放器执行播放、暂停与继续',
@@ -2119,7 +2160,7 @@ class _PlaybackControlSection extends StatelessWidget {
                       )
                     : tr(
                         context,
-                        '未发现可控设备。请先在 Mac 或其他设备打开 Spotify，再点击“刷新设备”。',
+                        '未发现可控设备。请先打开 Spotify，再点击“刷新设备”。',
                         'Open Spotify on a device, then refresh devices.',
                       ),
                 style: TextStyle(fontSize: 11.8, color: p.muted, height: 1.45),

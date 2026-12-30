@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/playback.dart';
 
@@ -39,11 +40,10 @@ Future<void> _silentWav(String path, {int seconds = 2}) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
-    if (!Platform.isMacOS) return;
+    if (!decoder.nativeDecoderAvailable) return;
     final root = await Directory.systemTemp.createTemp('xl-mpv-frameworks-');
     addTearDown(() => root.delete(recursive: true));
-    await decoder.openMpv(root);
-    MediaKit.ensureInitialized(libmpv: '${root.path}/Mpv');
+    MediaKit.ensureInitialized(libmpv: await decoder.preparePlayer(root));
   });
 
   test('smart transition overlaps muted native decoders at EOF', () async {
@@ -60,7 +60,7 @@ void main() {
     await native.setProperty('mute', 'yes');
     final songs = <LibraryTrack>[];
     for (final title in ['一', '二']) {
-      final path = '${root.path}/$title.wav';
+      final path = p.join(root.path, '$title.wav');
       await _silentWav(path, seconds: 8);
       songs.add(
         LibraryTrack(
@@ -86,7 +86,7 @@ void main() {
     expect(deck.position.value.inMilliseconds, inInclusiveRange(1000, 3000));
     await deck.toggle();
     expect(deck.playing, isFalse);
-  }, skip: !Platform.isMacOS);
+  }, skip: !decoder.nativeDecoderAvailable);
 
   test('libmpv moves past a bad local file at EOF using null output', () async {
     final root = await Directory.systemTemp.createTemp('xl-playback-mpv-');
@@ -105,7 +105,12 @@ void main() {
     final songs = [
       for (final title in ['春\n天', '损坏', '海浪'])
         LibraryTrack(
-          path: '${root.path}/$title.wav',
+          path: p.join(
+            root.path,
+            Platform.isWindows
+                ? '${title.replaceAll('\n', ' ')}.wav'
+                : '$title.wav',
+          ),
           title: title,
           artist: '',
           album: '',
@@ -133,5 +138,5 @@ void main() {
     await _waitFor(() => !deck.playing);
     expect(deck.position.value, const Duration(seconds: 2));
     expect(await native.getProperty('current-ao'), 'null');
-  }, skip: !Platform.isMacOS);
+  }, skip: !decoder.nativeDecoderAvailable);
 }

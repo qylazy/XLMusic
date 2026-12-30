@@ -21,6 +21,7 @@ final class NeteaseQrProvider
         QrLikesProvider,
         QrSearchProvider,
         QrArtistSearchProvider,
+        QrPlaylistSearchProvider,
         QrFavoriteProvider,
         QrRecommendationsProvider,
         QrDailyProvider,
@@ -30,10 +31,14 @@ final class NeteaseQrProvider
         QrLibraryCache {
   NeteaseQrProvider({QrTransport? transport})
     : _transport = transport ?? qrTransportFor(_hosts),
+      _system = Platform.operatingSystem,
       _random = Random.secure();
 
   /// Allows offline tests to inspect the encrypted request with known entropy.
-  NeteaseQrProvider.forTesting(this._transport, this._random);
+  NeteaseQrProvider.forTesting(this._transport, this._random, {String? system})
+    : _system = system ?? Platform.operatingSystem;
+
+  final String _system;
 
   static const _host = 'music.163.com';
   static const _hosts = [_host];
@@ -316,6 +321,42 @@ final class NeteaseQrProvider
     }
     if (body['result'] case {'songCount': 0}) {
       return AccountPage(const [], null);
+    }
+    throw invalidAccountResponse;
+  }
+
+  @override
+  Future<AccountPage> searchPlaylists(
+    String? credential,
+    String query,
+    int offset,
+    int limit,
+    AccountOperation op,
+  ) async {
+    if (credential == null) throw _unauthorized;
+    op.check();
+    _checkPage(offset, limit);
+    final response = await _read(
+      '/cloudsearch/pc',
+      {
+        's': query,
+        'type': 1000,
+        'limit': limit,
+        'offset': offset,
+        'total': true,
+      },
+      _readCredential(credential),
+      op,
+    );
+    final result = response['result'];
+    if (result case {'playlistCount': 0}) return AccountPage(const [], null);
+    if (result case {'playlists': List rows, 'playlistCount': int count}
+        when rows.length <= limit && count > 0) {
+      final end = offset + rows.length;
+      return AccountPage(
+        rows.map(_playlistItem),
+        rows.isNotEmpty && end < count ? end : null,
+      );
     }
     throw invalidAccountResponse;
   }
@@ -628,7 +669,12 @@ final class NeteaseQrProvider
         'encodeType': standardMp3 ? 'mp3' : 'aac',
       },
       op,
-      cookies: {...cookies, if (Platform.isMacOS) 'os': 'osx'},
+      // Scope the client OS to playback grants, never the persisted session.
+      cookies: {
+        ...cookies,
+        if (_system == 'macos') 'os': 'osx',
+        if (_system == 'android') 'os': 'android',
+      },
     );
     op.check();
     _requireSuccess(body['code'], response, _playerPath);

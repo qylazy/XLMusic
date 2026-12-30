@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import 'app_language.dart';
+import 'desktop_platform.dart';
 import 'accounts/cloud_cover_url.dart';
 import 'accounts/connection.dart';
 import 'accounts/kugou_qr.dart';
@@ -113,7 +115,7 @@ final class AccountController extends ChangeNotifier {
         qrProviders: {
           AccountPlatform.netease: NeteaseQrProvider(),
           AccountPlatform.qq: QqQrProvider(
-            consent: Platform.isMacOS
+            consent: Platform.isMacOS || Platform.isAndroid
                 ? const QqConsent(nativeCall: _qqConsentChannelCall)
                 : null,
           ),
@@ -167,6 +169,7 @@ final class AccountController extends ChangeNotifier {
   };
   Future<void>? _loading;
   Future<void>? _qrStartup;
+  bool _qrStarted = false;
   StreamSubscription<(AccountPlatform, bool)>? _websiteEventsSubscription;
   AccountPlatform? _websitePlatform;
   AccountWebSnapshot? _websiteSnapshot;
@@ -225,11 +228,29 @@ final class AccountController extends ChangeNotifier {
       return;
     }
     await (_qrStartup ??= Future<void>.microtask(_startQrSessions));
+    await _joinQrRestores(
+      _qrProviders.keys.where((p) => names.contains(p.name)),
+    );
+  }
+
+  /// Wait only for account verification already started by the app. Opening
+  /// Sense must never start sign-in, wait for a QR scan or wake desktop players.
+  Future<void>? get pendingCatalogRestore {
+    final startup = _qrStartup;
+    if (!_qrStarted && startup != null) {
+      return startup.then((_) => _joinQrRestores(_qrProviders.keys));
+    }
+    if (!_qrProviders.keys.any((p) => _slots[p]!.qrRestore != null)) {
+      return null;
+    }
+    return _joinQrRestores(_qrProviders.keys);
+  }
+
+  Future<void> _joinQrRestores(Iterable<AccountPlatform> platforms) async {
     await Future.wait([
-      for (final platform in _qrProviders.keys)
-        if (names.contains(platform.name))
-          if (_slots[platform]!.qrRestore case final restoring?)
-            restoring.catchError((Object _) {}),
+      for (final platform in platforms)
+        if (_slots[platform]!.qrRestore case final restoring?)
+          restoring.catchError((Object _) {}),
     ]);
   }
 
@@ -249,6 +270,7 @@ final class AccountController extends ChangeNotifier {
     for (final platform in _qrProviders.keys) {
       _restoreQrInBackground(platform, _slots[platform]!);
     }
+    _qrStarted = true;
   }
 
   Future<void> _loadDesktop() async {
@@ -439,7 +461,11 @@ final class AccountController extends ChangeNotifier {
   void requestQrVerification(AccountPlatform platform) =>
       _slots[platform]!.qrVerification?.call();
 
-  Future<void> startQrLogin(AccountPlatform platform, {String? method}) async {
+  Future<void> startQrLogin(
+    AccountPlatform platform, {
+    String? method,
+    Future<void>? Function()? scannerHandoff,
+  }) async {
     final slot = _slots[platform]!;
     final generation = ++slot.qrStartGeneration;
     if (!_loaded) await load();
@@ -491,6 +517,7 @@ final class AccountController extends ChangeNotifier {
         selected,
         challenge,
         operation,
+        scannerHandoff,
       );
       operation.check();
       receivedPolls = pollCount;
@@ -543,7 +570,7 @@ final class AccountController extends ChangeNotifier {
       slot.qrView = QrLoginView(
         phase: QrPhase.verifying,
         method: selected,
-        message: '正在保存登录凭据到 macOS 钥匙串',
+        message: '正在保存登录凭据到 $credentialStoreZh',
         pollCount: pollCount,
       );
       _changed();
@@ -567,8 +594,8 @@ final class AccountController extends ChangeNotifier {
         throw AccountException(
           error.code,
           error.code == AccountErrorCode.timeout
-              ? '保存登录凭据到 macOS 钥匙串超时，请重试'
-              : '无法将登录凭据保存到 macOS 钥匙串，请重试',
+              ? '保存登录凭据到 $credentialStoreZh超时，请重试'
+              : '无法将登录凭据保存到 $credentialStoreZh，请重试',
         );
       }
     } catch (cause) {
@@ -616,6 +643,7 @@ final class AccountController extends ChangeNotifier {
     String method,
     QrChallenge challenge,
     AccountOperation operation,
+    Future<void>? Function()? scannerHandoff,
   ) async {
     if (challenge.ttl <= Duration.zero) throw _qrExpired;
     final ttl = challenge.ttl < _qrMaxTtl ? challenge.ttl : _qrMaxTtl;
@@ -800,6 +828,14 @@ final class AccountController extends ChangeNotifier {
         try {
           publishStatus();
           await operation.wait(ready.future);
+          // A scanner on the same phone may leave this app without network
+          // access. Do not spend retry attempts on background polls. Preserve
+          // the original deadline and the server's minimum delay. Already
+          // scanned challenges still finish their confirmation exchange.
+          if (phase.phase == QrPhase.waiting) {
+            final handoff = scannerHandoff?.call();
+            if (handoff != null) await operation.wait(handoff);
+          }
         } finally {
           if (slot.qrOperation == operation) slot.qrCheck = null;
           timer.cancel();
@@ -911,8 +947,12 @@ final class AccountController extends ChangeNotifier {
       result = await operation.wait(
         _invokeNative('neteaseVerify', arguments, waitForCompletion: true),
       );
-    } catch (_) {
+    } catch (error) {
       operation.check();
+      if (error is AccountException &&
+          error.code == AccountErrorCode.webRuntime) {
+        rethrow;
+      }
       throw const AccountException(
         AccountErrorCode.forbidden,
         '网易云音乐扫码安全验证（8821）当前不可用，请前往网易云音乐官网登录',
@@ -1627,6 +1667,19 @@ final class AccountController extends ChangeNotifier {
         };
   }
 
+  bool supportsPlaylistSearch(AccountPlatform platform, {bool web = false}) {
+    // Website snapshots are local-only. Even an automatic website library
+    // does not grant a catalog search session.
+    if (web || !platform.allows('search.playlists')) return false;
+    final current = state(platform);
+    return current.installed &&
+        current.enabled &&
+        current.authorized &&
+        !current.desktop &&
+        (platform == AccountPlatform.spotify ||
+            _qrProviders[platform] is QrPlaylistSearchProvider);
+  }
+
   Future<AccountPage> searchTracks(
     AccountPlatform platform,
     String query, {
@@ -1641,7 +1694,7 @@ final class AccountController extends ChangeNotifier {
     offset: offset,
     limit: limit,
     search: search,
-    artists: false,
+    kind: _SearchKind.tracks,
   );
 
   Future<AccountPage> searchArtists(
@@ -1658,7 +1711,24 @@ final class AccountController extends ChangeNotifier {
     offset: offset,
     limit: limit,
     search: search,
-    artists: true,
+    kind: _SearchKind.artists,
+  );
+
+  Future<AccountPage> searchPlaylists(
+    AccountPlatform platform,
+    String query, {
+    bool web = false,
+    int offset = 0,
+    int limit = 10,
+    required AccountOperation search,
+  }) => _searchCatalog(
+    platform,
+    query,
+    web: web,
+    offset: offset,
+    limit: limit,
+    search: search,
+    kind: _SearchKind.playlists,
   );
 
   Future<AccountPage> _searchCatalog(
@@ -1668,17 +1738,20 @@ final class AccountController extends ChangeNotifier {
     int offset = 0,
     int limit = 10,
     required AccountOperation search,
-    required bool artists,
+    required _SearchKind kind,
   }) => _run(platform, (slot, operation) async {
     final release = search.onCancel(operation.cancel);
     try {
       search.check();
       final term = query.trim();
-      if (term.isEmpty ||
-          term.length > 120 ||
-          !(artists
-              ? supportsArtistSearch(platform, web: web)
-              : supportsTrackSearch(platform, web: web))) {
+      final artists = kind == _SearchKind.artists;
+      final playlists = kind == _SearchKind.playlists;
+      final supported = switch (kind) {
+        _SearchKind.tracks => supportsTrackSearch(platform, web: web),
+        _SearchKind.artists => supportsArtistSearch(platform, web: web),
+        _SearchKind.playlists => supportsPlaylistSearch(platform, web: web),
+      };
+      if (term.isEmpty || term.length > 120 || !supported) {
         throw const AccountException(AccountErrorCode.unsupported, '此来源暂不可搜索');
       }
       _checkPage(offset, limit, 10);
@@ -1689,12 +1762,22 @@ final class AccountController extends ChangeNotifier {
           '/search',
           query: {
             'q': term,
-            'type': artists ? 'artist' : 'track',
+            'type': playlists
+                ? 'playlist'
+                : artists
+                ? 'artist'
+                : 'track',
             'offset': '$offset',
             'limit': '$limit',
           },
         );
-        return spotifySearchPage(response, offset, limit, artists: artists);
+        return spotifySearchPage(
+          response,
+          offset,
+          limit,
+          artists: artists,
+          playlists: playlists,
+        );
       }
       if (platform == AccountPlatform.apple) {
         final data = await _apple('appleSearch', slot, operation, {
@@ -1729,9 +1812,13 @@ final class AccountController extends ChangeNotifier {
         throw invalidAccountResponse;
       }
       final provider = _qrProviders[platform]!;
-      final read = artists
-          ? (provider as QrArtistSearchProvider).searchArtists
-          : (provider as QrSearchProvider).searchTracks;
+      final read = switch (kind) {
+        _SearchKind.tracks => (provider as QrSearchProvider).searchTracks,
+        _SearchKind.artists =>
+          (provider as QrArtistSearchProvider).searchArtists,
+        _SearchKind.playlists =>
+          (provider as QrPlaylistSearchProvider).searchPlaylists,
+      };
       if (web) {
         final snapshot = webSnapshot(platform);
         final result = await _qrRequest(
@@ -1926,6 +2013,10 @@ final class AccountController extends ChangeNotifier {
         final response = await operation.wait(
           _invoke(platform, 'qqStreamUri', {'trackId': trackId}),
         );
+        if (response case {'xlQqPlayback': String raw}) {
+          if (raw.isEmpty) throw qrStreamAddressMissing;
+          return verifiedQqWebsiteUri(raw) ?? (throw qrStreamUnsafeMedia);
+        }
         if (response is! String) throw qrStreamInvalidResponse;
         if (response.isEmpty) throw qrStreamAddressMissing;
         return accountHttpsUri(response) ?? (throw qrStreamUnsafeMedia);
@@ -2750,7 +2841,7 @@ final class AccountController extends ChangeNotifier {
     if (nativeCall == null) {
       throw const AccountException(
         AccountErrorCode.unsupported,
-        '此宿主没有可用的 macOS 账号服务',
+        '此宿主没有可用的本机账号服务',
       );
     }
     final timeout = switch (method) {
@@ -2765,13 +2856,13 @@ final class AccountController extends ChangeNotifier {
     } on TimeoutException {
       throw AccountException(
         AccountErrorCode.timeout,
-        method.startsWith('web') ? '官网操作超时，请重试' : 'macOS 账号操作超时，请重试',
+        method.startsWith('web') ? '官网操作超时，请重试' : '本机账号操作超时，请重试',
       );
     } on MissingPluginException {
       if (allowMissingMethod) rethrow;
       throw const AccountException(
         AccountErrorCode.unsupported,
-        '此版本没有可用的 macOS 账号服务',
+        '此版本没有可用的本机账号服务',
       );
     } on PlatformException catch (error) {
       if (allowMissingMethod &&
@@ -2783,6 +2874,52 @@ final class AccountController extends ChangeNotifier {
         throw MissingPluginException();
       }
       if (error.code == 'web_closed') throw websiteClosed;
+      if (error.code == 'web_runtime_missing' ||
+          error.code == 'web_runtime_failed') {
+        throw AccountException(
+          AccountErrorCode.webRuntime,
+          Platform.isAndroid
+              ? appLanguage.value.text(
+                  '无法打开独立官网会话，请更新 Android 系统 WebView 后重试。',
+                  'Update Android System WebView to open an isolated website session.',
+                )
+              : error.code == 'web_runtime_missing'
+              ? appLanguage.value.text(
+                  '找不到 Microsoft Edge WebView2 运行时。请安装后重新打开登录窗口。',
+                  'Microsoft Edge WebView2 Runtime was not found. Install it and reopen the sign-in window.',
+                )
+              : appLanguage.value.text(
+                  '无法启动 Microsoft Edge WebView2。请检查运行时安装和本机目录写入权限后重试。',
+                  'Microsoft Edge WebView2 could not start. Check the runtime installation and folder permissions.',
+                ),
+        );
+      }
+      if (Platform.isAndroid &&
+          method.startsWith('desktop') &&
+          error.code == 'forbidden') {
+        throw AccountException(
+          AccountErrorCode.forbidden,
+          appLanguage.value.text(
+            '请在本机媒体联动中开启通知使用权后重试。',
+            'Enable notification access in the local media section and retry.',
+          ),
+        );
+      }
+      if (method.startsWith('desktop') && error.code == 'no_device') {
+        // Spotify Connect's device picker cannot start a Windows media session.
+        throw AccountException(
+          AccountErrorCode.inactive,
+          Platform.isAndroid
+              ? appLanguage.value.text(
+                  '请先在对应的音乐应用中播放一首歌，再连接。',
+                  'Start playback in the matching music app and reconnect.',
+                )
+              : appLanguage.value.text(
+                  '请先在对应的 Windows 播放器中播放一首歌，再连接。',
+                  'Start playback in the Windows player you want to control, then reconnect.',
+                ),
+        );
+      }
       if (error.code == 'web_changed' &&
           (method == 'qqLibraryPage' || method == 'qqStreamUri')) {
         throw _qqWebsiteChanged;
@@ -2803,6 +2940,7 @@ final class AccountController extends ChangeNotifier {
         'unsupported' || 'unavailable' => AccountErrorCode.unsupported,
         'unauthorized' => AccountErrorCode.unauthorized,
         'not_found' => AccountErrorCode.notFound,
+        'no_device' => AccountErrorCode.noDevice,
         'busy' => AccountErrorCode.busy,
         'cancelled' || 'web_changed' => AccountErrorCode.cancelled,
         'timeout' => AccountErrorCode.timeout,
@@ -2818,8 +2956,8 @@ final class AccountController extends ChangeNotifier {
       };
       final message = switch (method) {
         'qqStreamUri' => 'QQ 音乐官网播放请求失败',
-        _ when method.startsWith('secret') => '无法访问 macOS 钥匙串',
-        _ => error.message ?? 'macOS 账号操作失败',
+        _ when method.startsWith('secret') => '无法访问 $credentialStoreZh',
+        _ => error.message ?? '本机账号操作失败',
       };
       throw AccountException(code, message);
     }
@@ -2932,7 +3070,8 @@ final class AccountController extends ChangeNotifier {
               !slot.config.desktop &&
               slot.authorization != AccountAuthorization.restricted),
       canReadPlaylists: slot.config.desktop
-          ? platform == AccountPlatform.apple && slot.desktopStatus != null
+          ? platform == AccountPlatform.apple &&
+                slot.desktopStatus?.hasLibrary == true
           : nativeAvailable || qrAvailable,
       canControlPlayback: slot.config.desktop
           ? slot.desktopStatus != null
@@ -2970,6 +3109,8 @@ final class AccountController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+enum _SearchKind { tracks, artists, playlists }
 
 enum _PageKind { playlists, tracks, likes, recommendations }
 

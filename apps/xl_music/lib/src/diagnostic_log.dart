@@ -11,6 +11,7 @@ final diagnosticLog = DiagnosticLog();
 enum DiagnosticEvent {
   appStarted,
   appExit,
+  stateFlushFailed,
   startupFailed,
   windowAppearanceFailed,
   frameworkError,

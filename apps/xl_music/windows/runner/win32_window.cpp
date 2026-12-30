@@ -1,5 +1,6 @@
 #include "win32_window.h"
 
+#include <algorithm>
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
@@ -31,10 +32,44 @@ static int g_active_window_count = 0;
 
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
 
-// Scale helper to convert logical scaler values to physical using passed in
-// scale factor
-int Scale(int source, double scale_factor) {
-  return static_cast<int>(source * scale_factor);
+// Match the macOS initial 75% work-area footprint. Monitor coordinates
+// are already physical pixels and can be negative. Only scale the minimum.
+struct WindowAxis {
+  LONG offset;
+  LONG size;
+  LONG minimum;
+};
+
+constexpr WindowAxis FitAxis(LONG start, LONG end, LONG requested_minimum) {
+  const LONG available = std::max(1L, end - start);
+  const LONG minimum = std::min(available, requested_minimum);
+  constexpr double scale = 0.8660254037844386;  // sqrt(.75)
+  const LONG size = std::max(minimum, static_cast<LONG>(available * scale + .5));
+  return {start + (available - size) / 2, size, minimum};
+}
+
+static_assert(FitAxis(0, 1920, 656).size == 1663);
+static_assert(FitAxis(48, 1366, 820).offset == 136);
+static_assert(FitAxis(-1280, 0, 1300).offset == -1280);
+static_assert(FitAxis(0, 700, 748).minimum == 700);
+
+struct WindowLayout {
+  WindowAxis x;
+  WindowAxis y;
+};
+
+WindowLayout LayoutFor(HMONITOR monitor) {
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (!GetMonitorInfoW(monitor, &info)) {
+    info.rcWork = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  }
+  const auto& work = info.rcWork;
+  const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+  RECT frame{0, 0, MulDiv(640, dpi, 96), MulDiv(460, dpi, 96)};
+  AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+  return {FitAxis(work.left, work.right, frame.right - frame.left),
+          FitAxis(work.top, work.bottom, frame.bottom - frame.top)};
 }
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
@@ -120,24 +155,17 @@ Win32Window::~Win32Window() {
   Destroy();
 }
 
-bool Win32Window::Create(const std::wstring& title,
-                         const Point& origin,
-                         const Size& size) {
+bool Win32Window::Create(const std::wstring& title) {
   Destroy();
 
   const wchar_t* window_class =
       WindowClassRegistrar::GetInstance()->GetWindowClass();
 
-  const POINT target_point = {static_cast<LONG>(origin.x),
-                              static_cast<LONG>(origin.y)};
-  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  double scale_factor = dpi / 96.0;
+  const auto layout = LayoutFor(MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY));
 
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      layout.x.offset, layout.y.offset, layout.x.size, layout.y.size,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -179,6 +207,12 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_GETMINMAXINFO: {
+      const auto layout = LayoutFor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+      auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
+      limits->ptMinTrackSize = {layout.x.minimum, layout.y.minimum};
+      return 0;
+    }
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();

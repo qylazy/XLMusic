@@ -12,20 +12,46 @@ import 'import_file.dart';
 const _scope = MethodChannel('com.xinglanzhenke.xlmusic/library');
 bool get desktop => Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
+enum MusicImport { pick, scan, rescan }
+
+class MusicImportError extends StateError {
+  MusicImportError(this.code, super.message);
+  final String code;
+}
+
+enum LibraryOrder { defaultOrder, title, artist, album, duration }
+
+typedef MusicFolder = ({String name, String uri, bool unavailable});
+typedef ImportProgress = ({int count, int? checked});
+
 abstract interface class Library {
   Future<List<LibraryTrack>> search(String query, int offset, int limit);
   Future<int?> pick({required bool folder});
   Future<void> remove(LibraryTrack track);
 }
 
-class LocalLibrary implements Library {
-  LocalLibrary(this.root);
+abstract interface class SortableLibrary implements Library {
+  Library ordered(LibraryOrder order);
+}
+
+class LocalLibrary implements SortableLibrary {
+  LocalLibrary(this.root, {this.order = LibraryOrder.defaultOrder});
   final Directory root;
+  final LibraryOrder order;
   String get db => p.join(root.path, 'library.sqlite');
 
   @override
+  Library ordered(LibraryOrder order) => LocalLibrary(root, order: order);
+
+  @override
   Future<List<LibraryTrack>> search(String query, int offset, int limit) =>
-      findTracks(dbPath: db, query: query, limit: limit, offset: offset);
+      findTracks(
+        dbPath: db,
+        query: query,
+        limit: limit,
+        offset: offset,
+        order: order.name,
+      );
 
   @override
   Future<void> remove(LibraryTrack track) =>
@@ -33,6 +59,7 @@ class LocalLibrary implements Library {
 
   @override
   Future<int?> pick({required bool folder}) async {
+    if (Platform.isAndroid) return importAndroid(MusicImport.pick, folder);
     final paths = <String>[];
     if (folder) {
       final dir = await FilePicker.pickDirectory();
@@ -103,6 +130,59 @@ class LocalLibrary implements Library {
     }
     return importTracks(dbPath: db, paths: paths);
   }
+
+  Future<int?> importAndroid(
+    MusicImport action,
+    bool folder, {
+    ValueChanged<ImportProgress>? onProgress,
+  }) async {
+    const captureTiming = bool.fromEnvironment('XL_PROFILE_IMPORT');
+    final clock = captureTiming ? (Stopwatch()..start()) : null;
+    _scope.setMethodCallHandler((call) async {
+      if (call.method == 'progress' && call.arguments is int) {
+        onProgress?.call((count: call.arguments as int, checked: null));
+      }
+    });
+    try {
+      final paths = await _scope.invokeListMethod<String>(action.name, {
+        'folder': folder,
+      });
+      if (paths == null) return null;
+      if (paths.isEmpty) return 0;
+      if (captureTiming) {
+        debugPrint('XL-IMPORT listing=${clock!.elapsedMilliseconds}ms');
+        clock.reset();
+      }
+      onProgress?.call((count: paths.length, checked: 0));
+      int? updated;
+      await for (final step in importMusicFiles(dbPath: db, paths: paths)) {
+        onProgress?.call((count: paths.length, checked: step.checked));
+        updated = step.updated;
+      }
+      if (updated == null) throw MusicImportError('interrupted', '歌曲导入中断，请重试');
+      if (captureTiming) {
+        debugPrint('XL-IMPORT indexing=${clock!.elapsedMilliseconds}ms');
+      }
+      return updated;
+    } on PlatformException catch (error) {
+      throw MusicImportError(error.code, error.message ?? '无法访问音乐文件');
+    } finally {
+      _scope.setMethodCallHandler(null);
+    }
+  }
+
+  Future<List<MusicFolder>> folders() async {
+    if (!Platform.isAndroid) return const [];
+    final result = await _scope.invokeListMethod<Object?>('folders');
+    return [
+      for (final entry in result ?? const [])
+        if (entry case {'name': final String name, 'uri': final String uri})
+          (name: name, uri: uri, unavailable: entry['unavailable'] == true),
+    ];
+  }
+
+  Future<void> forgetFolder(MusicFolder folder) =>
+      _scope.invokeMethod<void>('forgetFolder', {'uri': folder.uri});
 }
 
 /// A newer search, playback request, or library edit replaced this request.
@@ -113,10 +193,31 @@ class CatalogRequestCancelled implements Exception {
 class Catalog extends ChangeNotifier {
   Catalog(this.library);
   final Library library;
+  late Library _pages = library;
+  LibraryOrder _order = LibraryOrder.defaultOrder;
+  LibraryOrder get order => _order;
+  bool get canSort => library is SortableLibrary;
+
+  Future<void> orderBy(LibraryOrder order) async {
+    final source = library;
+    if (_disposed || order == _order || source is! SortableLibrary) return;
+    _debounce?.cancel();
+    cancelAllTracks();
+    _order = order;
+    _pages = source.ordered(order);
+    _loadedQuery = null;
+    await reload();
+  }
+
   static const pageSize = 100;
   List<LibraryTrack> tracks = [];
   bool hasMore = false;
   bool importing = false;
+  // Keep high-frequency work local to visible progress cards. Rebuilding
+  // playlists, search results and the home feed for each file is expensive.
+  final _progress = ValueNotifier<ImportProgress>((count: 0, checked: null));
+  ValueListenable<ImportProgress> get importProgress => _progress;
+  int get importCount => _progress.value.count;
   bool loading = false;
   String query = '';
   String? error;
@@ -153,7 +254,7 @@ class Catalog extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      final found = await library.search(
+      final found = await _pages.search(
         term,
         append ? tracks.length : 0,
         pageSize + 1,
@@ -181,7 +282,7 @@ class Catalog extends ChangeNotifier {
     var offset = pageSize;
     try {
       while (!_disposed && ticket == _countGeneration) {
-        final page = await library.search(term, offset, pageSize);
+        final page = await _pages.search(term, offset, pageSize);
         offset += page.length;
         if (page.length == pageSize) continue;
         if (!_disposed && ticket == _countGeneration) {
@@ -212,6 +313,16 @@ class Catalog extends ChangeNotifier {
       }
     }
 
+    return readAllMatches(_pages, term, checkCurrent);
+  }
+
+  /// Local play-all uses the same stable page boundaries in the library and
+  /// in global search. The caller owns the lifetime of the query.
+  static Future<List<LibraryTrack>> readAllMatches(
+    Library library,
+    String term,
+    void Function() checkCurrent,
+  ) async {
     final byPath = <String, LibraryTrack>{};
     var offset = 0;
     String? boundary;
@@ -238,13 +349,24 @@ class Catalog extends ChangeNotifier {
     }
   }
 
-  Future<int?> add(bool folder) async {
+  Future<int?> add(bool folder, {MusicImport action = MusicImport.pick}) async {
     if (_disposed || importing) return null;
     cancelAllTracks();
     _edits++;
     importing = true;
+    _progress.value = (count: 0, checked: null);
     notifyListeners();
     try {
+      final local = library;
+      if (Platform.isAndroid && local is LocalLibrary) {
+        return await local.importAndroid(
+          action,
+          folder,
+          onProgress: (progress) {
+            if (!_disposed) _progress.value = progress;
+          },
+        );
+      }
       return await library.pick(folder: folder);
     } finally {
       _edits--;
@@ -272,6 +394,7 @@ class Catalog extends ChangeNotifier {
     _generation++;
     cancelAllTracks();
     _debounce?.cancel();
+    _progress.dispose();
     super.dispose();
   }
 }

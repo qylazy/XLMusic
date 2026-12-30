@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/accounts.dart';
 import 'package:xl_music/src/accounts/qq_qr.dart';
@@ -13,6 +14,8 @@ import 'package:xl_music/src/collection_store.dart';
 import 'package:xl_music/src/diagnostic_log.dart';
 import 'package:xl_music/src/library.dart';
 import 'package:xl_music/src/playback.dart';
+import 'package:xl_music/src/playlist_health.dart';
+import 'package:xl_music/src/playlist_rotation.dart';
 import 'package:xl_music/src/unified_music.dart';
 
 import '../tool/check_decoder.dart' as decoder;
@@ -334,12 +337,14 @@ void main() {
     expect(accounts.state(platform).authorized, isTrue);
   }
 
-  CloudPlayback openPlayback() => CloudPlayback.withDependencies(
-    deck,
-    accounts,
-    createClient: () => _LocalNetwork(server.port, urls),
-    temporaryRoot: cache,
-  );
+  CloudPlayback openPlayback({bool android = false}) =>
+      CloudPlayback.withDependencies(
+        deck,
+        accounts,
+        createClient: () => _LocalNetwork(server.port, urls),
+        temporaryRoot: cache,
+        android: android,
+      );
 
   AccountController createAccounts() => AccountController.withDependencies(
     qrProviders: {AccountPlatform.qq: qq, AccountPlatform.netease: netease},
@@ -391,6 +396,64 @@ void main() {
     accounts.dispose();
     await server.close(force: true);
     await root.delete(recursive: true);
+  });
+
+  test('playlist care never resolves audio for inspection or queued rows and drops revoked targets', () async {
+    final store = CollectionStore(
+      null,
+      deck,
+      _Library([]),
+      historyAccount: playback.historyAccount,
+    );
+    addTearDown(store.dispose);
+    await store.load();
+    final current = CloudMusicRow(_source, _songs.first);
+    final other = CloudMusicRow(_source, _songs.last);
+    const missing = CloudMusicRow(
+      _source,
+      AccountItem('gone', 'Unavailable', 'Artist', versionUnavailable: true),
+    );
+    final session = PlaylistSession(store, [
+      current,
+      other,
+      missing,
+    ], playback: playback);
+    await session.check();
+    expect(session.report().attention.single.concern, TrackConcern.unavailable);
+    expect(await session.commit({missing: other}, store.versions), isTrue);
+    expect(session.ordinary().map((r) => r.key), [current.key, other.key]);
+    expect(urls, isEmpty);
+    await playback.play(_source, _songs, 0);
+    final track = deck.current;
+    expect(urls, hasLength(1));
+    final request = RotationRequest(store);
+    final report = session.report();
+    expect((await request.collection(session, report)).order, [1]);
+    final edit = await request.schedule(session, [other]);
+    expect(edit, isNotNull);
+    expect(deck.current, same(track));
+    expect(urls, hasLength(1));
+    await accounts.logout(AccountPlatform.qq);
+    expect(session.active, isFalse);
+    expect(await edit!.undo(), isFalse);
+    expect(await session.commit({missing: current}, store.versions), isFalse);
+    expect(urls, hasLength(1));
+  });
+
+  test('platform playlist starts are distinct from explicitly picking its first track', () async {
+    await playback.play(_source, _songs, 0, pickedTrack: false);
+    expect(deck.automaticSelection, isTrue);
+    expect(deck.recommendationScene, isNull);
+    await playback.play(_source, _songs, 0);
+    expect(deck.automaticSelection, isFalse);
+    await playback.playRows(
+      [CloudMusicRow(_source, _songs.first)],
+      0,
+      repeatAll: true,
+      pickedTrack: false,
+    );
+    expect(deck.mode, PlayMode.repeatAll);
+    expect(deck.automaticSelection, isTrue);
   });
 
   test('play next inserts a cloud history entry without switching or fetching audio', () async {
@@ -770,18 +833,34 @@ void main() {
       await enable(AccountPlatform.netease);
     });
 
-    test('a manual retry with a full grant restores recommendation eligibility', () async {
-      final row = CloudMusicRow(_netease, _songs.first);
-      provider.track = (_) => throw qrStreamNotAuthorized;
-      await playNetease();
-      expect(playback.recentlyDenied(row), isTrue);
-      expect(playback.canQueue(row), isTrue);
+    test(
+      'a manual retry with a full grant restores recommendation eligibility',
+      () async {
+        final row = CloudMusicRow(_netease, _songs.first);
+        provider.track = (_) => throw qrStreamNotAuthorized;
+        await playNetease();
+        expect(playback.recentlyDenied(row), isTrue);
+        expect(playback.canQueue(row), isTrue);
+        final store = CollectionStore(
+          null,
+          deck,
+          _Library([]),
+          historyAccount: playback.historyAccount,
+        );
+        addTearDown(store.dispose);
+        await store.load();
+        final session = PlaylistSession(store, [row], playback: playback);
+        expect(session.report().attention.single.concern, TrackConcern.denied);
+        expect(session.report().playable, isEmpty);
 
-      provider.track = (_) => original;
-      await playNetease();
-      expect(output.paths, hasLength(1));
-      expect(playback.recentlyDenied(row), isFalse);
-    });
+        provider.track = (_) => original;
+        await playNetease();
+        expect(output.paths, hasLength(1));
+        expect(playback.recentlyDenied(row), isFalse);
+        expect(session.report().attention, isEmpty);
+        expect(session.report().playable, [row]);
+      },
+    );
 
     for (final (status, alternate) in [
       (401, false),
@@ -882,8 +961,14 @@ void main() {
         final expired = error.code == AccountErrorCode.unauthorized;
         final row = CloudMusicRow(_netease, _songs.first);
         expect(playback.recentlyDenied(row), error == qrStreamNotAuthorized);
-        expect(playback.recentlyDenied(CloudMusicRow(_netease, _songs.last)), isFalse);
-        expect(playback.recentlyDenied(CloudMusicRow(_source, _songs.first)), isFalse);
+        expect(
+          playback.recentlyDenied(CloudMusicRow(_netease, _songs.last)),
+          isFalse,
+        );
+        expect(
+          playback.recentlyDenied(CloudMusicRow(_source, _songs.first)),
+          isFalse,
+        );
         expect(provider.reads, [_songs.first.id]);
         expect(provider.mp3Reads, [_songs.first.id]);
         expect(urls, [original]);
@@ -971,6 +1056,95 @@ void main() {
       playback = openPlayback();
       await enable(AccountPlatform.netease);
       serve = (request) => _deny(request, 403);
+    });
+
+    for (final grouped in [true, false]) {
+      test(
+        'Android m804 recovery requires a unique official group: $grouped',
+        () async {
+          playback.dispose();
+          playback = openPlayback(android: true);
+          final alternate = official.replace(host: _neteaseHost);
+          serve = (request) {
+            if (urls.last == _cdnGroupsUri) {
+              return _serveCdnGroups(
+                request,
+                !grouped
+                    ? {
+                        'code': 200,
+                        'data': [
+                          [signedHost, otherSignedHost],
+                        ],
+                      }
+                    : _cdnGroups,
+              );
+            }
+            if (urls.last == alternate) {
+              expect(
+                request.headers.value(HttpHeaders.rangeHeader),
+                'bytes=0-',
+              );
+              return _serveFullRange(request, _sampleMp3);
+            }
+            return _deny(request, 403);
+          };
+          await playNetease();
+          expect(urls, [
+            original,
+            refreshed,
+            official,
+            _cdnGroupsUri,
+            if (grouped) alternate,
+          ]);
+          expect(provider.alternateReads, [_songs.first.id]);
+          expect(deck.playing, grouped);
+          expect(errors, grouped ? isEmpty : [original403]);
+        },
+      );
+    }
+
+    test(
+      'Android stops at an entitlement refusal even on paired hosts',
+      () async {
+        playback.dispose();
+        playback = openPlayback(android: true);
+        provider.alternate = (_) => throw qrStreamNotAuthorized;
+        await playNetease();
+        expect(urls, [original, refreshed]);
+        expect(output.paths, isEmpty);
+      },
+    );
+
+    test(
+      'Android never guesses a mirror for an unlisted official host',
+      () async {
+        playback.dispose();
+        playback = openPlayback(android: true);
+        final other = official.replace(host: signedHost);
+        provider.alternate = (_) => other;
+        await playNetease();
+        expect(urls, [original, refreshed, other]);
+        expect(errors, [original403]);
+      },
+    );
+
+    test('Android rejects a mirror payload with a different digest', () async {
+      playback.dispose();
+      playback = openPlayback(android: true);
+      final alternate = official.replace(host: _neteaseHost);
+      serve = (request) {
+        if (urls.last == _cdnGroupsUri) {
+          return _serveCdnGroups(request, _cdnGroups);
+        }
+        if (urls.last == alternate) {
+          return _serveFullRange(request, [..._sampleMp3.take(419), 1]);
+        }
+        return _deny(request, 403);
+      };
+      await playNetease();
+      expect(urls.last, alternate);
+      expect(output.paths, isEmpty);
+      expect(errors, [original403]);
     });
 
     for (final initial in [original, refreshed]) {
@@ -2298,7 +2472,7 @@ void main() {
     await collection.load();
     await deck.open([track], 0);
     await deck.savePlaybackState();
-    final snapshot = File('${root.path}/playback.json');
+    final snapshot = File(p.join(root.path, 'playback.json'));
     expect(
       jsonDecode(await snapshot.readAsString())['tracks'][0]['path'],
       local.path,
@@ -2343,6 +2517,13 @@ void main() {
       expect(value, isNot(contains(cloudTrack.path)));
       expect(value, isNot(contains(queuedTrack.path)));
       expect(value, isNot(contains(cache.path)));
+      final encodedCachePath = jsonEncode(cache.path);
+      expect(
+        value,
+        isNot(
+          contains(encodedCachePath.substring(1, encodedCachePath.length - 1)),
+        ),
+      );
       expect(value, isNot(contains(_host)));
       expect(value, isNot(contains(_token)));
       expect(value, isNot(contains(_credential)));
@@ -2381,8 +2562,7 @@ void main() {
   test(
     'real libmpv decodes CDN MP3 and M4A from private files with null output',
     () async {
-      await decoder.openMpv(root);
-      MediaKit.ensureInitialized(libmpv: '${root.path}/Mpv');
+      MediaKit.ensureInitialized(libmpv: await decoder.preparePlayer(root));
       final (nativeDeck, backend) = await openSilentDeck();
       final nativePlayback = CloudPlayback.withDependencies(
         nativeDeck,
@@ -2425,7 +2605,8 @@ void main() {
       }
     },
     skip:
-        !Platform.isMacOS ||
-        Process.runSync('/usr/bin/which', ['ffmpeg']).exitCode != 0,
+        !decoder.nativeDecoderAvailable ||
+        (Platform.isMacOS &&
+            Process.runSync('/usr/bin/which', ['ffmpeg']).exitCode != 0),
   );
 }

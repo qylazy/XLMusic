@@ -1,6 +1,7 @@
 name: XLMusic
 on:
   push:
+    branches-ignore: ['verify/windows-*']
   pull_request:
   workflow_dispatch:
 

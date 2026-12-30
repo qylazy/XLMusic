@@ -1,0 +1,10 @@
+<resources>
+    <string name="overlay_island">迷你岛</string>
+    <string name="overlay_lyrics">悬浮歌词</string>
+    <string name="overlay_expand">展开播放控制</string>
+    <string name="overlay_collapse">收起播放控制</string>
+    <string name="overlay_play">播放</string>
+    <string name="overlay_pause">暂停</string>
+    <string name="overlay_previous">上一首</string>
+    <string name="overlay_next">下一首</string>
+</resources>

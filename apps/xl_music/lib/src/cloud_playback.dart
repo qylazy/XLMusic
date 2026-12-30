@@ -22,6 +22,7 @@ typedef _Session = ({Object owner, CloudSource source, int revision});
 final class CloudPlayback {
   CloudPlayback(this.deck, this.accounts, {this.plugins})
     : _createClient = HttpClient.new,
+      _android = Platform.isAndroid,
       _temporaryRoot = null {
     accounts.addListener(_accountChanged);
     plugins?.addListener(_accountChanged);
@@ -34,6 +35,7 @@ final class CloudPlayback {
     this.plugins,
     required this._createClient,
     required this._temporaryRoot,
+    this._android = false,
   }) {
     accounts.addListener(_accountChanged);
     plugins?.addListener(_accountChanged);
@@ -44,10 +46,11 @@ final class CloudPlayback {
   final PluginRegistry? plugins;
   final HttpClient Function() _createClient;
   final Directory? _temporaryRoot;
+  final bool _android;
   final _sessions = <CloudSource, _Session>{};
   bool _disposed = false;
 
-  // Recommendations only. A direct play always requests a fresh grant.
+  // Automatic selections and playlist checks. A direct play always retries.
   final _deniedUntil = <(CloudSource, int, String), DateTime>{};
 
   bool recentlyDenied(MusicRow row) {
@@ -107,30 +110,47 @@ final class CloudPlayback {
   Future<void> play(
     CloudSource source,
     List<AccountItem> items,
-    int index,
-  ) async {
+    int index, {
+    bool pickedTrack = true,
+  }) async {
     if (_disposed || index < 0 || index >= items.length) return;
     if (!canPlay(source)) {
       deck.errors.add('此来源当前无法直接播放，请确认音乐平台已连接');
       return;
     }
-    await playRows([
-      for (final item in items) CloudMusicRow(source, item),
-    ], index);
+    await playRows(
+      [for (final item in items) CloudMusicRow(source, item)],
+      index,
+      pickedTrack: pickedTrack,
+    );
   }
+
+  // Profiles and website snapshots are immutable. Cache only the computed
+  // fingerprint for their lifetime, never authorization or a playback grant.
+  final _fingerprints = Expando<(CloudSource, String)>();
 
   String? historyAccount(CloudSource source) {
     if (!canPlay(source)) return null;
     if (source.platform case final PluginPlatform plugin) {
       return plugins?.revision(plugin);
     }
-    final id = source.web
-        ? accounts.webSnapshot(source.account)?.historyAccountKey
-        : accounts.state(source.account).profile?.id;
+    final identity = source.web
+        ? accounts.webSnapshot(source.account)
+        : accounts.state(source.account).profile;
+    if (identity == null) return null;
+    final cached = _fingerprints[identity];
+    if (cached != null && cached.$1 == source) return cached.$2;
+    final id = switch (identity) {
+      AccountProfile() => identity.id,
+      AccountWebSnapshot() => identity.historyAccountKey,
+      _ => null,
+    };
     if (id == null || id.isEmpty) return null;
-    return sha256
+    final digest = sha256
         .convert(utf8.encode('${source.platform.name}:${source.web}:$id'))
         .toString();
+    _fingerprints[identity] = (source, digest);
+    return digest;
   }
 
   bool matchesRow(MusicRow row, LibraryTrack? track) => switch (row) {
@@ -157,12 +177,42 @@ final class CloudPlayback {
     await deck.playNext(_queueTrack(row));
   }
 
+  /// Make handles in the current playback sessions. No URL request until
+  /// playback actually reaches that occurrence. Never clear the current owner.
+  Future<UpcomingEdit?> scheduleRows(
+    List<MusicRow> rows, {
+    required List<LibraryTrack> snapshot,
+    required int anchor,
+    required bool Function() stillValid,
+  }) {
+    if (_disposed || !stillValid() || !rows.every(canQueue)) {
+      return Future.value();
+    }
+    final handles = rows.map(_queueTrack).toList();
+    return deck.reviseUpcoming(
+      snapshot: snapshot,
+      anchor: anchor,
+      add: handles,
+      stillValid: () =>
+          !_disposed &&
+          stillValid() &&
+          handles.whereType<TransientTrack>().every((t) {
+            final session = _sessions[t.musicRow?.source];
+            return session != null &&
+                identical(session.owner, t.owner) &&
+                _valid(session) &&
+                historyAccount(session.source) == t.historyAccount;
+          }),
+    );
+  }
+
   /// Reuse authorized sessions. Build only lazy handles, without downloading
   /// audio or replacing the queue's current playback grants.
   Future<QueueAppend?> appendRows(
     List<MusicRow> rows, {
     bool Function()? stillValid,
     int limit = 1000,
+    String? recommendationScene,
   }) async {
     final room = limit - deck.tracks.length;
     if (_disposed ||
@@ -183,6 +233,7 @@ final class CloudPlayback {
     return deck.appendTracks(
       added,
       limit: limit,
+      recommendationScene: recommendationScene,
       stillValid: () =>
           !_disposed &&
           stillValid?.call() != false &&
@@ -202,6 +253,9 @@ final class CloudPlayback {
     List<MusicRow> rows,
     int index, {
     bool repeatAll = false,
+    bool sequential = false,
+    String? recommendationScene,
+    bool? pickedTrack,
   }) async {
     if (_disposed || index < 0 || index >= rows.length) return;
     final playable = <(int, MusicRow)>[
@@ -213,7 +267,25 @@ final class CloudPlayback {
     _sessions.clear();
     final tracks = [for (final (_, row) in playable) _queueTrack(row)];
     final player = deck;
-    if (repeatAll && player is PlaybackDeck) {
+    if (recommendationScene != null) {
+      if (repeatAll) await player.setMode(PlayMode.repeatAll);
+      await player.openRecommendations(
+        tracks,
+        start,
+        scene: recommendationScene,
+        pickedTrack: pickedTrack ?? false,
+      );
+    } else if (pickedTrack == false) {
+      await player.openQueue(
+        tracks,
+        start,
+        mode: sequential
+            ? PlayMode.sequential
+            : repeatAll
+            ? PlayMode.repeatAll
+            : null,
+      );
+    } else if (repeatAll && player is PlaybackDeck) {
       await player.openInMode(tracks, start, PlayMode.repeatAll);
     } else {
       if (repeatAll) await player.setMode(PlayMode.repeatAll);
@@ -392,20 +464,23 @@ final class CloudPlayback {
       }
       rethrow;
     } on AccountException catch (error) {
-      if ((error == qrStreamNotAuthorized || error == qrStreamVersionUnavailable) &&
+      if ((error == qrStreamNotAuthorized ||
+              error == qrStreamVersionUnavailable) &&
           !load.isCancelled &&
           _valid(session)) {
         final now = DateTime.now();
         _deniedUntil.removeWhere((_, until) => !until.isAfter(now));
-        _deniedUntil[(session.source, session.revision, item.id)] =
-            now.add(const Duration(minutes: 30));
+        _deniedUntil[(session.source, session.revision, item.id)] = now.add(
+          const Duration(minutes: 30),
+        );
       }
       if (error.code != AccountErrorCode.cancelled) {
         log(
           DiagnosticEvent.streamGrantFailed,
           result: switch (error) {
             qrStreamInvalidResponse => DiagnosticResult.invalidGrant,
-            qrStreamNotAuthorized || qrStreamVersionUnavailable => DiagnosticResult.deniedGrant,
+            qrStreamNotAuthorized ||
+            qrStreamVersionUnavailable => DiagnosticResult.deniedGrant,
             qrStreamAddressMissing => DiagnosticResult.missingGrant,
             qrStreamUnsafeMedia => DiagnosticResult.invalidMedia,
             _ => error.code,
@@ -588,44 +663,54 @@ final class CloudPlayback {
           denial.targets.length != 1) {
         rethrow;
       }
-      if (officialTrackId != null &&
+      final tried = {...previousDenial.targets, ...denial.targets};
+      final official =
+          officialTrackId != null &&
           _neteaseOfficialMp3Roots.contains(refreshed.host) &&
-          accounts.supportsNeteaseAlternateMp3) {
-        final expectedMd5 = _mp3Basename.firstMatch(
-          refreshed.pathSegments.last,
-        )?[1];
-        if (expectedMd5 != null) {
-          return await _retryNeteaseOfficialMp3(
-            session,
-            officialTrackId,
-            load,
-            expectedMd5,
-            previousDenial,
-            denial,
-          );
-        }
+          accounts.supportsNeteaseAlternateMp3;
+      final expectedMd5 = official
+          ? (_mp3Basename.firstMatch(refreshed.pathSegments.last)?[1])
+          : null;
+      if (official && expectedMd5 != null) {
+        return _retryNeteaseOfficialMp3(
+          session,
+          officialTrackId,
+          load,
+          expectedMd5,
+          tried,
+          denial,
+        );
       }
-      final alternate = _neteaseAlternateCdn(refreshed);
-      if (alternate == null ||
-          previousDenial.targets.contains(alternate) ||
-          denial.targets.contains(alternate)) {
-        rethrow;
-      }
-      _checkSession(session, load);
-      final sameGroup = await _sameNeteaseCdnGroup(
-        refreshed.host,
-        alternate.host,
-        load,
-      );
-      _checkSession(session, load);
-      if (!sameGroup) rethrow;
-      return await _download(
-        session,
-        alternate,
-        load,
-        mode: _DownloadMode.neteaseAlternate,
-      );
+      return _retryVerifiedMirror(session, load, denial, tried);
     }
+  }
+
+  Future<TransientPlaybackFile> _retryVerifiedMirror(
+    _Session session,
+    PlaybackLoad load,
+    _CdnDenied denial,
+    Set<Uri> tried, {
+    String? expectedMd5,
+  }) async {
+    // Only the grant that actually returned 403 may supply the signed path.
+    final grant = denial.grant;
+    final alternate = _neteaseAlternateCdn(grant);
+    if (alternate == null || tried.contains(alternate)) throw denial;
+    _checkSession(session, load);
+    final sameGroup = await _sameNeteaseCdnGroup(
+      grant.host,
+      alternate.host,
+      load,
+    );
+    _checkSession(session, load);
+    if (!sameGroup) throw denial;
+    return _download(
+      session,
+      alternate,
+      load,
+      mode: _DownloadMode.neteaseAlternate,
+      expectedMp3Md5: expectedMd5,
+    );
   }
 
   Future<TransientPlaybackFile> _retryNeteaseOfficialMp3(
@@ -633,7 +718,7 @@ final class CloudPlayback {
     String trackId,
     PlaybackLoad load,
     String expectedMd5,
-    _CdnDenied originalDenial,
+    Set<Uri> tried,
     _CdnDenied refreshedDenial,
   ) async {
     _checkSession(session, load);
@@ -647,19 +732,32 @@ final class CloudPlayback {
       );
       _checkSession(session, load);
       if (uri == null ||
-          originalDenial.targets.contains(uri) ||
-          refreshedDenial.targets.contains(uri) ||
+          tried.contains(uri) ||
           _mp3Basename.firstMatch(uri.pathSegments.lastOrNull ?? '')?[1] !=
               expectedMd5) {
         throw refreshedDenial;
       }
-      return await _download(
-        session,
-        uri,
-        load,
-        mode: _DownloadMode.neteaseAlternate,
-        expectedMp3Md5: expectedMd5,
-      );
+      tried.add(uri);
+      try {
+        return await _download(
+          session,
+          uri,
+          load,
+          mode: _DownloadMode.neteaseAlternate,
+          expectedMp3Md5: expectedMd5,
+        );
+      } on _CdnDenied catch (denial) {
+        if (!_android || denial.status != 403 || denial.targets.length != 1) {
+          rethrow;
+        }
+        return await _retryVerifiedMirror(
+          session,
+          load,
+          denial,
+          tried,
+          expectedMd5: expectedMd5,
+        );
+      }
     } on AccountException catch (error) {
       if (error.code == AccountErrorCode.notFound) throw refreshedDenial;
       if (error.code == AccountErrorCode.cancelled) throw _cancelled;
@@ -901,7 +999,8 @@ String _accountError(AccountException error, String platform) =>
     switch (error) {
       qrStreamNotAuthorized when platform.contains('网易云') =>
         '网易云音乐暂未提供完整版，可能仅限试听或当前账号无播放权限',
-      qrStreamNotAuthorized when platform.contains('酷狗') => '酷狗未提供这首歌的完整音频，请检查曲目版本或播放权限',
+      qrStreamNotAuthorized when platform.contains('酷狗') =>
+        '酷狗未提供这首歌的完整音频，请检查曲目版本或播放权限',
       qrStreamNotAuthorized => '$platform未授予当前账号这首歌曲的完整播放权限',
       qrStreamVersionUnavailable => qrStreamVersionUnavailable.message,
       qrStreamAddressMissing => qrStreamAddressMissing.message,

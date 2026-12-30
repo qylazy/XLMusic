@@ -103,6 +103,7 @@ final class CloudLibrary extends ChangeNotifier {
   final _pending = <_PageKey, _PageRequest>{};
   final _dispatching = <MusicPlatform>{};
   final _favoriteWrites = <AccountPlatform>{};
+  final _favoriteRevision = <CloudSource, int>{};
   final _favoriteChanges =
       <CloudSource, ({int revision, Map<String, AccountItem?> items})>{};
   bool _disposed = false;
@@ -128,7 +129,11 @@ final class CloudLibrary extends ChangeNotifier {
   }
 
   /// Search the tracks already read from connectors without catalog search.
-  List<AccountItem> matchingTracks(CloudSource source, String query) {
+  List<AccountItem> matchingTracks(
+    CloudSource source,
+    String query, {
+    bool includeDaily = true,
+  }) {
     final platform = _platforms[source.platform];
     final plugin = source.platform;
     if (plugin is PluginPlatform
@@ -138,25 +143,28 @@ final class CloudLibrary extends ChangeNotifier {
       return const [];
     }
     final candidates = <String, AccountItem>{};
-    for (final entry in _pages.entries) {
-      final key = entry.key;
-      if (key.source == source &&
-          (key.playlistId != null ||
-              key.section == CloudSection.favorites ||
-              key.section == CloudSection.daily)) {
-        for (final item in entry.value.result?.items ?? const <AccountItem>[]) {
-          if ('${item.name} ${item.subtitle}'.toLowerCase().contains(query)) {
-            candidates.putIfAbsent(item.id, () => item);
-          }
-        }
-      }
-    }
-    if (source.web) {
-      for (final item in platform!.website!.tracks) {
-        if ('${item.name} ${item.subtitle}'.toLowerCase().contains(query)) {
+    void collect(Iterable<AccountItem> items) {
+      for (final item in items) {
+        if (query.isEmpty ||
+            '${item.name} ${item.subtitle}'.toLowerCase().contains(query)) {
           candidates.putIfAbsent(item.id, () => item);
         }
       }
+    }
+
+    for (final entry in _pages.entries) {
+      final key = entry.key;
+      if (key.source != source || entry.value.day != _day(key)) continue;
+      if (!includeDaily && key.section == CloudSection.daily) continue;
+      if (key.playlistId != null || key.section == CloudSection.daily) {
+        collect(entry.value.result?.items ?? const []);
+      } else if (key.section == CloudSection.favorites) {
+        // Include pending like/unlike edits, just like the visible list.
+        collect(page(CloudSection.favorites, source).items);
+      }
+    }
+    if (source.web) {
+      collect(platform!.website!.tracks);
     }
     return candidates.values.toList();
   }
@@ -213,6 +221,29 @@ final class CloudLibrary extends ChangeNotifier {
     final nickname =
         (source.web ? sources?.website?.name : sources?.api?.nickname)?.trim();
     return nickname == null || nickname.isEmpty ? title : '$title · $nickname';
+  }
+
+  /// Compare page identity, not every row, when an asynchronous user action
+  /// finishes. Unrelated page loads must not cancel the current action.
+  bool Function() watchPage(
+    CloudSection section,
+    CloudSource source, {
+    String? playlistId,
+  }) {
+    final key = (section: section, source: source, playlistId: playlistId);
+    final saved = _pages[key];
+    final snapshot = _websiteListSnapshot(key);
+    final busy = _pending[key];
+    final day = _day(key);
+    final revision = _favoriteRevision[source];
+    return () =>
+        !_disposed &&
+        saved == _pages[key] &&
+        identical(snapshot, _websiteListSnapshot(key)) &&
+        identical(busy, _pending[key]) &&
+        day == _day(key) &&
+        (section != CloudSection.favorites ||
+            revision == _favoriteRevision[source]);
   }
 
   CloudPage page(
@@ -323,6 +354,7 @@ final class CloudLibrary extends ChangeNotifier {
         _favoriteChanges[source] = edits;
       }
       edits.items[item.id] = favorite ? item : null;
+      _favoriteRevision.update(source, (v) => v + 1, ifAbsent: () => 1);
       final key = (
         section: CloudSection.favorites,
         source: source,

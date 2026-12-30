@@ -10,6 +10,7 @@ import 'app_language.dart';
 import 'design.dart';
 import 'desktop_lyrics.dart';
 import 'desktop_lyrics_settings.dart';
+import 'lyric_source_names.dart';
 import 'lyrics_controller.dart';
 import 'motion.dart';
 import 'track_art.dart';
@@ -513,7 +514,9 @@ class _LyricTools extends StatelessWidget {
           active: display.translation,
         ),
         tool(
-          tr(context, '显示罗马音', 'Show romanization'),
+          display.romanization
+              ? tr(context, '隐藏罗马音', 'Hide romanization')
+              : tr(context, '显示罗马音', 'Show romanization'),
           const Icon(Icons.abc_rounded, size: 22),
           controller.ready
               ? () => guard(

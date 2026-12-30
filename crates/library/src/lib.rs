@@ -1,6 +1,12 @@
 //! Local, synchronous library API. Run imports on a worker, never the UI thread.
 //! The database belongs to this crate. Audio files are only opened for reading.
 
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "android"))]
+pub mod acoustic;
+#[cfg(any(target_os = "android", test))]
+mod android_import;
+pub mod artwork;
+pub mod feature_cache;
 mod formats;
 mod scan;
 
@@ -15,6 +21,8 @@ pub struct Track {
     pub title: String,
     pub artist: String,
     pub album: String,
+    pub disc_number: Option<u32>,
+    pub track_number: Option<u32>,
     /// Zero when the scanner has no reliable duration.
     pub duration_ms: u64,
 }
@@ -28,11 +36,35 @@ pub fn import_paths(db_path: &str, paths: Vec<String>) -> Result<u32, String> {
         .map_err(|error| format!("{error:#}"))
 }
 
+/// Android has already enumerated individual files. Report checked rows in
+/// bounded batches without opening a database connection per progress update.
+pub fn import_files(
+    db_path: &str,
+    paths: &[String],
+    report: impl FnMut(u32),
+) -> Result<u32, String> {
+    open(db_path)
+        .and_then(|mut db| scan::files(&mut db, paths, report))
+        .map_err(|error| format!("{error:#}"))
+}
+
 /// Search for literal substrings in title, artist and album, separated by
 /// whitespace. Empty queries list the library in a deterministic order.
 pub fn search(db_path: &str, query: &str, limit: u32, offset: u32) -> Result<Vec<Track>, String> {
+    search_ordered(db_path, query, limit, offset, None)
+}
+
+/// Apply ordering before pagination so scrolling and play-all see the same
+/// sequence, even when the longest song is outside the first title page.
+pub fn search_ordered(
+    db_path: &str,
+    query: &str,
+    limit: u32,
+    offset: u32,
+    order: Option<&str>,
+) -> Result<Vec<Track>, String> {
     open(db_path)
-        .and_then(|db| find(&db, query, limit, offset))
+        .and_then(|db| find(&db, query, limit, offset, order))
         .map_err(|error| format!("{error:#}"))
 }
 
@@ -51,23 +83,44 @@ fn open(path: &str) -> Result<Connection> {
     if let Some(parent) = Path::new(path).parent() {
         fs::create_dir_all(parent).context("Cannot create music library directory")?;
     }
-    let db = Connection::open(path).context("Cannot open music library database")?;
+    let mut db = Connection::open(path).context("Cannot open music library database")?;
     db.busy_timeout(Duration::from_secs(5))?;
     match db.query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))? {
         0 => {
             db.pragma_update(None, "journal_mode", "WAL")?;
             db.execute_batch(include_str!("schema.sql"))?;
         }
-        1 => {}
+        1 => {
+            // Additive v1 metadata. Existing clients continue using their
+            // named columns. Backfill older rows only on an explicit rescan.
+            if !db.column_exists(None, "tracks", "track_number")? {
+                let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                if !tx.column_exists(None, "tracks", "track_number")? {
+                    tx.execute_batch(
+                        "ALTER TABLE tracks ADD COLUMN disc_number INTEGER;
+                         ALTER TABLE tracks ADD COLUMN track_number INTEGER;",
+                    )?;
+                }
+                tx.commit()?;
+            }
+        }
         version => bail!("Unsupported music library schema {version}"),
     }
     Ok(db)
 }
 
-fn find(db: &Connection, query: &str, limit: u32, offset: u32) -> Result<Vec<Track>> {
+fn find(
+    db: &Connection,
+    query: &str,
+    limit: u32,
+    offset: u32,
+    order: Option<&str>,
+) -> Result<Vec<Track>> {
     ensure!(!query.contains('\0'), "Invalid search term");
-    let mut sql =
-        String::from("SELECT path, title, artist, album, duration_ms FROM tracks WHERE 1");
+    let mut sql = String::from(
+        "SELECT path, title, artist, album, duration_ms,
+                nullif(disc_number, 0), nullif(track_number, 0) FROM tracks WHERE 1",
+    );
     let mut parameters = Vec::new();
     let mut phrases = Vec::new();
 
@@ -86,8 +139,18 @@ fn find(db: &Connection, query: &str, limit: u32, offset: u32) -> Result<Vec<Tra
         sql.push_str(" AND id IN (SELECT rowid FROM track_fts WHERE track_fts MATCH ?)");
         parameters.push(phrases.join(" AND "));
     }
+    let prefix = match order {
+        None | Some("defaultOrder" | "title") => "",
+        Some("artist") => "artist COLLATE NOCASE, ",
+        Some("album") => {
+            "album COLLATE NOCASE, artist COLLATE NOCASE,
+            coalesce(nullif(disc_number, 0), 1), nullif(track_number, 0) NULLS LAST, "
+        }
+        Some("duration") => "duration_ms DESC, ",
+        Some(_) => bail!("Unsupported music library order"),
+    };
     sql.push_str(&format!(
-        " ORDER BY title COLLATE NOCASE, path LIMIT {limit} OFFSET {offset}"
+        " ORDER BY {prefix}title COLLATE NOCASE, path LIMIT {limit} OFFSET {offset}"
     ));
     let mut statement = db.prepare(&sql)?;
     let rows = statement.query_map(params_from_iter(parameters), |row| {
@@ -97,6 +160,8 @@ fn find(db: &Connection, query: &str, limit: u32, offset: u32) -> Result<Vec<Tra
             artist: row.get(2)?,
             album: row.get(3)?,
             duration_ms: row.get(4)?,
+            disc_number: row.get(5)?,
+            track_number: row.get(6)?,
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)

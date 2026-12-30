@@ -180,6 +180,15 @@ class FavoriteGlyph extends StatelessWidget {
       ),
       curve: selected ? Curves.easeOutCubic : Motion.easeOut,
       builder: (context, value, _) {
+        if (value == 0 || value == 1 || reduced) {
+          return Icon(
+            (reduced ? selected : value == 1)
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            size: size,
+            color: color,
+          );
+        }
         final fillLevel = selected
             ? (value * 1.45).clamp(0.0, 1.0)
             : value.clamp(0.0, 1.0);
@@ -1053,7 +1062,12 @@ String clockText(Duration d) {
   return '${d.inMinutes}:${two(d.inSeconds % 60)}';
 }
 
-void message(BuildContext context, Object text, {VoidCallback? onRetry}) {
+void message(
+  BuildContext context,
+  Object text, {
+  VoidCallback? onRetry,
+  String? actionLabel,
+}) {
   final width = MediaQuery.sizeOf(context).width;
   final wide = width >= 800;
   final label = text.toString();
@@ -1084,7 +1098,7 @@ void message(BuildContext context, Object text, {VoidCallback? onRetry}) {
         action: onRetry == null
             ? null
             : SnackBarAction(
-                label: tr(context, '重试', 'Retry'),
+                label: actionLabel ?? tr(context, '重试', 'Retry'),
                 textColor: context.palette.accentInk,
                 onPressed: onRetry,
               ),
@@ -1097,8 +1111,12 @@ void message(BuildContext context, Object text, {VoidCallback? onRetry}) {
                 Icon(
                   onRetry == null
                       ? Icons.info_outline_rounded
+                      : actionLabel != null
+                      ? Icons.check_circle_outline_rounded
                       : Icons.error_outline_rounded,
-                  color: onRetry == null ? p.accentInk : p.accentWarm,
+                  color: onRetry == null || actionLabel != null
+                      ? p.accentInk
+                      : p.accentWarm,
                   size: 17,
                 ),
                 Expanded(

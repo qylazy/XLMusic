@@ -71,7 +71,11 @@ void main() {
       event(1, 2),
       event(1, 3),
       event(0, 95),
-      for (var i = 2; i < 5; i++) ...[event(i, 1, 'skip'), event(i, 2, 'skip')],
+      for (var i = 2; i < 5; i++) ...[
+        event(i, 1, 'skip'),
+        event(i, 2, 'skip'),
+        event(i, 3, 'skip'),
+      ],
     ];
     final d = await summarizeTaste(
       songs,
@@ -79,9 +83,27 @@ void main() {
       const SenseIntent(),
       now: now,
     );
-    expect(d.profile['收藏与长期倾向'], ['吉他']);
+    expect(d.profile['收藏、歌单和较早点播的标签'], ['吉他']);
     expect(d.profile['近7天常听'], ['流行']);
-    expect(d.profile['近期多首反复跳过'], ['电子']);
+    expect(d.profile['最近跳过的歌曲标签（仅描述）'], ['电子']);
+    for (final control in [
+      await summarizeTaste(
+        songs,
+        events
+            .where((e) => e.time != now.subtract(const Duration(days: 3)))
+            .toList(),
+        const SenseIntent(),
+        now: now,
+      ),
+      await summarizeTaste(
+        songs,
+        events,
+        const SenseIntent(scene: '通勤'),
+        now: now,
+      ),
+    ]) {
+      expect(control.profile.keys, isNot(contains('最近跳过的歌曲标签（仅描述）')));
+    }
     expect(d.plays, {'1': 2});
     expect(jsonEncode(d.profile), isNot(contains('private')));
     expect(senseMetadataTags('错过', ''), isEmpty);

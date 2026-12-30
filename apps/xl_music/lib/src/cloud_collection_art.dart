@@ -11,6 +11,8 @@ import 'accounts.dart' hide AccountPage;
 import 'accounts/cloud_cover_url.dart';
 import 'cloud_cover.dart';
 import 'design.dart';
+import 'mobile/neon_tokens.dart' show NeonTokens;
+import 'mobile/track_art_android.dart';
 import 'motion.dart';
 
 /// Loader signature matching `loadCloudCover` in `cloud_cover.dart`.
@@ -124,7 +126,7 @@ class _CloudCoverToggleButtonState extends State<CloudCoverToggleButton> {
 /// On-demand artwork for cloud tracks, playlists and recommendations.
 ///
 /// Mounted tiles share anonymous thumbnail requests via [loadCloudCover].
-/// [RecordArt] remains visible until a frame is ready, and whenever loading
+/// The generated sleeve remains visible until a frame is ready, and whenever loading
 /// is disabled, the cover is missing, or the request or decode fails.
 class CloudPlaylistArt extends StatefulWidget {
   const CloudPlaylistArt({
@@ -136,6 +138,7 @@ class CloudPlaylistArt extends StatefulWidget {
     this.size = 56,
     this.elevated = false,
     this.showBadge = false,
+    this.placeholder,
     this.isRecommendation = false,
     this.isWeb = false,
     this.loader,
@@ -148,6 +151,7 @@ class CloudPlaylistArt extends StatefulWidget {
   final double size;
   final bool elevated;
   final bool showBadge;
+  final Widget? placeholder;
   final bool isRecommendation;
   final bool isWeb;
   final CloudCoverLoader? loader;
@@ -230,10 +234,7 @@ class CloudPlaylistArt extends StatefulWidget {
     return hit;
   }
 
-  static Future<Uint8List?> coverBytes(
-    AccountPlatform platform,
-    Uri url,
-  ) async {
+  static Future<Uint8List?> coverBytes(MusicPlatform platform, Uri url) async {
     final key = (platform: platform, url: url, highResolution: false);
     final bytes = _peekCache(key);
     if (bytes != null) return bytes;
@@ -498,13 +499,28 @@ class _CloudPlaylistArtState extends State<CloudPlaylistArt> {
     late final tint = meta.tint(p);
     final badgeSize = (size * 0.34).clamp(16.0, 26.0);
     final radius = albumCoverRadius(size);
+    final mobile = Theme.of(context).extension<NeonTokens>() != null;
     late final trackPalette = TrackPalette.of(
       widget.seed,
       brightness: p.brightness,
     );
 
-    Widget buildSleeve() =>
-        RecordArt(size: size, seed: widget.seed, elevated: widget.elevated);
+    Widget buildSleeve() {
+      if (widget.placeholder case final image?) return image;
+      if (mobile) {
+        return AndroidTrackPlaceholderArt.fromSeed(
+          seed: widget.seed,
+          size: size,
+          borderRadius: radius,
+          elevated: widget.elevated,
+        );
+      }
+      return RecordArt(
+        size: size,
+        seed: widget.seed,
+        elevated: widget.elevated,
+      );
+    }
 
     Widget wrapCoverCard(Widget imageChild) => Container(
       width: size,

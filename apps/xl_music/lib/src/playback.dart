@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -13,9 +14,10 @@ import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'accounts/models.dart' show MusicPlatform;
+import 'audio_fallback.dart';
 import 'cloud_track_reference.dart';
+import 'desktop_platform.dart';
 import 'diagnostic_log.dart';
-import 'mac_audio_fallback.dart';
 import 'unified_music.dart';
 
 part 'playback_engine.dart';
@@ -36,6 +38,18 @@ enum PlaybackEndReason {
 }
 
 typedef PlaybackEnd = ({LibraryTrack track, PlaybackEndReason reason});
+
+/// Undo belongs to one immutable snapshot and expires on a different selection,
+/// account revocation, intervening queue edit or playback-mode change.
+final class UpcomingEdit {
+  UpcomingEdit._(this._undo);
+  Future<bool> Function()? _undo;
+  Future<bool> undo() async {
+    final restore = _undo;
+    _undo = null;
+    return restore == null ? false : restore();
+  }
+}
 
 /// Owns only the untouched tail of one append. Undo never starts playback.
 final class QueueAppend {
@@ -150,6 +164,44 @@ abstract class Deck extends ChangeNotifier {
   }
 
   Future<void> open(List<LibraryTrack> items, int start);
+
+  // A mix belongs to queue occurrences, not to file paths. A later manual
+  // insert of the same track must not inherit the recommendation.
+  final _mixScenes = Expando<Map<int, String>>();
+  final _chosen = Expando<int>();
+  final _pinned = Expando<List<int>>();
+  List<int> get pendingPositions => _pinned[tracks] ?? const [];
+  String? get recommendationScene => _mixScenes[tracks]?[index];
+  bool get automaticSelection =>
+      _chosen[tracks] == -1 ||
+      recommendationScene != null && _chosen[tracks] != index;
+
+  /// The user chose a collection or the app resumed a queue. The first
+  /// track is no more an explicit song choice than the ones that follow it.
+  Future<void> openQueue(
+    List<LibraryTrack> items,
+    int start, {
+    PlayMode? mode,
+  }) async {
+    if (start < 0 || start >= items.length) return;
+    if (mode != null) await setMode(mode);
+    final queue = List<LibraryTrack>.unmodifiable(items);
+    _chosen[queue] = -1;
+    await open(queue, start);
+  }
+
+  Future<void> openRecommendations(
+    List<LibraryTrack> items,
+    int start, {
+    String scene = '',
+    bool pickedTrack = false,
+  }) {
+    final mix = List<LibraryTrack>.unmodifiable(items);
+    _mixScenes[mix] = {for (var i = 0; i < mix.length; i++) i: scene};
+    if (pickedTrack) _chosen[mix] = start;
+    return open(mix, start);
+  }
+
   Future<void> toggle();
   Future<void> jump(int index);
   Future<void> seek(Duration value);
@@ -165,11 +217,96 @@ abstract class Deck extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> playNext(LibraryTrack track) async {
-    final queue = tracks.toList();
-    queue.insert(queue.isEmpty ? 0 : index + 1, track);
-    tracks = List.unmodifiable(queue);
+  Future<void> queueLocalMix(
+    LibraryTrack anchor,
+    List<LibraryTrack> items,
+  ) async {
+    if (!identical(current, anchor)) throw StateError('当前歌曲已切换');
+    final paths = items.map((t) => t.path).toSet();
+    final old = _mixScenes[tracks];
+    final keep = [
+      for (int i = index + 1; i < tracks.length; i++)
+        if (!paths.contains(tracks[i].path)) i,
+    ];
+    tracks = List.unmodifiable([
+      ...tracks.take(index + 1),
+      ...items,
+      for (final i in keep) tracks[i],
+    ]);
+    _mixScenes[tracks] = {
+      for (var i = 0; i <= index; i++) i: ?old?[i],
+      for (var i = 0; i < items.length; i++) index + 1 + i: '',
+      for (final (i, from) in keep.indexed)
+        index + 1 + items.length + i: ?old?[from],
+    };
     notifyListeners();
+  }
+
+  Future<void> playNext(LibraryTrack track) async {
+    final old = _mixScenes[tracks];
+    final pending = pendingPositions;
+    final queue = tracks.toList();
+    final at = queue.isEmpty ? 0 : (pending.lastOrNull ?? index) + 1;
+    queue.insert(at, track);
+    tracks = List.unmodifiable(queue);
+    if (at > 0) _pinned[tracks] = [...pending, at];
+    if (old != null) {
+      _mixScenes[tracks] = {
+        for (final entry in old.entries)
+          (entry.key >= at ? entry.key + 1 : entry.key): entry.value,
+      };
+    }
+    notifyListeners();
+  }
+
+  /// Keep specific, already queued occurrences or supply a fresh collection.
+  /// The current decoder and all explicit play-next requests are untouched.
+  Future<UpcomingEdit?> reviseUpcoming({
+    required List<LibraryTrack> snapshot,
+    required int anchor,
+    List<int> keep = const [],
+    List<LibraryTrack> add = const [],
+    required bool Function() stillValid,
+  }) async {
+    if (_ends.isClosed ||
+        current == null ||
+        !identical(snapshot, tracks) ||
+        index != anchor ||
+        !stillValid()) {
+      return null;
+    }
+    final before = mode;
+    final automatic = automaticSelection;
+    final pinned = pendingPositions.where((i) => i > anchor).toList();
+    final order = [for (var i = 0; i <= anchor; i++) i, ...pinned, ...keep];
+    if (order.toSet().length != order.length ||
+        order.any((i) => i < 0 || i >= snapshot.length)) {
+      return null;
+    }
+    final changed = tracks = List.unmodifiable([
+      for (final i in order) snapshot[i],
+      ...add,
+    ]);
+    _pinned[changed] = [for (var i = 1; i <= pinned.length; i++) anchor + i];
+    _mixScenes[changed] = {
+      for (final (i, old) in order.indexed) i: ?_mixScenes[snapshot]?[old],
+    };
+    _chosen[changed] = automatic ? -1 : anchor;
+    mode = before == PlayMode.repeatOne ? before : PlayMode.sequential;
+    final after = mode;
+    notifyListeners();
+    return UpcomingEdit._(() async {
+      if (_ends.isClosed ||
+          !identical(tracks, changed) ||
+          index != anchor ||
+          mode != after) {
+        return false;
+      }
+      tracks = snapshot;
+      mode = before;
+      notifyListeners();
+      return true;
+    });
   }
 
   /// Extend a running queue without replacing it or consuming "play next".
@@ -178,6 +315,7 @@ abstract class Deck extends ChangeNotifier {
     List<LibraryTrack> items, {
     bool Function()? stillValid,
     int limit = 1000,
+    String? recommendationScene,
   }) async {
     if (_ends.isClosed ||
         current == null ||
@@ -190,16 +328,27 @@ abstract class Deck extends ChangeNotifier {
       items.take(limit - tracks.length),
     );
     final start = tracks.length;
+    final existing = _mixScenes[tracks];
+    final pending = pendingPositions;
     final updated = tracks = List<LibraryTrack>.unmodifiable([
       ...tracks,
       ...added,
     ]);
+    _mixScenes[updated] = {
+      ...?existing,
+      if (recommendationScene != null)
+        for (var i = start; i < tracks.length; i++) i: recommendationScene,
+    };
+    _pinned[updated] = pending;
     notifyListeners();
     return QueueAppend._(added, () async {
       if (_ends.isClosed || !identical(tracks, updated)) return 0;
       final keep = max(start, index + 1);
       if (keep >= tracks.length) return 0;
       tracks = List.unmodifiable(updated.take(keep));
+      _mixScenes[tracks] = {
+        for (var i = 0; i < keep; i++) i: ?_mixScenes[updated]?[i],
+      };
       notifyListeners();
       return updated.length - keep;
     }, () => identical(tracks, updated) && index + 1 < tracks.length);
@@ -280,17 +429,22 @@ class NativeDeck extends PlaybackDeck {
 
   Player get player => (_output as _MpvOutput).player;
   AudioSession? _session;
-  _MediaSession? _mediaSession;
+  SystemMediaSession? _mediaSession;
+  SystemMediaSession? get mediaSession => _mediaSession;
 
   static Future<NativeDeck> create({
     bool systemSession = true,
     Directory? root,
+    DesktopAudioFallback Function()? audioFallback,
   }) async {
     MediaKit.ensureInitialized();
-    final output = await _MpvOutput.create();
-    final deck = NativeDeck._(output, root: Platform.isMacOS ? root : null);
+    final output = await _MpvOutput.create(audioFallback: audioFallback);
+    final deck = NativeDeck._(output, root: hasMusicWorkspace ? root : null);
     try {
       await deck.restorePlaybackState();
+      if (systemSession && Platform.isWindows) {
+        deck._mediaSession = SystemMediaSession(deck).._attachWindows();
+      }
       if (systemSession &&
           (Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
         await deck._configureSystemSession();
@@ -334,10 +488,11 @@ class NativeDeck extends PlaybackDeck {
       );
     }
     await AudioService.init(
-      builder: () => _mediaSession = _MediaSession(this),
+      builder: () => _mediaSession = SystemMediaSession(this),
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'com.xinglanzhenke.xlmusic.playback',
         androidNotificationChannelName: '音乐播放',
+        androidNotificationIcon: 'drawable/ic_music',
       ),
     );
     _mediaSession?._publish();
@@ -346,8 +501,16 @@ class NativeDeck extends PlaybackDeck {
   @override
   Future<void> activateOutput() async {
     if (await _session?.setActive(true) == false) {
+      // audio_session caches the Android request object even on rejection.
+      // Discard it so retrying actually asks the OS for focus.
+      await deactivateOutput();
       throw StateError('暂时无法获取音频焦点');
     }
+  }
+
+  @override
+  Future<void> deactivateOutput() async {
+    if (Platform.isAndroid) await _session?.setActive(false);
   }
 
   @override
@@ -360,14 +523,191 @@ class NativeDeck extends PlaybackDeck {
 
 /// Publishes transport controls and position anchors on state changes. The
 /// system advances the position between anchors while the deck is playing.
-class _MediaSession extends BaseAudioHandler {
-  _MediaSession(this.deck) {
+class SystemMediaSession extends BaseAudioHandler {
+  SystemMediaSession(this.deck) {
     deck.addListener(_publish);
   }
 
   final PlaybackDeck deck;
+  bool? _liked;
+  bool _english = false;
+  VoidCallback? _favorite;
+  VoidCallback? _unlock;
+
+  /// Keep session actions synchronized even when the app is in the background.
+  /// System clients provide an action name only, never a track ID or path.
+  void setMobileActions({
+    bool? liked,
+    bool english = false,
+    VoidCallback? favorite,
+    VoidCallback? unlock,
+  }) {
+    final refresh = _liked != liked ||
+        _english != english ||
+        (_favorite == null) != (favorite == null) ||
+        (_unlock == null) != (unlock == null);
+    _liked = liked;
+    _english = english;
+    _favorite = favorite;
+    _unlock = unlock;
+    if (refresh) _publish();
+  }
+
+  @override
+  Future<Object?> customAction(String name, [Map<String, dynamic>? extras]) async {
+    if (deck.current == null) return null;
+    switch (name) {
+      case 'xl.favorite':
+        _favorite?.call();
+      case 'xl.unlock':
+        _unlock?.call();
+      default:
+        return super.customAction(name, extras);
+    }
+    return null;
+  }
+  static const _windows = MethodChannel(
+    'com.xinglanzhenke.xlmusic/windows-media',
+  );
+  bool _windowsActive = false;
+
+  void _attachWindows() {
+    _windowsActive = true;
+    _windows.setMethodCallHandler((call) async {
+      if (!_windowsActive || call.method != 'event') return;
+      switch (call.arguments) {
+        case 'sleep':
+          await deck.suspendPlayback(sleeping: true);
+        case 'wake':
+          await deck.wakePlayback();
+        case 'play':
+          await play();
+        case 'pause':
+        case 'stop':
+          await pause();
+        case 'next':
+          await skipToNext();
+        case 'previous':
+          await skipToPrevious();
+        case int milliseconds
+            when milliseconds >= 0 &&
+                milliseconds <= deck.duration.inMilliseconds:
+          await seek(Duration(milliseconds: milliseconds));
+      }
+    });
+    _publish();
+  }
+
+  void _publishWindows(LibraryTrack? track) {
+    if (!_windowsActive) return;
+    unawaited(
+      _windows
+          .invokeMethod<void>('update', <String, Object?>{
+            'playing': deck.playing,
+            'position': deck.position.value.inMilliseconds,
+            'duration': deck.duration.inMilliseconds,
+            if (track != null) ...{
+              'title': track.title,
+              'artist': track.artist,
+              'album': track.album,
+              'artUri': _cover?.uri.toString(),
+            },
+          })
+          .onError<Object>((error, _) {
+            debugPrint(
+              'Windows media controls unavailable: ${error.runtimeType}',
+            );
+          }),
+    );
+  }
+
+  Future<Uint8List?> Function(LibraryTrack)? _loader;
+  LibraryTrack? _coverTrack;
+  String? _publishedPath;
+  int _itemNumber = 0;
+  File? _cover;
+  Uint8List? _thumbnail;
+  int _revision = 0;
+
+  Uint8List? get thumbnail =>
+      identical(deck.current, _coverTrack) ? _thumbnail : null;
+
+  void setCoverLoader(Future<Uint8List?> Function(LibraryTrack)? loader) {
+    _loader = loader;
+    _resetCover();
+    _publish();
+  }
+
+  void _resetCover() {
+    _revision++;
+    _coverTrack = null;
+    _thumbnail = null;
+    final previous = _cover;
+    _cover = null;
+    if (previous != null) unawaited(_removeCover(previous.parent));
+  }
+
+  static Future<void> _removeCover(Directory directory) async {
+    try {
+      await directory.delete(recursive: true);
+    } on FileSystemException {
+      // The system may have purged this temporary directory.
+    }
+  }
+
+  Future<void> _loadCover(LibraryTrack track, int revision) async {
+    Directory? staging;
+    try {
+      final bytes = await _loader!(track);
+      if (bytes == null || revision != _revision) return;
+      // Only publish a bounded first frame, never a remote URL or an audio path.
+      final codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: 320,
+        targetHeight: 320,
+        allowUpscaling: false,
+      );
+      final ByteData? data;
+      try {
+        final frame = await codec.getNextFrame();
+        try {
+          data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+        } finally {
+          frame.image.dispose();
+        }
+      } finally {
+        codec.dispose();
+      }
+      if (data == null || revision != _revision) return;
+      final png = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
+      staging = await Directory.systemTemp.createTemp('xl-now-playing-');
+      final file = await File(p.join(staging.path, 'cover.png'))
+          .writeAsBytes(png);
+      if (revision != _revision || !identical(deck.current, track)) return;
+      _cover = file;
+      staging = null;
+      _thumbnail = png;
+      _publish();
+    } catch (error) {
+      debugPrint('Now Playing artwork unavailable: ${error.runtimeType}');
+    } finally {
+      if (staging != null) await _removeCover(staging);
+    }
+  }
 
   void detach() {
+    _loader = null;
+    _favorite = null;
+    _unlock = null;
+    _resetCover();
+    if (_windowsActive) {
+      _publishWindows(null);
+      _windowsActive = false;
+      _windows.setMethodCallHandler(null);
+    }
     deck.removeListener(_publish);
     mediaItem.add(null);
     playbackState.add(PlaybackState());
@@ -375,20 +715,35 @@ class _MediaSession extends BaseAudioHandler {
 
   void _publish() {
     final track = deck.current;
+    if (_publishedPath != track?.path) {
+      _publishedPath = track?.path;
+      _itemNumber++;
+    }
+    if (!identical(track, _coverTrack)) {
+      _resetCover();
+      _coverTrack = track;
+      if (track != null && _loader != null) {
+        unawaited(_loadCover(track, _revision));
+      }
+    }
+    _publishWindows(track);
     if (track == null) {
       mediaItem.add(null);
       playbackState.add(PlaybackState());
       return;
     }
     final item = MediaItem(
-      id: track.path,
+      // Connected media clients receive metadata, never private file paths.
+      id: 'xl-now-playing-$_itemNumber',
+      artUri: _cover?.uri,
       title: track.title,
       artist: track.artist,
       album: track.album,
       duration: deck.duration,
     );
     final previous = mediaItem.value;
-    if (previous?.id != item.id ||
+    if (previous?.artUri != item.artUri ||
+        previous?.id != item.id ||
         previous?.duration != item.duration ||
         previous?.title != item.title ||
         previous?.artist != item.artist ||
@@ -401,7 +756,22 @@ class _MediaSession extends BaseAudioHandler {
           MediaControl.skipToPrevious,
           deck.playing ? MediaControl.pause : MediaControl.play,
           MediaControl.skipToNext,
+          if (_favorite != null)
+            MediaControl.custom(
+              androidIcon: _liked == true ? 'drawable/ic_liked' : 'drawable/ic_like',
+              label: _liked == true
+                  ? (_english ? 'Remove from favorites' : '取消喜欢')
+                  : (_english ? 'Add to favorites' : '喜欢'),
+              name: 'xl.favorite',
+            ),
+          if (_unlock != null)
+            MediaControl.custom(
+              androidIcon: 'drawable/ic_unlock',
+              label: _english ? 'Unlock floating lyrics' : '解锁悬浮歌词',
+              name: 'xl.unlock',
+            ),
         ],
+        androidCompactActionIndices: const [0, 1, 2],
         systemActions: const {MediaAction.seek},
         processingState: AudioProcessingState.ready,
         playing: deck.playing,
@@ -428,7 +798,11 @@ class _MediaSession extends BaseAudioHandler {
   @override
   Future<void> stop() async {
     await pause();
-    await super.stop();
+    await deck._enqueue(() async {
+      if (deck.playing) return;
+      await deck._releaseOutput();
+      await super.stop();
+    });
   }
 
   @override

@@ -83,6 +83,7 @@ class Transport extends StatefulWidget {
     this.deck, {
     required this.onQueue,
     this.onLyrics,
+    this.onSegue,
     this.queueActive = false,
     this.isFavorite,
     this.onToggleFavorite,
@@ -92,6 +93,7 @@ class Transport extends StatefulWidget {
   final Deck deck;
   final VoidCallback onQueue;
   final VoidCallback? onLyrics;
+  final VoidCallback? onSegue;
   final bool queueActive;
   final bool? isFavorite;
   final VoidCallback? onToggleFavorite;
@@ -229,6 +231,12 @@ class _TransportState extends State<Transport> {
                 favorite: widget.isFavorite == true,
                 onPressed: widget.onToggleFavorite!,
               ),
+              if (width >= 800 && widget.onSegue != null)
+                IconButton(
+                  tooltip: tr(context, '接着当前歌曲选歌', 'Continue from now playing'),
+                  icon: const Icon(Icons.graphic_eq_rounded, size: 18),
+                  onPressed: widget.onSegue,
+                ),
             ],
           )
         : tappedMeta;
@@ -1265,13 +1273,25 @@ class _RightControlsState extends State<_RightControls> {
                   ),
                   if (count > 0) ...[
                     const SizedBox(width: 5),
-                    Text(
-                      '$count',
-                      style: TextStyle(
-                        fontSize: widget.compact ? 12 : 13,
-                        fontWeight: FontWeight.w600,
-                        color: widget.queueActive ? widget.accentInk : p.muted,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    // Reserve two digits so that a count change or a system
+                    // font fallback cannot move the queue icon mid-playback.
+                    SizedBox(
+                      width:
+                          (widget.compact ? 8.5 : 9) *
+                          count.toString().length.clamp(2, 6).toDouble(),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '$count',
+                          style: TextStyle(
+                            fontSize: widget.compact ? 12 : 13,
+                            fontWeight: FontWeight.w600,
+                            color: widget.queueActive
+                                ? widget.accentInk
+                                : p.muted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
                       ),
                     ),
                   ],

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LaunchTheme" parent="XlLaunchBase">
+        <item name="android:windowSplashScreenBackground">@color/music_canvas</item>
+    </style>
+</resources>

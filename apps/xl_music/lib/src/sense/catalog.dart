@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:xl_core_bridge/xl_core_bridge.dart' show LibraryTrack;
 
 import '../accounts.dart';
 import '../cloud_library.dart';
@@ -24,7 +25,28 @@ final _metadataIndex = Expando<List<String>>();
 
 /// Always bind candidate data to the authenticated account that supplied it.
 class SenseCatalog {
-  SenseCatalog(this.store, this.cloud, this.player, this.labels);
+  // These are the same weak, immutable keys used by snapshot and songFor.
+  // Never cache account data, current favorites, or editable classification.
+  static int prepareLocalSlice(List<LibraryTrack> tracks, int cursor) {
+    final budget = Stopwatch()..start();
+    while (cursor < tracks.length) {
+      final track = tracks[cursor++];
+      if (senseTrackId(track) != null) {
+        _metadataIndex[track] ??= senseMetadataTags(track.title, track.album);
+      }
+      if (budget.elapsedMicroseconds >= 850) break;
+    }
+    return cursor;
+  }
+
+  SenseCatalog(
+    this.store,
+    this.cloud,
+    this.player,
+    this.labels, {
+    this.trackOnly = const {},
+  });
+  final Set<String> trackOnly;
   final CollectionStore store;
   final CloudLibrary cloud;
   final CloudPlayback player;
@@ -34,8 +56,13 @@ class SenseCatalog {
   final playlists = <String>{};
   final recent = <String>{};
   final discovered = <String>{};
+  // A cloud row can also come from a loaded playlist, the queue or search.
+  // Only a matching account-scoped ID on the daily page proves membership.
+  final dailyIds = <String>{};
   int failures = 0, sampledPages = 0, sampledItems = 0;
+  int dailySources = 0, dailyFailures = 0, dailyTracks = 0;
   List<String> searchTerms = const [], searchedPlatforms = const [];
+  int failedSearchTerms = 0;
   int returned = 0;
 
   Set<CloudSource> get sources => {
@@ -58,6 +85,7 @@ class SenseCatalog {
   void snapshot({
     bool includeHistory = true,
     bool includePlatforms = true,
+    bool includeDaily = true,
     bool portrait = false,
   }) {
     final localIds = <String, String>{};
@@ -83,16 +111,20 @@ class SenseCatalog {
     for (final s in sources) {
       if (!includePlatforms) break;
       if (!portrait) {
-        for (final item in cloud.matchingTracks(s, '')) {
+        for (final item in cloud.matchingTracks(
+          s,
+          '',
+          includeDaily: includeDaily,
+        )) {
           _add(s, item);
         }
       }
       for (final item in cloud.page(CloudSection.favorites, s).items) {
         if (_add(s, item) case final id?) favorites.add(id);
       }
-      if (portrait) continue;
+      if (portrait || !includeDaily) continue;
       for (final item in cloud.page(CloudSection.daily, s).items) {
-        _add(s, item);
+        if (_add(s, item) case final id?) dailyIds.add(id);
       }
     }
     if (includeHistory && store.historyEnabled) {
@@ -104,7 +136,7 @@ class SenseCatalog {
         rows.putIfAbsent(id, () => row);
       }
     }
-    if (portrait) return;
+    if (portrait || !includePlatforms) return;
     for (final track in player.deck.tracks.whereType<TransientTrack>()) {
       final row = track.musicRow;
       final id = senseTrackId(track);
@@ -135,23 +167,44 @@ class SenseCatalog {
     return id;
   }
 
+  // Keep remote candidates inside this selection. Do not turn a background
+  // discovery into a loaded playlist, a favorite or a playback observation.
+  String? addDiscovery(
+    CloudSource source,
+    AccountItem item, {
+    required bool matched,
+  }) {
+    if (!canRecommend(CloudMusicRow(source, item))) return null;
+    final id = _add(source, item);
+    // Only boost verified artist or tag matches. An unfamiliar song from a
+    // platform playlist can compete, but its source is not a taste signal.
+    if (id != null && matched) discovered.add(id);
+    return id;
+  }
+
   Future<CloudPage> _page(
     AccountOperation op,
     CloudSection section,
     CloudSource source, {
     String? playlistId,
     bool all = false,
+    bool force = false,
   }) async {
     final cached = cloud.page(section, source, playlistId: playlistId);
     await op
         .wait(
           all
-              ? cloud.loadAll(section, source, playlistId: playlistId)
+              ? cloud.loadAll(
+                  section,
+                  source,
+                  playlistId: playlistId,
+                  refresh: force,
+                )
               : cloud.load(
                   section,
                   source,
                   playlistId: playlistId,
-                  refresh: cached.error != null,
+                  refresh: force || cached.error != null,
                 ),
         )
         .timeout(Duration(seconds: all ? 120 : 5));
@@ -167,22 +220,62 @@ class SenseCatalog {
   }
 
   // Use a platform's own daily feed, never submit listening history as search terms.
-  Future<void> loadDailySources(AccountOperation op) async {
+  Future<void> loadDailySources(
+    AccountOperation op, {
+    bool force = false,
+  }) async {
+    final before = owners;
+    final feeds = cloud.sources(CloudSection.daily).toSet();
+    final likes = cloud.sources(CloudSection.favorites).toSet();
     await Future.wait(
-      sources.map((source) async {
-        final account = owners[source];
-        for (final section in [CloudSection.favorites, CloudSection.daily]) {
-          op.check();
-          if (account == null || account != player.historyAccount(source)) {
-            return;
+      before.keys.map((source) async {
+        bool current() => before[source] == player.historyAccount(source);
+        op.check();
+        if (feeds.contains(source) && current()) {
+          dailySources++;
+          try {
+            // Daily feeds normally fit in one page. Avoid the five-second
+            // playlist preview timeout and bound an endless plugin cursor.
+            final cached = cloud.page(CloudSection.daily, source);
+            final elapsed = Stopwatch()..start();
+            for (var i = 0; i < 5; i++) {
+              final left = const Duration(seconds: 25) - elapsed.elapsed;
+              if (left <= Duration.zero) throw TimeoutException('daily');
+              await op
+                  .wait(
+                    cloud.load(
+                      CloudSection.daily,
+                      source,
+                      refresh: i == 0 && (force || cached.error != null),
+                      more: i > 0,
+                    ),
+                  )
+                  .timeout(left);
+              op.check();
+              if (!current()) return;
+              final page = cloud.page(CloudSection.daily, source);
+              if (page.error != null || !page.loaded) {
+                dailyFailures++;
+                failures++;
+                break;
+              }
+              if (!page.hasMore || page.items.length >= 200) break;
+            }
+            dailyTracks += cloud.page(CloudSection.daily, source).items.length;
+          } catch (_) {
+            op.check();
+            dailyFailures++;
+            failures++;
           }
-          if (!cloud.sources(section).contains(source)) continue;
+        }
+        if (likes.contains(source) && current()) {
           try {
             await _page(
               op,
-              section,
+              CloudSection.favorites,
               source,
-              all: section == CloudSection.favorites,
+              all: true,
+              force: force,
             );
           } catch (_) {
             op.check();
@@ -259,8 +352,9 @@ class SenseCatalog {
     bool Function(String term, AccountItem item) matches,
     bool Function() valid,
     void Function(String platform, String term, int matched, int total)
-    progress,
-  ) async {
+    progress, {
+    Duration? timeLimit,
+  }) async {
     final before = owners;
     final platforms = cloud.catalog.searchSources
         .where(
@@ -278,11 +372,14 @@ class SenseCatalog {
     }
 
     check();
-    searchTerms = [...searchTerms, ...terms];
-    searchedPlatforms = names;
+    final attempted = searchTerms.toSet();
+    final contacted = searchedPlatforms.toSet();
+    final queried = <String>{};
+    final responded = <String>{};
 
     var remaining = terms.toList();
     var matched = 0;
+    final elapsed = Stopwatch()..start();
     for (
       var pass = 0;
       pass < platforms.length && remaining.isNotEmpty;
@@ -297,7 +394,13 @@ class SenseCatalog {
                 continue;
               }
               check();
-
+              final left = timeLimit == null
+                  ? null
+                  : timeLimit - elapsed.elapsed;
+              if (left != null && left <= Duration.zero) return;
+              attempted.add(term);
+              contacted.add(names[index]);
+              queried.add(term);
               progress(names[index], term, matched, terms.length);
               final task = AccountOperation();
               final detach = op.onCancel(task.cancel);
@@ -311,11 +414,19 @@ class SenseCatalog {
                       query: term,
                       cancellation: task,
                     )
-                    .timeout(const Duration(seconds: 5));
+                    .timeout(
+                      left != null && left < const Duration(seconds: 5)
+                          ? left
+                          : const Duration(seconds: 5),
+                    );
                 check();
+                responded.add(term);
                 returned += page.items.length;
                 for (final item in page.items) {
-                  if (!matches(term, item)) continue;
+                  if (!matches(term, item) ||
+                      !canRecommend(CloudMusicRow(source, item))) {
+                    continue;
+                  }
                   final id = _add(source, item);
                   if (id == null) continue;
                   discovered.add(id);
@@ -338,6 +449,9 @@ class SenseCatalog {
       check();
       remaining.removeWhere(found.contains);
     }
+    searchTerms = attempted.toList();
+    searchedPlatforms = contacted.toList();
+    failedSearchTerms = queried.length - responded.length;
   }
 
   // Only the current approved request can continue with the same sources and terms.
@@ -464,9 +578,9 @@ class SenseCatalog {
     for (final entry in rows.entries)
       if ((entry.value is LocalMusicRow || key(entry.value) == entry.key) &&
           (!forRecommendation || canRecommend(entry.value)))
-        _song(entry.key, entry.value, verifiedOnly),
+        songFor(entry.key, entry.value, verifiedOnly: verifiedOnly),
   ];
-  SenseSong _song(String id, MusicRow row, bool verifiedOnly) {
+  SenseSong songFor(String id, MusicRow row, {bool verifiedOnly = false}) {
     final (album, duration, custom) = switch (row) {
       LocalMusicRow(:final track) => (
         track.album,
@@ -495,6 +609,7 @@ class SenseCatalog {
               album,
             ),
       favorite: favorites.contains(id),
+      trackOnly: trackOnly.contains(id),
       recent: recent.contains(id),
       inPlaylist: playlists.contains(id),
       discovery: discovered.contains(id),

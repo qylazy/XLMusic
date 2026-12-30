@@ -10,6 +10,7 @@ import 'app_language.dart';
 import 'accounts.dart' hide AccountPage;
 import 'cloud_playback.dart';
 import 'design.dart';
+import 'lyric_source_names.dart';
 import 'lyrics_controller.dart';
 import 'motion.dart';
 import 'playback.dart';
@@ -95,9 +96,9 @@ class _PluginHubState extends State<PluginHub> {
                 _HubSection.lyrics => _LyricsPluginsSection(
                   controller: widget.lyrics,
                 ),
-                _HubSection.accounts => _AccountsPluginSection(
+                _HubSection.accounts => AccountPage(
                   controller: widget.accounts,
-                  compact: compact,
+                  directory: true,
                   onOpenFavorites: widget.onOpenFavorites,
                   onOpenPlaylists: widget.onOpenPlaylists,
                   cloudPlayback: widget.cloudPlayback,
@@ -665,7 +666,7 @@ class _HubLyricSourceCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      source.label,
+                      source.labelFor(context),
                       style: TextStyle(
                         fontSize: compact ? 14 : 15,
                         fontWeight: FontWeight.w700,
@@ -725,8 +726,8 @@ class _HubLyricSourceCard extends StatelessWidget {
                     Tooltip(
                       message: tr(
                         context,
-                        '卸载「${source.label}」',
-                        'Uninstall “${source.label}”',
+                        '卸载「${source.labelFor(context)}」',
+                        'Uninstall “${source.labelFor(context)}”',
                       ),
                       child: IconButton(
                         visualDensity: VisualDensity.compact,
@@ -811,8 +812,8 @@ Future<bool?> _showInstallLyricSourcesDialog(
           targets.length == 1
               ? tr(
                   context,
-                  '安装「${targets.single.label}」歌词源？',
-                  'Install “${targets.single.label}” as a lyrics source?',
+                  '安装「${targets.single.labelFor(context)}」歌词源？',
+                  'Install “${targets.single.labelFor(context)}” as a lyrics source?',
                 )
               : isAll
               ? tr(
@@ -904,7 +905,7 @@ Future<bool?> _showInstallLyricSourcesDialog(
                       children: [
                         if (targets.length > 1) ...[
                           Text(
-                            source.label,
+                            source.labelFor(context),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w700,
@@ -966,13 +967,17 @@ Future<bool?> _showUninstallLyricSourceDialog(
           vertical: tight ? 12 : 24,
         ),
         title: Text(
-          tr(context, '卸载「${source.label}」？', 'Uninstall “${source.label}”?'),
+          tr(
+            context,
+            '卸载「${source.labelFor(context)}」？',
+            'Uninstall “${source.labelFor(context)}”?',
+          ),
         ),
         content: Text(
           tr(
             context,
-            '卸载后将不再连接「${source.label}」查询歌词，之后随时可以重新安装。',
-            'XLMusic will stop requesting lyrics from “${source.label}”. You can reinstall it later.',
+            '卸载后将不再连接「${source.labelFor(context)}」查询歌词，之后随时可以重新安装。',
+            'XLMusic will stop requesting lyrics from “${source.labelFor(context)}”. You can reinstall it later.',
           ),
         ),
         actions: [
@@ -1013,8 +1018,8 @@ Future<void> _showLyricPermissionDetails(
         title: Text(
           tr(
             context,
-            '${source.label} · 权限详情',
-            '${source.label} · Permissions',
+            '${source.labelFor(context)} · 权限详情',
+            '${source.labelFor(context)} · Permissions',
           ),
           style: TextStyle(fontSize: tight ? 16 : 18),
         ),
@@ -1094,71 +1099,6 @@ Future<void> _showLyricPermissionDetails(
       );
     },
   );
-}
-
-// =============================================================================
-// Tab 3: Official Platform Accounts (embeds AccountPage)
-// =============================================================================
-
-class _AccountsPluginSection extends StatelessWidget {
-  const _AccountsPluginSection({
-    required this.controller,
-    required this.compact,
-    this.onOpenFavorites,
-    this.onOpenPlaylists,
-    this.cloudPlayback,
-    this.onOpenPlaylistDetail,
-  });
-
-  final AccountController controller;
-  final bool compact;
-  final VoidCallback? onOpenFavorites;
-  final VoidCallback? onOpenPlaylists;
-  final CloudPlayback? cloudPlayback;
-  final ValueChanged<AccountItem>? onOpenPlaylistDetail;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.palette;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _OriginBadge(
-              detail: tr(
-                context,
-                '平台授权与原生隔离窗口',
-                'Sign-in and isolated browser',
-              ),
-              compact: compact,
-            ),
-            Text(
-              tr(
-                context,
-                '支持应用内扫码登录，点播权限由各平台提供。',
-                'Scan a QR code to sign in. Playback depends on your account.',
-              ),
-              style: TextStyle(fontSize: 11.5, color: p.muted),
-            ),
-          ],
-        ),
-        SizedBox(height: compact ? 8 : 10),
-        Expanded(
-          child: AccountPage(
-            controller: controller,
-            onOpenFavorites: onOpenFavorites,
-            onOpenPlaylists: onOpenPlaylists,
-            cloudPlayback: cloudPlayback,
-            onOpenPlaylistDetail: onOpenPlaylistDetail,
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 // =============================================================================

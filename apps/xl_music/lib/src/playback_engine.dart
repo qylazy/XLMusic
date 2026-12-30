@@ -19,8 +19,10 @@ abstract interface class PlaybackOutput {
 }
 
 class _QueueEntry {
-  _QueueEntry(this.track);
+  _QueueEntry(this.track, {this.recommendationScene, this.automatic = true});
   final LibraryTrack track;
+  final String? recommendationScene;
+  bool automatic;
   int index = -1;
   Object? appendBatch;
 }
@@ -112,6 +114,7 @@ class PlaybackDeck extends Deck {
   var _sleeping = false;
   var _clockHeld = false;
   var _atEnd = false;
+  var _outputActive = false;
   var _disposed = false;
   final _requestedTransientOwners = Set<Object>.identity();
   LibraryTrack? _requestedFirstTrack;
@@ -137,7 +140,11 @@ class PlaybackDeck extends Deck {
   void _endListen(PlaybackEndReason reason) {
     final track = _listening;
     _listening = null;
-    if (track != null) reportEnd(track, reason);
+    if (track != null) {
+      reportEnd(track, reason);
+      // A repeat or shuffle wrap is no longer the user's initial selection.
+      _selected?.automatic = true;
+    }
   }
 
   @override
@@ -145,6 +152,23 @@ class PlaybackDeck extends Deck {
 
   @protected
   Future<void> activateOutput() async {}
+
+  @protected
+  Future<void> deactivateOutput() async {}
+
+  Future<void> _releaseOutput() async {
+    if (!_outputActive) return;
+    _outputActive = false;
+    try {
+      await deactivateOutput();
+    } catch (error, stack) {
+      diagnosticLog.record(
+        DiagnosticEvent.playbackOutputFailed,
+        error: error,
+        stack: stack,
+      );
+    }
+  }
 
   @override
   set smartTransition(bool enabled) {
@@ -258,7 +282,16 @@ class PlaybackDeck extends Deck {
 
   Duration get _trackDuration =>
       Duration(milliseconds: max(0, current?.durationMs ?? 0));
-  _QueueEntry? get _selected => _entries.isEmpty ? null : _entries[index];
+  _QueueEntry? get _selected =>
+      index >= 0 && index < _entries.length ? _entries[index] : null;
+
+  @override
+  String? get recommendationScene => _selected?.recommendationScene;
+  @override
+  bool get automaticSelection => _selected?.automatic ?? false;
+
+  @override
+  List<int> get pendingPositions => [for (final e in _next) e.index];
 
   void _refreshTracks() {
     _queueChanged = true;
@@ -273,10 +306,18 @@ class PlaybackDeck extends Deck {
   Future<void> _enqueue(Future<void> Function() operation) {
     final result = _tail.then((_) async {
       if (_disposed) return;
-      await operation();
-      final mix = _transition;
-      if (!_disposed && mix != null && !_transitionIsCurrent(mix)) {
-        await _abandonTransition(mix);
+      try {
+        await operation();
+        final mix = _transition;
+        if (!_disposed && mix != null && !_transitionIsCurrent(mix)) {
+          await _abandonTransition(mix);
+        }
+      } finally {
+        // Keep focus during a pause and across track changes. Release it only
+        // after the queued operation has settled with nothing left to play.
+        if (_outputActive && !playing && (_loaded == null || _atEnd)) {
+          await _releaseOutput();
+        }
       }
     });
     _tail = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
@@ -314,10 +355,32 @@ class PlaybackDeck extends Deck {
   @override
   Future<void> open(List<LibraryTrack> items, int start) => _open(items, start);
 
+  @override
+  Future<void> openQueue(
+    List<LibraryTrack> items,
+    int start, {
+    PlayMode? mode,
+  }) => _open(items, start, mode: mode, pickedTrack: false);
+
+  @override
+  Future<void> openRecommendations(
+    List<LibraryTrack> items,
+    int start, {
+    String scene = '',
+    bool pickedTrack = false,
+  }) =>
+      _open(items, start, recommendationScene: scene, pickedTrack: pickedTrack);
+
   Future<void> openInMode(List<LibraryTrack> items, int start, PlayMode mode) =>
       _open(items, start, mode: mode);
 
-  Future<void> _open(List<LibraryTrack> items, int start, {PlayMode? mode}) {
+  Future<void> _open(
+    List<LibraryTrack> items,
+    int start, {
+    PlayMode? mode,
+    String? recommendationScene,
+    bool pickedTrack = true,
+  }) {
     if (start < 0 || start >= items.length) return Future<void>.value();
     _requestedFirstTrack = items[start];
     _requestedTransientOwners
@@ -325,7 +388,14 @@ class PlaybackDeck extends Deck {
       ..addAll(items.whereType<TransientTrack>().map((track) => track.owner));
     final selection = _openingSelection = _cancelSelection();
     final pause = _pause;
-    final entries = items.map(_QueueEntry.new).toList();
+    final entries = [
+      for (final (i, track) in items.indexed)
+        _QueueEntry(
+          track,
+          recommendationScene: recommendationScene,
+          automatic: i != start || !pickedTrack,
+        ),
+    ];
     return _enqueue(() async {
       if (_openingSelection == selection) _openingSelection = null;
       if (_selection != selection) return;
@@ -365,6 +435,7 @@ class PlaybackDeck extends Deck {
             ? PlaybackEndReason.replaced
             : PlaybackEndReason.skipped,
       );
+      entry.automatic = false;
       _resumeRequired = _sleeping || pause != _pause;
       if (mode == PlayMode.shuffle) _shuffle.visit(entry);
       await _loadFrom(entry, selection, pause, play: true);
@@ -393,7 +464,7 @@ class PlaybackDeck extends Deck {
         return;
       }
       _endListen(PlaybackEndReason.skipped);
-      final entry = _QueueEntry(track);
+      final entry = _QueueEntry(track, automatic: false);
       _entries.insert(_entries.isEmpty ? 0 : index + 1, entry);
       for (final queued in _entries.map((entry) => entry.track)) {
         if (queued is TransientTrack) {
@@ -742,7 +813,22 @@ class PlaybackDeck extends Deck {
     bool Function() canPlay, {
     bool fadeIn = false,
   }) async {
-    await activateOutput();
+    try {
+      await activateOutput();
+      _outputActive = true;
+    } catch (error, stack) {
+      // Losing focus is independent of the selected file. Skipping to the
+      // next entry would lose the user's position and request focus again.
+      if (!stale() && canPlay()) {
+        diagnosticLog.record(
+          DiagnosticEvent.playbackOutputFailed,
+          error: error,
+          stack: stack,
+        );
+        errors.add('暂时无法获取音频焦点，请稍后再播放');
+      }
+      return;
+    }
     bool current() => !stale() && canPlay();
     if (!current()) return;
     final fade = fadeIn && fadePlayback && volume > 0;
@@ -922,6 +1008,33 @@ class PlaybackDeck extends Deck {
   });
 
   @override
+  Future<void> queueLocalMix(
+    LibraryTrack anchor,
+    List<LibraryTrack> items,
+  ) => _enqueue(() async {
+    if (!identical(current, anchor) || _openingSelection != null || _exiting) {
+      throw StateError('当前歌曲已切换');
+    }
+    if (items.isEmpty) return;
+    final paths = items.map((t) => t.path).toSet();
+    final stale = _entries
+        .skip(index + 1)
+        .where((e) => paths.contains(e.track.path))
+        .toSet();
+    final added = [
+      for (final track in items) _QueueEntry(track, recommendationScene: ''),
+    ];
+    _entries.removeWhere(stale.contains);
+    _entries.insertAll(index + 1, added);
+    _next
+      ..removeWhere(stale.contains)
+      ..insertAll(0, added);
+    _refreshTracks();
+    _resetShuffle();
+    unawaited(_changed());
+  });
+
+  @override
   Future<void> playNext(LibraryTrack track) {
     if (track is TransientTrack) _requestedTransientOwners.add(track.owner);
     return _enqueue(() async {
@@ -929,7 +1042,7 @@ class PlaybackDeck extends Deck {
           !_requestedTransientOwners.contains(track.owner)) {
         return;
       }
-      final entry = _QueueEntry(track);
+      final entry = _QueueEntry(track, automatic: false);
       if (_entries.isEmpty) {
         _entries.add(entry);
         index = 0;
@@ -948,10 +1061,89 @@ class PlaybackDeck extends Deck {
   }
 
   @override
+  Future<UpcomingEdit?> reviseUpcoming({
+    required List<LibraryTrack> snapshot,
+    required int anchor,
+    List<int> keep = const [],
+    List<LibraryTrack> add = const [],
+    required bool Function() stillValid,
+  }) async {
+    final selection = _selection;
+    final before = mode;
+    UpcomingEdit? edit;
+    bool busy() =>
+        _disposed ||
+        _exiting ||
+        _openingSelection != null ||
+        _pendingLoad != null ||
+        _transition?.mixing == true ||
+        _atEnd ||
+        _selection != selection ||
+        index != anchor ||
+        current == null;
+    await _enqueue(() async {
+      if (busy() ||
+          mode != before ||
+          !identical(snapshot, tracks) ||
+          !stillValid()) {
+        return;
+      }
+      final pins = _next.where((entry) => entry.index > anchor).toList();
+      final used = {for (final entry in pins) entry.index};
+      for (final i in keep) {
+        if (i <= anchor || i >= _entries.length || !used.add(i)) return;
+      }
+      final original = [..._entries];
+      final ordered = [
+        ...original.take(anchor + 1),
+        ...pins,
+        for (final i in keep) original[i],
+        for (final track in add) _QueueEntry(track),
+      ];
+      _requestedTransientOwners.addAll(
+        add.whereType<TransientTrack>().map((t) => t.owner),
+      );
+      // Do not immediately reshuffle planned entries. A deliberate single
+      // track loop stays in effect until the listener changes it.
+      final after = before == PlayMode.repeatOne ? before : PlayMode.sequential;
+      void replace(List<_QueueEntry> entries, PlayMode value) {
+        _entries
+          ..clear()
+          ..addAll(entries);
+        mode = value;
+        _refreshTracks();
+        _resetShuffle();
+        unawaited(_changed());
+      }
+
+      replace(ordered, after);
+      final changed = tracks;
+      edit = UpcomingEdit._(() async {
+        var restored = false;
+        await _enqueue(() async {
+          if (busy() ||
+              !identical(tracks, changed) ||
+              mode != after ||
+              snapshot.whereType<TransientTrack>().any(
+                (t) => !_requestedTransientOwners.contains(t.owner),
+              )) {
+            return;
+          }
+          replace(original, before);
+          restored = true;
+        });
+        return restored;
+      });
+    });
+    return edit;
+  }
+
+  @override
   Future<QueueAppend?> appendTracks(
     List<LibraryTrack> items, {
     bool Function()? stillValid,
     int limit = 1000,
+    String? recommendationScene,
   }) async {
     if (_disposed ||
         _exiting ||
@@ -988,7 +1180,9 @@ class PlaybackDeck extends Deck {
       }
       final batch = Object();
       final entries = [
-        for (final track in added) _QueueEntry(track)..appendBatch = batch,
+        for (final track in added)
+          _QueueEntry(track, recommendationScene: recommendationScene)
+            ..appendBatch = batch,
       ];
       for (final track in added.whereType<TransientTrack>()) {
         _requestedTransientOwners.add(track.owner);
@@ -1045,6 +1239,7 @@ class PlaybackDeck extends Deck {
         final destination = from < index ? index : index + 1;
         final entry = _entries.removeAt(from);
         entry.appendBatch = null;
+        entry.automatic = false;
         _entries.insert(destination, entry);
         _next
           ..remove(entry)
@@ -1170,25 +1365,32 @@ class PlaybackDeck extends Deck {
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
-    _closed.complete(
-      Future.wait([_tail, saved]).then((_) async {
-        try {
-          await _preparing;
-          await Future.wait([
-            _output.dispose(),
-            if (_standby case final other?) other.dispose(),
-          ]);
-        } finally {
-          await Future.wait([
-            if (_loadedFile case final file?) file.release(),
-            if (_transition?.file case final file?) file.release(),
-          ]);
-          _loadedFile = null;
-          _transition = null;
-        }
-      }),
-    );
+    _closed.complete(_finishClosing(saved));
     super.dispose();
+  }
+
+  Future<void> _finishClosing(Future<void> saved) async {
+    // A failed checkpoint must never strand a live decoder or its file lease.
+    try {
+      await Future.wait([_tail, saved]).whenComplete(() => _preparing);
+    } finally {
+      try {
+        await Future.wait([
+          _releaseOutput(),
+          _output.dispose(),
+          if (_standby case final other?) other.dispose(),
+        ]);
+      } finally {
+        final loaded = _loadedFile;
+        final transition = _transition?.file;
+        _loadedFile = null;
+        _transition = null;
+        await Future.wait([
+          if (loaded != null) loaded.release(),
+          if (transition != null) transition.release(),
+        ]);
+      }
+    }
   }
 
   /// Completes after [dispose] has saved the checkpoint and released output.

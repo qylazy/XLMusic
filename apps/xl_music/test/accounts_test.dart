@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_music/src/accounts.dart';
+import 'package:xl_music/src/app_language.dart';
 
 const apple = AccountPlatform.apple;
 const spotify = AccountPlatform.spotify;
@@ -178,6 +179,67 @@ void main() {
     app().dispose();
     await h.root.delete(recursive: true);
   });
+
+  test(
+    'website startup errors stay distinct from platform login errors',
+    () async {
+      final previous = appLanguage.selection;
+      addTearDown(() => appLanguage.select(previous));
+      await app().load();
+      await h.enable(netease);
+      for (final (language, code, text) in [
+        (AppLanguage.chinese, 'web_runtime_missing', '请安装'),
+        (AppLanguage.english, 'web_runtime_missing', 'was not found'),
+        (AppLanguage.english, 'web_runtime_failed', 'folder permissions'),
+      ]) {
+        appLanguage.value = language;
+        h.onNative = (method, args) => method == 'webOpen'
+            ? Future<Object?>.error(
+                PlatformException(code: code, message: 'native detail'),
+              )
+            : null;
+        await expectLater(
+          app().openWebsite(netease),
+          throwsA(
+            isA<AccountException>()
+                .having((e) => e.code, 'code', AccountErrorCode.webRuntime)
+                .having(
+                  (e) => e.message,
+                  'detail',
+                  allOf(
+                    contains(text),
+                    contains('WebView2'),
+                    isNot(contains('native detail')),
+                  ),
+                ),
+          ),
+        );
+        expect(app().state(netease).authorized, isFalse);
+      }
+    },
+  );
+
+  test(
+    'a missing Windows media session never suggests Spotify Connect',
+    () async {
+      await app().load();
+      h.onNative = (method, args) => method == 'desktopConnect'
+          ? Future<Object?>.error(PlatformException(code: 'no_device'))
+          : null;
+      await expectLater(
+        app().connectPlayer(apple),
+        throwsA(
+          isA<AccountException>()
+              .having((e) => e.code, 'code', AccountErrorCode.inactive)
+              .having(
+                (e) => e.message,
+                'detail',
+                allOf(contains('Windows'), isNot(contains('Spotify'))),
+              ),
+        ),
+      );
+    },
+  );
 
   test('local installs default off and each website is isolated', () async {
     await app().load();
@@ -1096,6 +1158,80 @@ void main() {
       );
     },
   );
+
+  test('Spotify playlist search skips unavailable rows and never follows remote links', () async {
+    expect(app().supportsPlaylistSearch(spotify), isFalse);
+    await h.login();
+    expect(app().supportsPlaylistSearch(spotify), isTrue);
+    expect(app().supportsPlaylistSearch(spotify, web: true), isFalse);
+    await expectLater(
+      app().searchPlaylists(
+        spotify,
+        'private',
+        web: true,
+        search: AccountOperation(),
+      ),
+      throwsA(failure(AccountErrorCode.unsupported)),
+    );
+    h.respond = (request, _) {
+      expect(request.uri.path, '/v1/search');
+      expect(request.uri.queryParameters, {
+        'q': 'Late night',
+        'type': 'playlist',
+        'limit': '4',
+        'offset': '4',
+      });
+      return jsonReply({
+        'playlists': {
+          'items': [
+            null,
+            {'name': 'invalid', 'id': 'path/x'},
+            {'name': ' ', 'id': 'bad'},
+            {
+              'name': 'Quiet',
+              'id': '1BxfuPKGuaTgP7aM0Bbdwr',
+              'owner': {'display_name': 'Luna'},
+            },
+          ],
+          'next': 'https://example.invalid/next',
+        },
+      });
+    };
+    final page = await app().searchPlaylists(
+      spotify,
+      '  Late night ',
+      offset: 4,
+      limit: 4,
+      search: AccountOperation(),
+    );
+    expect(page.nextOffset, 8);
+    expect(page.items.single.name, 'Quiet');
+    expect(page.items.single.subtitle, 'Luna');
+    expect(
+      page.items.single.sourceUrl.toString(),
+      'https://open.spotify.com/playlist/1BxfuPKGuaTgP7aM0Bbdwr',
+    );
+    h.respond = (request, _) {
+      expect(request.uri.path, '/v1/playlists/1BxfuPKGuaTgP7aM0Bbdwr/items');
+      return jsonReply({
+        'next': null,
+        'items': [
+          {
+            'item': {
+              'type': 'track',
+              'id': '1',
+              'name': 'Midnight',
+              'artists': [
+                {'name': 'Luna'},
+              ],
+            },
+          },
+        ],
+      });
+    };
+    final songs = await app().tracks(spotify, page.items.single.id);
+    expect(songs.items.single.name, 'Midnight');
+  });
 
   test('Spotify uses current playlist endpoint and ignores returned pagination URLs', () async {
     await h.login();

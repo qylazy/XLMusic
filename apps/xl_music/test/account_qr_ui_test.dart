@@ -17,6 +17,7 @@ import 'package:xl_music/src/accounts.dart' as accounts show AccountPage;
 import 'package:xl_music/src/accounts.dart' hide AccountPage;
 import 'package:xl_music/src/accounts/netease_qr.dart';
 import 'package:xl_music/src/accounts/qr_http.dart';
+import 'package:xl_music/src/app_language.dart';
 import 'package:xl_music/src/design.dart';
 import 'package:xl_music/src/lyrics_controller.dart';
 import 'package:xl_music/src/playback.dart';
@@ -1245,9 +1246,10 @@ void main() {
           session: 'hub-demo',
           data: _syntheticQrUrl,
           ttl: Duration(minutes: 2),
-          interval: Duration(seconds: 60),
+          interval: Duration(milliseconds: 20),
         ),
-        onPoll: (challenge, op) => op.wait(Completer<QrPoll>().future),
+        onPoll: (challenge, op) async =>
+            const QrPoll(QrPhase.confirmed, credential: 'hub-test'),
         onProfile: (credential, op) async =>
             const AccountProfile('demo', '合成用户'),
         onPage: (credential, playlistId, offset, limit, op) async =>
@@ -1269,12 +1271,20 @@ void main() {
             const {'app': '酷狗 App'},
             const ['login-user.kugou.com'],
           ),
+          AccountPlatform.soda: demoProvider(
+            const {'app': '汽水音乐'},
+            const ['music.example.invalid'],
+          ),
         },
       );
       await hubAccounts.load();
       await hubAccounts.install(AccountPlatform.qq);
       await hubAccounts.setEnabled(AccountPlatform.qq, true);
       addTearDown(hubAccounts.dispose);
+      final login = hubAccounts.startQrLogin(AccountPlatform.qq);
+      await tester.pump(const Duration(milliseconds: 50));
+      await login;
+      expect(hubAccounts.state(AccountPlatform.qq).authorized, isTrue);
 
       final hubKey = GlobalKey();
       await tester.pumpWidget(
@@ -1296,7 +1306,14 @@ void main() {
       await tester.tap(find.text('平台账号'));
       await tester.pumpAndSettle();
 
-      expect(find.text('音乐平台账号'), findsOneWidget);
+      expect(find.byKey(const ValueKey('account-directory')), findsOneWidget);
+      expect(find.text('音乐平台账号'), findsNothing);
+      expect(find.byType(Switch), findsNothing);
+      expect(find.textContaining('合成用户'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('account-quick-qr-soda')),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const ValueKey('account-quick-qr-netease')),
         findsOneWidget,
@@ -1329,6 +1346,74 @@ void main() {
           expect(file.existsSync(), isTrue);
           expect(file.lengthSync(), greaterThan(2048));
         }
+      }
+
+      await _tapVisible(
+        tester,
+        find.byKey(const ValueKey('account-quick-qr-qq')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('account-card-qq')), findsOneWidget);
+      expect(find.byKey(const ValueKey('account-card-netease')), findsNothing);
+      await _tapVisible(
+        tester,
+        find.byKey(const ValueKey('account-directory-back')),
+      );
+      await tester.pumpAndSettle();
+      await _tapVisible(
+        tester,
+        find.byKey(const ValueKey('account-quick-qr-netease')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('account-qr-consent-netease')),
+        findsOneWidget,
+      );
+      expect(hubAccounts.state(AccountPlatform.netease).installed, isFalse);
+      await tester.tap(find.text('取消').last);
+      await tester.pumpAndSettle();
+      expect(hubAccounts.state(AccountPlatform.netease).installed, isFalse);
+
+      tester.view.physicalSize = const Size(640, 460);
+      await tester.pumpWidget(
+        _wrapHost(
+          brightness: Brightness.dark,
+          disableAnimations: true,
+          textScale: 1.1,
+          boundaryKey: hubKey,
+          child: AppLanguageScope(
+            language: AppLanguage.english,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: PluginHub(
+                store: SourceStore(tempDir),
+                deck: deck,
+                lyrics: lyrics,
+                accounts: hubAccounts,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tapVisible(tester, find.text('Accounts'));
+      await tester.pumpAndSettle();
+      expect(find.text('QQ Music'), findsOneWidget);
+      expect(find.text('Soda Music'), findsOneWidget);
+      expect(find.text('NetEase Cloud Music'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      if (captureDir != null) {
+        await tester.runAsync(() async {
+          final boundary =
+              hubKey.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await boundary.toImage();
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          image.dispose();
+          await File(
+            p.join(captureDir.path, 'plugin_hub_accounts_640x460_dark.png'),
+          ).writeAsBytes(data!.buffer.asUint8List(), flush: true);
+        });
       }
     },
   );
@@ -1480,7 +1565,14 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('正在保存登录凭据…'), findsOneWidget);
-      expect(find.text('正在保存登录凭据到 macOS 钥匙串'), findsOneWidget);
+      expect(
+        find.text(
+          Platform.isWindows
+              ? '正在保存登录凭据到 Windows 本机加密存储'
+              : '正在保存登录凭据到 macOS 钥匙串',
+        ),
+        findsOneWidget,
+      );
 
       secretWriteCompleter!.complete();
       await tester.pump();

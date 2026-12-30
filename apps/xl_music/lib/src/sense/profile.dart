@@ -3,9 +3,11 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 
+import 'evidence.dart';
 import 'journal.dart';
 import 'portrait_axes.dart';
 import 'models.dart';
+import 'question_rules.dart';
 import 'recommend.dart';
 
 const portraitAsset = 'assets/skills/xl-music-portrait/SKILL.md';
@@ -15,6 +17,7 @@ class _Recording {
   _Recording(this.song);
   final SenseSong song;
   bool favorite = false, saved = false, playlist = false, recent = false;
+  bool trackOnly = false;
   final tags = <String>{};
   final plays = <String, SenseEvent>{};
 }
@@ -156,6 +159,7 @@ PortraitSample portraitSample(
     if (validTaste(artist)) names.add(artist);
     final r = records.putIfAbsent(recordingKey(s), () => _Recording(s));
     byId[s.id] = r;
+    r.trackOnly |= s.trackOnly;
     r.favorite |= s.favorite;
     r.saved |= s.favorite || (s.inPlaylist && s.id.startsWith('local:'));
     r.playlist |= s.inPlaylist;
@@ -185,7 +189,7 @@ PortraitSample portraitSample(
   );
   for (final e in events ?? const <SenseEvent>[]) {
     // Sense suggestions must not validate their own selection.
-    if (e.recommended && e.reason != 'skip') continue;
+    if (!e.direct && e.reason != 'skip') continue;
     final r = byId[e.id];
     if (r == null ||
         e.time.isAfter(clock) ||
@@ -202,14 +206,11 @@ PortraitSample portraitSample(
   final groups = <(String, String), List<_Recording>>{};
   for (final r in records.values) {
     final a = r.song.artist.trim();
-    if (validTaste(a) &&
-        !RegExp(
-          r'[,、，/&;；]|\b(feat|ft|x|and)\b',
-          caseSensitive: false,
-        ).hasMatch(a)) {
+    if (!r.trackOnly && validTaste(a) && individualArtist(a)) {
       (groups[('artist', a.toLowerCase())] ??= []).add(r);
     }
     for (final t in r.tags) {
+      if (r.trackOnly) break;
       (groups[('tag', t)] ??= []).add(r);
     }
     if (r.saved || r.plays.isNotEmpty) {
@@ -248,7 +249,7 @@ PortraitSample portraitSample(
         skips.map((e) => _day(e.time)).toSet().length >= 3 &&
         skips.length + n >= 5 &&
         skips.length / (skips.length + n) >= .6;
-    if (saved == 0 && !spaced) continue;
+    if (dim == 'track' && saved == 0 && !spaced) continue;
     if (spaced &&
         eligible != null &&
         !eligible(TasteNote(rs.first.song.artist.trim()))) {
@@ -284,23 +285,25 @@ PortraitSample portraitSample(
         continue;
       }
     } else {
-      final broad =
-          dim != 'tag' ||
-          rs
-                  .where((r) => r.saved || r.plays.isNotEmpty)
-                  .map((r) => r.song.artist.trim().toLowerCase())
-                  .where((a) => a.isNotEmpty)
-                  .toSet()
-                  .length >=
-              3;
-      if (saved < 2 || !broad) continue;
-      if (skips.isNotEmpty) continue;
-      if (w.days.length >= 5 &&
-          w.span >= 14 &&
-          rs
-                  .where((r) => r.plays.values.any((e) => e.reason != 'skip'))
-                  .length >=
-              3) {
+      final chosen = rs.where((r) => r.plays.values.any((e) => e.direct));
+      int works(Iterable<_Recording> rows) =>
+          rows.map((r) => senseWork(r.song.title)).toSet().length;
+      int artists(Iterable<_Recording> rows) => rows
+          .map((r) => r.song.artist.trim().toLowerCase())
+          .where((a) => validTaste(a) && individualArtist(a))
+          .toSet()
+          .length;
+      final savedWorks = rs.where((r) => r.saved);
+      final savedBroadly =
+          works(savedWorks) >= 2 &&
+          (dim != 'tag' || artists(savedWorks) >= 3 && works(savedWorks) >= 3);
+      final chosenBroadly =
+          works(chosen) >= 3 && (dim != 'tag' || artists(chosen) >= 3);
+      if (!savedBroadly && !chosenBroadly) continue;
+      // Preserve isolated contradictory evidence for the model to cite,
+      // but do not call a subject stable when recent skips dominate.
+      if (skips.isNotEmpty && skips.length >= n) continue;
+      if (w.days.length >= 5 && w.span >= 14 && chosenBroadly) {
         kind = 'stable';
         window = '90d';
         metrics['span'] = w.span;
@@ -333,6 +336,7 @@ PortraitSample portraitSample(
           }
         }
       }
+      if (kind == 'saved' && !savedBroadly) continue;
     }
     final note = TasteNote(
       value,
@@ -430,6 +434,7 @@ Map<String, Object> _portraitRow(_Recording r) {
     if (validTaste(r.song.title)) 'title': r.song.title,
     if (validTaste(r.song.artist)) 'artist': r.song.artist,
     if (r.favorite) 'favorite': true,
+    if (r.trackOnly) 'trackOnly': true,
     if (r.playlist) 'playlist': true,
     if (r.recent) 'history': true,
     if (plays > 0) 'plays': plays,
@@ -449,7 +454,10 @@ class PortraitRequest {
     this.followUpSkill,
     this.corpus, {
     this.draft,
+    this.asked = const {},
   });
+  // Session-only keys. Never attach older turns to the wire payload.
+  final Set<String> asked;
   final MusicPortrait? draft;
   final PortraitCorpus corpus;
   final bool named;
@@ -481,6 +489,7 @@ class PortraitRequest {
       followUpSkill,
       corpus,
       draft: current,
+      asked: {...asked, if (current.question case final q?) questionKey(q)},
     );
   }
 
@@ -564,7 +573,8 @@ PortraitRequest portraitRequest(
           : {
               for (final e in row.entries)
                 if (!['artist', 'title'].contains(e.key)) e.key: e.value,
-              if (row['artist'] case final String artist)
+              if (row['artist'] case final String artist
+                  when individualArtist(artist))
                 'group': groups.putIfAbsent(
                   artist.toLowerCase(),
                   () => 'G${groups.length + 1}',
@@ -811,12 +821,9 @@ MusicPortrait parsePortrait(
     return result;
   }
 
-  final choices = raw['choices'] ?? [];
+  final rawChoices = raw['choices'];
   final directions = raw['directions'] ?? [];
-  if (choices is! List ||
-      choices.length > 3 ||
-      directions is! List ||
-      directions.length > 2) {
+  if (directions is! List || directions.length > 2) {
     reject();
   }
   for (final tag in directions) {
@@ -834,11 +841,41 @@ MusicPortrait parsePortrait(
       ),
     );
   }
+  // An optional conversational aside can fail without losing a verified
+  // profile. Invalid evidence or directions above still fail the whole draft.
+  String? question;
+  var choices = <String>[];
+  if (raw['question'] != null) {
+    try {
+      final q = render(raw['question']);
+      final en = request.corpus.english;
+      if (validTaste(q) &&
+          simpleQuestionText(q, english: en) &&
+          !request.asked.contains(questionKey(q))) {
+        if (!request.named) {
+          question = q;
+        } else if (rawChoices is List &&
+            rawChoices.length >= 2 &&
+            rawChoices.length <= 3) {
+          final proposed = rawChoices.map(render).toList();
+          if (proposed.every(
+                (v) => validTaste(v) && simpleChoiceText(v, english: en),
+              ) &&
+              proposed.map(questionKey).toSet().length == proposed.length) {
+            question = q;
+            choices = proposed;
+          }
+        }
+      }
+    } on FormatException {
+      // No unverified text is shown or copied into the next turn.
+    }
+  }
   return (
-    choices: choices.map(render).where((v) => v.length <= 60).toSet().toList(),
+    choices: choices,
     summary: render(raw['summary']),
     next: render(raw['next']),
-    question: raw['question'] == null ? null : render(raw['question']),
+    question: question,
     notes: notes,
     evidence: evidence,
     axes:

@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_lyrics/xl_lyrics.dart';
 import 'package:xl_music/src/playlist_order.dart';
+import 'package:xl_music/src/app_language.dart';
 import 'package:xl_music/src/account_page.dart';
 import 'package:xl_music/src/accounts.dart' as accounts show AccountPage;
 import 'package:xl_music/src/accounts.dart' hide AccountPage;
@@ -503,6 +504,7 @@ Widget _wrapHome({
   Brightness brightness = Brightness.light,
   bool disableAnimations = false,
   GlobalKey? boundaryKey,
+  ValueNotifier<bool>? largeEnglish,
 }) {
   Widget app = MaterialApp(
     debugShowCheckedModeBanner: false,
@@ -520,6 +522,20 @@ Widget _wrapHome({
       accounts: accountsController,
     ),
   );
+  if (largeEnglish != null) {
+    app = ValueListenableBuilder<bool>(
+      valueListenable: largeEnglish,
+      child: app,
+      builder: (context, english, child) => MediaQuery(
+        data: MediaQueryData.fromView(View.of(context))
+            .copyWith(textScaler: TextScaler.linear(english ? 1.18 : 1)),
+        child: AppLanguageScope(
+          language: english ? AppLanguage.english : AppLanguage.chinese,
+          child: child!,
+        ),
+      ),
+    );
+  }
   if (boundaryKey != null) {
     app = RepaintBoundary(key: boundaryKey, child: app);
   }
@@ -2753,6 +2769,8 @@ void main() {
         final library = _MemoryLibrary([_localTrack(1)]);
         final deck = PlaybackDeck(OfflineCloudOutput());
         final boundaryKey = GlobalKey();
+        final largeEnglish = ValueNotifier(false);
+        addTearDown(largeEnglish.dispose);
 
         await tester.pumpWidget(
           _wrapHome(
@@ -2762,6 +2780,7 @@ void main() {
             brightness: brightness,
             disableAnimations: reduced,
             boundaryKey: boundaryKey,
+            largeEnglish: largeEnglish,
           ),
         );
         await tester.pumpAndSettle();
@@ -2842,6 +2861,27 @@ void main() {
               : const <String>[],
         );
         if (captureDir != null) captured.add(detailFile);
+
+        largeEnglish.value = true;
+        await _pumpCloudIdle(tester);
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const ValueKey('cloud-detail-back')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('rotate-list')).hitTestable(),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('check-list')));
+        await _pumpCloudIdle(tester);
+        expect(find.text('Playlist check'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byTooltip('Close').last);
+        await _pumpCloudIdle(tester);
+        if (captureDir != null) {
+          await capture(boundaryKey, 'playlist_tools_english_$tag.png');
+        }
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();

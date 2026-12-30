@@ -5,6 +5,7 @@ import 'app_language.dart';
 import 'account_ui.dart';
 import 'accounts/models.dart' hide AccountPage;
 import 'design.dart';
+import 'desktop_platform.dart';
 import 'motion.dart';
 
 /// Tracks the user's most recent manual website session action for contextual
@@ -71,6 +72,10 @@ String describePlatformBoundaryNote(
     );
   }
   return switch (state.platform) {
+    AccountPlatform.apple when windowsDesktop => appLanguage.value.text(
+      '可手动同步 Apple Music 官网页面中可见的歌单和曲目，或连接播放器控制当前播放。',
+      'Sync visible Apple Music playlists and songs on the web or control the current desktop session.',
+    ),
     AccountPlatform.apple =>
       state.authorized
           ? appLanguage.value.text(
@@ -579,6 +584,28 @@ class _WebSessionBody extends StatelessWidget {
 
     // No snapshot: error recovery path first
     if (webContext.lastError case final error?) {
+      if (error.code == AccountErrorCode.webRuntime) {
+        return _WebRecoveryCard(
+          icon: Icons.web_asset_off_rounded,
+          tone: AccountBadgeTone.warm,
+          title: tr(context, '无法打开网页登录窗口', 'Sign-in window unavailable'),
+          message: error.message,
+          hint: tr(
+            context,
+            '本机曲库和离线选歌仍可使用。',
+            'Your local library and offline recommendations are still available.',
+          ),
+          actions: [
+            _RecoveryAction(
+              label: tr(context, '重新打开登录页', 'Reopen sign-in'),
+              icon: Icons.open_in_new_rounded,
+              enabled: !state.busy,
+              primary: true,
+              onPressed: onNavigateLogin,
+            ),
+          ],
+        );
+      }
       final isClosed = error.code == AccountErrorCode.webClosed;
       final isTimeout = error.code == AccountErrorCode.timeout;
       return _WebRecoveryCard(

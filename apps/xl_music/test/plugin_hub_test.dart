@@ -230,7 +230,8 @@ void main() {
         // Switch to 平台账号 (official service embedding AccountPage).
         await _tapVisible(tester, find.text('平台账号'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('官方插件 · 平台授权与原生隔离窗口'), findsOneWidget);
+        expect(find.byKey(const ValueKey('account-directory')), findsOneWidget);
+        expect(find.textContaining('官方插件 · 平台授权与原生隔离窗口'), findsNothing);
         expect(find.text('Apple Music'), findsOneWidget);
         await tester.scrollUntilVisible(
           find.text('Spotify'),
@@ -322,17 +323,25 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Apple Music'), findsOneWidget);
-        expect(find.text('已安装 0 / 6'), findsOneWidget);
+        expect(find.text('已安装 0 / 6'), findsNothing);
+        expect(find.byType(Switch), findsNothing);
+        for (final platform in AccountPlatform.values) {
+          expect(
+            find.byKey(ValueKey('account-row-${platform.name}')),
+            findsOneWidget,
+          );
+        }
+        expect(find.text('云端接入'), findsNothing);
+        await _tapVisible(
+          tester,
+          find.byKey(const ValueKey('account-manage-apple')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Spotify'), findsNothing);
 
-        // Cloud setup remains independent of the macOS desktop-player action.
-        if (Platform.isMacOS) {
-          for (final platform in ['apple', 'spotify']) {
-            final setup = find.byKey(ValueKey('account-cloud-setup-$platform'));
-            expect(
-              find.descendant(of: setup, matching: find.text('云端接入')),
-              findsOneWidget,
-            );
-          }
+        // The injected host supplies desktop-player support on both systems.
+        if (accounts.canConnectPlayer(AccountPlatform.apple)) {
+          expect(find.text('云端接入'), findsOneWidget);
           await _tapVisible(
             tester,
             find.byKey(const ValueKey('account-cloud-setup-apple')),
@@ -347,8 +356,7 @@ void main() {
           tester,
           () =>
               accounts.state(AccountPlatform.apple).installed &&
-              !accounts.state(AccountPlatform.apple).busy &&
-              find.text('已安装 1 / 6').evaluate().isNotEmpty,
+              !accounts.state(AccountPlatform.apple).busy,
           reason: 'Account install inside PluginHub did not complete',
         );
         await tester.pumpAndSettle();
@@ -392,11 +400,21 @@ void main() {
           tester,
           () =>
               !accounts.state(AccountPlatform.apple).installed &&
-              !accounts.state(AccountPlatform.apple).busy &&
-              find.text('已安装 0 / 6').evaluate().isNotEmpty,
+              !accounts.state(AccountPlatform.apple).busy,
           reason: 'Account uninstall inside PluginHub did not complete',
         );
         await tester.pumpAndSettle();
+        await _tapVisible(
+          tester,
+          find.byKey(const ValueKey('account-directory-back')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('account-row-apple')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('account-row-spotify')),
+          findsOneWidget,
+        );
+        expect(find.byType(Switch), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

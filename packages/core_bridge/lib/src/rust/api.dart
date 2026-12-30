@@ -12,20 +12,49 @@ Future<int> importTracks({
   required List<String> paths,
 }) => RustLib.instance.api.crateApiImportTracks(dbPath: dbPath, paths: paths);
 
+/// A flat list returned by Android's media database or document picker. Keep
+/// the SQLite connection open for this entire import, reporting committed work.
+Stream<LibraryImportProgress> importMusicFiles({
+  required String dbPath,
+  required List<String> paths,
+}) =>
+    RustLib.instance.api.crateApiImportMusicFiles(dbPath: dbPath, paths: paths);
+
 Future<List<LibraryTrack>> findTracks({
   required String dbPath,
   required String query,
   required int limit,
   required int offset,
+  String? order,
 }) => RustLib.instance.api.crateApiFindTracks(
   dbPath: dbPath,
   query: query,
   limit: limit,
   offset: offset,
+  order: order,
 );
 
 Future<void> removeTrack({required String dbPath, required String path}) =>
     RustLib.instance.api.crateApiRemoveTrack(dbPath: dbPath, path: path);
+
+Future<List<AudioFeatureRow>> readAudioCache({required String dbPath}) =>
+    RustLib.instance.api.crateApiReadAudioCache(dbPath: dbPath);
+
+Future<void> updateAudioCache({
+  required String dbPath,
+  required List<String> remove,
+  required List<AudioFeatureRow> rows,
+}) => RustLib.instance.api.crateApiUpdateAudioCache(
+  dbPath: dbPath,
+  remove: remove,
+  rows: rows,
+);
+
+Future<Float64List?> analyzeLocalAudio({required String path}) =>
+    RustLib.instance.api.crateApiAnalyzeLocalAudio(path: path);
+
+Future<Uint8List?> localArtwork({required String path, required bool artist}) =>
+    RustLib.instance.api.crateApiLocalArtwork(path: path, artist: artist);
 
 Future<String> updateEndpoint({required String repo}) =>
     RustLib.instance.api.crateApiUpdateEndpoint(repo: repo);
@@ -44,12 +73,59 @@ Future<ReleaseInfo?> checkRelease({
   repo: repo,
 );
 
+/// No raw samples or artwork are written to the feature cache.
+class AudioFeatureRow {
+  final String path;
+  final String stamp;
+  final String data;
+
+  const AudioFeatureRow({
+    required this.path,
+    required this.stamp,
+    required this.data,
+  });
+
+  @override
+  int get hashCode => path.hashCode ^ stamp.hashCode ^ data.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AudioFeatureRow &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          stamp == other.stamp &&
+          data == other.data;
+}
+
+class LibraryImportProgress {
+  final int checked;
+
+  /// Present on the final event, including a successful zero-change scan.
+  final int? updated;
+
+  const LibraryImportProgress({required this.checked, this.updated});
+
+  @override
+  int get hashCode => checked.hashCode ^ updated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LibraryImportProgress &&
+          runtimeType == other.runtimeType &&
+          checked == other.checked &&
+          updated == other.updated;
+}
+
 class LibraryTrack {
   final String path;
   final String title;
   final String artist;
   final String album;
   final int durationMs;
+  final int? discNumber;
+  final int? trackNumber;
 
   const LibraryTrack({
     required this.path,
@@ -57,6 +133,8 @@ class LibraryTrack {
     required this.artist,
     required this.album,
     required this.durationMs,
+    this.discNumber,
+    this.trackNumber,
   });
 
   @override
@@ -65,7 +143,9 @@ class LibraryTrack {
       title.hashCode ^
       artist.hashCode ^
       album.hashCode ^
-      durationMs.hashCode;
+      durationMs.hashCode ^
+      discNumber.hashCode ^
+      trackNumber.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -76,7 +156,9 @@ class LibraryTrack {
           title == other.title &&
           artist == other.artist &&
           album == other.album &&
-          durationMs == other.durationMs;
+          durationMs == other.durationMs &&
+          discNumber == other.discNumber &&
+          trackNumber == other.trackNumber;
 }
 
 class ReleaseInfo {

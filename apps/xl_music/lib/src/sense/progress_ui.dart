@@ -145,7 +145,16 @@ class _SenseProgressViewState extends State<SenseProgressView>
       _tick.stop();
       _shown = a.steps.length;
     } else if (!_tick.isAnimating && _shown < a.steps.length) {
-      _tick.forward(from: 0);
+      // Network responses can finish several stages in a single frame.
+      // Draw every check, but catch up before showing an obsolete status.
+      final waiting = a.steps.length - _shown;
+      _tick
+        ..duration = waiting >= 4
+            ? const Duration(milliseconds: 90)
+            : waiting > 1 || a.done
+            ? Motion.fast
+            : Motion.menu
+        ..forward(from: 0);
     }
   }
 

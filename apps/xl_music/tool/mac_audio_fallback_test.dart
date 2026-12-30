@@ -2,17 +2,18 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:xl_music/src/mac_audio_fallback.dart';
+import 'package:xl_music/src/audio_fallback.dart';
 
 Future<void> main(List<String> arguments) async {
-  final fallback = MacAudioFallback();
+  final portable = arguments.contains('--windows') || Platform.isWindows;
+  final fallback = portable ? WindowsAudioFallback() : MacAudioFallback();
   final remote = 'https://example.invalid/music.eac3';
   _expect(await fallback.prepare(remote) == remote, 'URL passes through');
   _expect(
     await fallback.prepare('track.wav') == 'track.wav',
     'WAV passes through',
   );
-  if (!Platform.isMacOS) {
+  if (!portable && !Platform.isMacOS) {
     _expect(await fallback.prepare('track.caf') == 'track.caf', 'macOS only');
     await fallback.dispose();
     stdout.writeln('PASS passthrough (macOS decode skipped)');
@@ -22,7 +23,9 @@ Future<void> main(List<String> arguments) async {
   final directory = Directory.systemTemp.createTempSync('xl-audio-test-');
   final before = _temporaryOutputs();
   try {
-    final pcm = File('${directory.path}/中文 # % ? &.CAF');
+    final pcm = File(
+      '${directory.path}/中文 # % ${Platform.isWindows ? '' : '?'} &.CAF',
+    );
     const frames = 12001; // Exercise multiple decoder reads.
     final encoded = Uint8List(frames * 6);
     final expected = Uint8List(encoded.length);
@@ -54,13 +57,15 @@ Future<void> main(List<String> arguments) async {
       'exact duration',
     );
     _expect(_equal(wav.samples, expected), 'all sample bits are preserved');
+    if (!Platform.isWindows) {
+      _expect(
+        (first.parent.statSync().mode & 0x1ff) == 0x1c0,
+        'directory mode 0700',
+      );
+      _expect((first.statSync().mode & 0x1ff) == 0x180, 'file mode 0600');
+    }
     _expect(
-      (first.parent.statSync().mode & 0x1ff) == 0x1c0,
-      'directory mode 0700',
-    );
-    _expect((first.statSync().mode & 0x1ff) == 0x180, 'file mode 0600');
-    _expect(
-      first.uri.scheme == 'file' && first.path.endsWith('/audio.wav'),
+      first.uri.scheme == 'file' && first.uri.pathSegments.last == 'audio.wav',
       'local WAV path',
     );
     _expect(!first.path.contains('中文'), 'output has no source name');
@@ -194,7 +199,12 @@ Future<void> main(List<String> arguments) async {
     patch.closeSync();
 
     await _reject(fallback.prepare(invalid.path), '损坏');
-    await _reject(fallback.prepare(invalidEac3.path), '损坏');
+    await _reject(
+      fallback is WindowsAudioFallback
+          ? fallback.eac3Options(invalidEac3.path)
+          : fallback.prepare(invalidEac3.path),
+      '损坏',
+    );
     await _reject(fallback.prepare(truncated.path), '不完整');
     await _reject(
       fallback.prepare('${directory.path}/oversized.caf'),
@@ -210,7 +220,7 @@ Future<void> main(List<String> arguments) async {
     _expect(second.existsSync(), 'failed operations keep valid leases');
 
     await fallback.release(second.path);
-    if (arguments.isNotEmpty) {
+    if (arguments.isNotEmpty && fallback is MacAudioFallback) {
       await _checkReviewSamples(
         fallback,
         Directory(arguments.single),
@@ -397,8 +407,11 @@ class _Wave {
 Set<String> _temporaryOutputs() => Directory.systemTemp
     .listSync(followLinks: false)
     .where(
-      (item) =>
-          item.uri.pathSegments.any((part) => part.startsWith('xl-mac-audio-')),
+      (item) => item.uri.pathSegments.any(
+        (part) =>
+            part.startsWith('xl-mac-audio-') ||
+            part.startsWith('xl-win-audio-'),
+      ),
     )
     .map((item) => item.path)
     .toSet();

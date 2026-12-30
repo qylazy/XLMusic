@@ -9,8 +9,8 @@ typedef ResolvedLyrics = ({
   LyricTimeline timeline,
 });
 
-// Recheck automatic picks made with unconditional source priority.
-const lyricMatchRevision = 8;
+// Older caches allowed title-only guesses and contradictory recordings.
+const lyricMatchRevision = 10;
 const _sourcePreferenceMargin = 5;
 
 /// Compare verified recordings across sources before falling back to metadata
@@ -26,7 +26,9 @@ Future<ResolvedLyrics?> resolveLyrics(
   final bySource = <LyricSource, List<LyricMatch>>{};
   for (final match in matches) {
     final source = match.candidate.source;
-    if (enabled.containsKey(source)) {
+    // A failed identity check is useful when the listener is choosing
+    // manually. Never fetch an unrelated song just to fill an empty screen.
+    if (enabled.containsKey(source) && (match.eligible || match.sameSong)) {
       bySource.putIfAbsent(source, () => []).add(match);
     }
   }
@@ -79,7 +81,19 @@ Future<ResolvedLyrics?> resolveLyrics(
           if (payload == null) continue;
           final timeline = LyricTimeline.parse(payload, durationMs: durationMs);
           if (!timeline.usable) continue;
-          final result = (match: match, payload: payload, timeline: timeline);
+          final reviewed = reviewLyricHeading(
+            match,
+            timeline.lines.firstOrNull?.text,
+          );
+          final result = (
+            match: reviewed,
+            payload: payload,
+            timeline: timeline,
+          );
+          onFetched?.call(result);
+          // Keep the entry available to manual selection, but don't use it
+          // as an automatic pick or as a donor for another recording.
+          if (!identical(reviewed, match)) continue;
           if (verified &&
               timeline.synced &&
               timeline.safeForAuto(durationMs) &&
@@ -87,7 +101,6 @@ Future<ResolvedLyrics?> resolveLyrics(
             translatedVersions.add(result);
           }
           loaded++;
-          onFetched?.call(result);
           if (best == null || prefers(result, best)) best = result;
         }
         return best;

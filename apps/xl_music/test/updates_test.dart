@@ -28,7 +28,7 @@ Future<String> _fetch(List<_Response> responses) async {
 void main() {
   _privateUpdateTests();
   test('the displayed version and app manifest match the macOS release', () {
-    const releaseVersion = '0.5.1+19';
+    const releaseVersion = '0.6.0+20';
     final workspaceManifest = File('apps/xl_music/pubspec.yaml');
     final manifest = workspaceManifest.existsSync()
         ? workspaceManifest
@@ -410,17 +410,18 @@ void _privateUpdateTests() {
             jsonDecode(utf8.decode(bytes))['payload'] as String,
           );
           final files = data['assets'] as List;
-          final name = files.first['name'] as String;
-          final length = await File('$directory/$name').length();
           List<_Response> responses() => [
             _Response.redirect('https://github.com/${Updates.repo}/releases/download/v${data['version']}/xlmusic-update.json'),
             _Response.redirect('https://release-assets.githubusercontent.com/manifest'),
             _Response([bytes], length: bytes.length),
           ];
           for (final raw in files) {
+            final name = raw['name'] as String;
+            final windows = raw['target'] == 'windows-x64';
+            final length = windows ? 0 : await File('$directory/$name').length();
             final target = raw['target'] as String;
             final before = GitHubReleaseFeed(
-              current: '0.5.0+18',
+              current: '0.5.1+19',
               target: target,
             );
             final pending = await _mockHub(
@@ -445,7 +446,11 @@ void _privateUpdateTests() {
             );
             expect(args['url'], 'https://release-assets.githubusercontent.com/test?sig=test');
             expect(args.containsKey('assetId'), isFalse);
-            expect(args['signature'], raw['sparkle']['signature']);
+            if (windows) {
+              expect(args['sha256'], raw['sha256']);
+            } else {
+              expect(args['signature'], raw['sparkle']['signature']);
+            }
             expect(
               await _mockHub(
                 responses(),
@@ -456,6 +461,134 @@ void _privateUpdateTests() {
           }
         });
       }
+      test('Android update uses its own signed asset and checks it again before install', () async {
+        // The one-time signing seed for this small fixture was discarded.
+        final dir = Directory('apps/xl_music/test').existsSync()
+            ? 'apps/xl_music/test/fixtures'
+            : 'test/fixtures';
+        final key = File('$dir/android-update-public.txt')
+            .readAsStringSync()
+            .trim();
+        final signed = File('$dir/signed-android-update.json')
+            .readAsStringSync();
+        final signedBytes = utf8.encode(signed);
+        const name = 'XLMusic-0.6.0-20-arm64-v8a.apk';
+        const location = 'https://release-assets.githubusercontent.com/android';
+        _Response metadata([String? override]) =>
+            _Response([utf8.encode(override ?? signed)]);
+        GitHubReleaseFeed android({
+          bool private = false,
+          String current = '0.5.1+19',
+        }) => GitHubReleaseFeed(
+          repository: _repository,
+          publicKey: key,
+          private: private,
+          target: 'android-arm64',
+          current: current,
+        );
+        final feed = android();
+        final release = await _mockHub([metadata()], () => feed.latest(null));
+        expect(release!.name, name);
+        expect(release.build, 20);
+        expect(release.assetId, isNull);
+        expect(release.length, 0);
+        expect(release.notes, '安卓模拟更新');
+        final installed = await _mockHub(
+          [metadata(), _Response.redirect(location)],
+          () => feed.installer(release, null),
+          inspect: (client) {
+            expect(
+              client.requests.last.$1.path,
+              '/$_repository/releases/download/v0.6.0/$name',
+            );
+            for (final (_, request) in client.requests) {
+              expect(
+                request.headers.value(HttpHeaders.authorizationHeader),
+                isNull,
+              );
+            }
+          },
+        );
+        expect(installed, {
+          'format': 'apk',
+          'build': 20,
+          'url': location,
+          'length': 0,
+          'version': '0.6.0',
+          'sha256': release.digest,
+        });
+        final tampered = signed.replaceFirst('安卓模拟更新', '替换说明');
+        await expectLater(
+          _mockHub([metadata(tampered)], () => feed.installer(release, null)),
+          _issue(UpdateIssue.signature),
+        );
+        await expectLater(
+          _mockHub([
+            metadata(),
+          ], () => android(current: '0.5.1+20').latest(null)),
+          _issue(UpdateIssue.asset),
+        );
+        await expectLater(
+          _mockHub([
+            metadata(),
+            _Response.redirect('https://example.org/bad'),
+          ], () => feed.installer(release, null)),
+          _issue(UpdateIssue.asset),
+        );
+        final private = android(private: true);
+        List<_Response> replies() => [
+          _json({
+            'tag_name': 'v0.6.0',
+            'draft': false,
+            'prerelease': false,
+            'assets': [
+              {
+                'state': 'uploaded',
+                'id': 41,
+                'name': 'xlmusic-update.json',
+                'size': signedBytes.length,
+              },
+              {
+                'state': 'uploaded',
+                'id': 42,
+                'name': name,
+                'size': 67,
+                'digest': 'sha256:${release.digest}',
+              },
+            ],
+          }),
+          metadata(),
+        ];
+        final update = await _mockHub(replies(), () => private.latest(_token));
+        expect(update!.assetId, 42);
+        final args = await _mockHub(
+          [...replies(), _Response.redirect(location)],
+          () => private.installer(update, _token),
+          inspect: (client) {
+            expect(
+              client.requests.last.$1.path,
+              '/repos/$_repository/releases/assets/42',
+            );
+            for (final (url, _) in client.requests) {
+              expect(url.host, 'api.github.com');
+            }
+          },
+        );
+        expect(args, {...installed, 'length': 67});
+        expect(args.toString(), isNot(contains(_token)));
+      });
+      test(
+        'a signed Mac-only release is not treated as a bad Android signature',
+        () async {
+          await expectLater(
+            _mockHub(
+              _assets(),
+              () => _feed(target: 'android-arm64').latest(_token),
+            ),
+            _issue(UpdateIssue.noRelease),
+          );
+        },
+      );
       test('real Ed25519 verification accepts both architectures and only sends access to GitHub API', () async {
         if (Platform.isMacOS) {
           expect(Updates.target, isIn(['macos-arm64', 'macos-x64']));

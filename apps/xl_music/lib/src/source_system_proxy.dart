@@ -13,13 +13,122 @@ bool containsOnlySourceFakeIps(List<InternetAddress> addresses) =>
     });
 
 /// The effective static HTTPS proxy for this URL, if it is exactly 127.0.0.1.
-int? macSystemConnectPort(Uri uri) {
-  if (!Platform.isMacOS || uri.scheme != 'https') return null;
+int? systemConnectPort(Uri uri) {
+  if (uri.scheme != 'https') return null;
   try {
-    return _MacProxySettings.portFor(uri);
+    if (Platform.isWindows) return _WinProxySettings.portFor(uri);
+    return Platform.isMacOS ? _MacProxySettings.portFor(uri) : null;
   } on ArgumentError {
     // An unavailable or incomplete framework is equivalent to no proxy.
     return null;
+  }
+}
+
+/// Only parse fixed loopback settings. PAC files and automatic discovery
+/// must never run in the player or override an explicit bypass.
+int? windowsConnectPort(Uri uri, String proxy, String bypass) {
+  if (uri.scheme != 'https' ||
+      proxy.isEmpty ||
+      proxy.length > 4096 ||
+      bypass.length > 32768 ||
+      uri.host.isEmpty) {
+    return null;
+  }
+  final host = uri.host.toLowerCase();
+  if (host == 'localhost' || host == '::1' || host.startsWith('127.')) {
+    return null;
+  }
+  for (final entry in bypass.toLowerCase().split(';')) {
+    var item = entry.trim();
+    if (item.isEmpty) continue;
+    if (item == '<local>') {
+      if (!host.contains('.')) return null;
+      continue;
+    }
+    if (item.startsWith('https://')) item = item.substring(8);
+    if (!RegExp(r'^[a-z0-9.*_:\[\]-]+$').hasMatch(item)) return null;
+    // Use literal segments instead of converting arbitrary wildcard input
+    // into a potentially expensive regular expression.
+    bool matches(String address) {
+      final pieces = item.split('*');
+      if (pieces.length == 1) return item == address;
+      if (!address.startsWith(pieces.first) || !address.endsWith(pieces.last)) {
+        return false;
+      }
+      var at = pieces.first.length;
+      for (var i = 1; i < pieces.length - 1; i++) {
+        final index = address.indexOf(pieces[i], at);
+        if (index < 0) return false;
+        at = index + pieces[i].length;
+      }
+      return at + pieces.last.length <= address.length;
+    }
+
+    if (matches(host) || matches('$host:${uri.port}')) return null;
+  }
+  final entries = proxy
+      .toLowerCase()
+      .split(';')
+      .map((s) => s.trim())
+      .where((s) => s.isNotEmpty);
+  String? target;
+  for (final entry in entries) {
+    if (!entry.contains('=')) {
+      if (entries.length != 1) return null;
+      target = entry;
+    } else if (entry.startsWith('https=')) {
+      if (target != null) return null;
+      target = entry.substring(6).trim();
+    }
+  }
+  final match = RegExp(r'^(?:http://)?127\.0\.0\.1:([0-9]{1,5})$')
+      .firstMatch(target ?? '');
+  final port = int.tryParse(match?[1] ?? '') ?? 0;
+  return port > 0 && port <= 65535 ? port : null;
+}
+
+final class _UserProxyConfig extends Struct {
+  @Int32()
+  external int autoDetect;
+  external Pointer<Utf16> autoConfigUrl;
+  external Pointer<Utf16> proxy;
+  external Pointer<Utf16> bypass;
+}
+
+abstract final class _WinProxySettings {
+  static final _read = DynamicLibrary.open('winhttp.dll')
+      .lookupFunction<
+        Int32 Function(Pointer<_UserProxyConfig>),
+        int Function(Pointer<_UserProxyConfig>)
+      >('WinHttpGetIEProxyConfigForCurrentUser');
+  static final _free = DynamicLibrary.open('kernel32.dll')
+      .lookupFunction<
+        Pointer<Utf16> Function(Pointer<Utf16>),
+        Pointer<Utf16> Function(Pointer<Utf16>)
+      >('GlobalFree');
+  static int? portFor(Uri uri) {
+    final config = calloc<_UserProxyConfig>();
+    try {
+      if (_read(config) == 0 ||
+          config.ref.proxy == nullptr ||
+          config.ref.autoConfigUrl != nullptr) {
+        return null;
+      }
+      return windowsConnectPort(
+        uri,
+        config.ref.proxy.toDartString(),
+        config.ref.bypass == nullptr ? '' : config.ref.bypass.toDartString(),
+      );
+    } finally {
+      for (final value in [
+        config.ref.autoConfigUrl,
+        config.ref.proxy,
+        config.ref.bypass,
+      ]) {
+        if (value != nullptr) _free(value);
+      }
+      calloc.free(config);
+    }
   }
 }
 

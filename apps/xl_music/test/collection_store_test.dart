@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/collection_store.dart';
 import 'package:xl_music/src/library.dart';
@@ -54,15 +55,31 @@ void main() {
       ), AccountItem('123', 'Title', 'Artist'));
       final first = create();
       await first.load();
+      final feedback = <bool>[];
+      first.onBookmarkChanged = (_, _, liked) => feedback.add(liked);
       await first.toggleBookmark(row);
+      expect(feedback, [true]);
       final restored = create();
       await restored.load();
       expect(restored.bookmarks.single.key, row.key);
       owner = 'b' * 64;
       expect(restored.bookmarks, isEmpty);
       owner = 'a' * 64;
+      restored.onBookmarkChanged = (_, _, liked) => feedback.add(liked);
       await restored.toggleBookmark(row);
       expect(restored.bookmarks, isEmpty);
+      expect(feedback, [true, false]);
+      final pending = restored.toggleBookmark(row);
+      await restored.clearHistory();
+      await pending;
+      expect(feedback, [
+        true,
+        false,
+      ], reason: 'an edit started before clear cannot recreate evidence');
+      final revoked = restored.toggleBookmark(row);
+      owner = 'b' * 64;
+      await revoked;
+      expect(feedback, [true, false]);
     },
   );
   test(
@@ -86,6 +103,41 @@ void main() {
       final cleared = open(root);
       await cleared.load();
       expect(cleared.searchHistory, isEmpty);
+    },
+  );
+
+  test(
+    'album playback uses disc and track tags without reshuffling playlists',
+    () async {
+      LibraryTrack song(String name, {int? disc, int? track}) => LibraryTrack(
+        title: name,
+        path: '/music/$name.flac',
+        artist: 'Duo',
+        album: 'Complete',
+        durationMs: 25000,
+        discNumber: disc,
+        trackNumber: track,
+      );
+      library.tracks.addAll([
+        song('A', disc: 2, track: 1),
+        song('B'),
+        song('C', track: 3),
+        song('D', disc: 1, track: 1),
+        song('E', track: 2),
+        song('F'),
+      ]);
+      store = open();
+      await store.load();
+      expect(store.allTracks, library.tracks);
+      expect(store.artists['Duo'], library.tracks);
+      expect(store.albums.values.single.map((e) => e.title), [
+        'D',
+        'E',
+        'C',
+        'B',
+        'F',
+        'A',
+      ]);
     },
   );
 
@@ -173,6 +225,39 @@ void main() {
       expect(restarted.displayOrder('daily'), ['b', 'c', 'a']);
       expect(restarted.displayOrder('recommendations'), ['y', 'x']);
       expect(restarted.displayOrder('playlist-tabs'), isEmpty);
+    },
+  );
+
+  test(
+    'local collection views survive history edits but follow new metadata',
+    () async {
+      final track = _song(1);
+      library.tracks.add(track);
+      store = open(await temp());
+      expect(store.favorites, isEmpty);
+      expect(store.playlists, isEmpty);
+      await store.load();
+      await store.createPlaylist('Demo');
+      await store.addToPlaylist(store.playlists.single.id, track);
+      await store.toggleFavorite(track);
+      final likes = store.favorites;
+      final lists = store.playlists;
+      expect(likes.single, same(track));
+      expect(lists.single.tracks.single, same(track));
+      expect(likes.clear, throwsUnsupportedError);
+      expect(lists.single.tracks.clear, throwsUnsupportedError);
+      await store.rememberSearch('test');
+      expect(store.playlists, same(lists));
+      expect(store.favorites, same(likes));
+      final updated = _song(2, path: track.path);
+      library.tracks[0] = updated;
+      await store.refresh();
+      expect(store.playlists.single.tracks.single, same(updated));
+      expect(store.favorites.single, same(updated));
+      await store.toggleFavorite(updated);
+      expect(store.favorites, isEmpty);
+      expect(likes.single, same(track));
+      expect(lists.single.tracks.single, same(track));
     },
   );
 
@@ -300,7 +385,7 @@ void main() {
     'recovers from damaged state and retries a failed atomic write',
     () async {
       final directory = await temp();
-      final file = File('${directory.path}/collections.json');
+      final file = File(p.join(directory.path, 'collections.json'));
       final track = _song(1);
       library.tracks.add(track);
       await file.writeAsString('{"favorites":[');

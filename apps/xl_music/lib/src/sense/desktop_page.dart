@@ -1,7 +1,73 @@
 part of 'page.dart';
 
-class _MacSensePageState extends _SensePageState {
+class _DesktopSensePageState extends _SensePageState {
   SenseTarget? _promptedTarget;
+  bool _importing = false;
+
+  Future<void> _add(bool folder) async {
+    if (_importing) return;
+    setState(() => _importing = true);
+    try {
+      await widget.addMusic!(folder);
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Widget _emptyLibrary() => Column(
+    children: [
+      Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'XL Sense',
+              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+            ),
+          ),
+          _DesktopMemoryEntryButton(
+            active: c.learning || c.journal.entries.isNotEmpty,
+            narrow: true,
+            onPressed: () => _memoryHub(context, c),
+          ),
+        ],
+      ),
+      Expanded(
+        child: Center(
+          child: SingleChildScrollView(
+            child: LocalEmpty(
+              title: t('先把喜欢的歌加到曲库', 'Add music to get started'),
+              detail: t(
+                '添加后就能选歌、找相似的歌，不用登录。',
+                'Get picks and find similar tracks without signing in.',
+              ),
+              action: _importing
+                  ? Text(t('正在添加歌曲…', 'Adding music…'))
+                  : Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: () => _add(true),
+                          icon: const Icon(
+                            Icons.create_new_folder_outlined,
+                            size: 18,
+                          ),
+                          label: Text(t('添加文件夹', 'Add folder')),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => _add(false),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: Text(t('添加歌曲', 'Add songs')),
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
 
   void _checkDailyConsent() {
     if (!c.ready || !c.needsDailyConsent || !c.learning || !c.budget.enabled) {
@@ -12,6 +78,7 @@ class _MacSensePageState extends _SensePageState {
     _promptedTarget = target;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
+          c.localOnly == true ||
           !c.needsDailyConsent ||
           !c.learning ||
           !c.budget.enabled ||
@@ -23,6 +90,7 @@ class _MacSensePageState extends _SensePageState {
     });
   }
 
+  static const _narrowBreakpoint = 540.0;
   static const _wideComposerBreakpoint = 760.0;
   static const _tableBreakpoint = 680.0;
   static const _durationBreakpoint = 820.0;
@@ -33,9 +101,35 @@ class _MacSensePageState extends _SensePageState {
     final p = context.palette;
     return LayoutBuilder(
       builder: (context, box) {
+        if (c.ready &&
+            widget.addMusic != null &&
+            c.store.audio != null &&
+            c.store.allTracks.isEmpty &&
+            !c.connected &&
+            c.store.bookmarks.isEmpty &&
+            c.results.isEmpty &&
+            !c.busy) {
+          return _emptyLibrary();
+        }
+        final localAvailable =
+            c.store.audio != null && c.store.allTracks.isNotEmpty;
+        final defaultLocal = !c.connected && c.daily.recipient.isEmpty;
+        if (localAvailable && (c.localOnly ?? defaultLocal)) {
+          return LocalMixPanel(
+            store: c.store,
+            embedded: true,
+            memory: () => _memoryHub(context, c),
+            otherSource: c.connected
+                ? t('含平台音乐', 'Include streaming')
+                : c.hasModel && c.budget.enabled
+                ? t('AI 选歌', 'AI mixes')
+                : t('更多推荐', 'More mixes'),
+            onExit: () => setState(() => c.localOnly = false),
+          );
+        }
         _checkDailyConsent();
         _startOnce();
-        final narrow = box.maxWidth < 540;
+        final narrow = box.maxWidth < _narrowBreakpoint;
         final wideComposer = box.maxWidth >= _wideComposerBreakpoint;
         _short = box.maxHeight < 590;
         final ready = c.ready && !c.busy;
@@ -76,7 +170,7 @@ class _MacSensePageState extends _SensePageState {
           if (c.deck.current != null)
             (SenseMode.similar, Icons.waves_rounded, t('相似歌曲', 'Similar')),
         ];
-        final spec = _MacTableSpec.of(
+        final spec = _DesktopTableSpec.of(
           width: box.maxWidth,
           results: selected,
           showReason: c.savedName == null,
@@ -154,7 +248,7 @@ class _MacSensePageState extends _SensePageState {
                                 const Icon(Icons.insights_rounded, size: 16),
                                 if (!narrow)
                                   Text(
-                                    c.dailyEnabled
+                                    c.canDaily
                                         ? t('每日 AI 推荐', 'Daily AI mix')
                                         : t('每日推荐', 'Daily mix'),
                                     style: const TextStyle(fontSize: 13),
@@ -163,7 +257,7 @@ class _MacSensePageState extends _SensePageState {
                             ),
                           ),
                         ),
-                        _MacMemoryEntryButton(
+                        _DesktopMemoryEntryButton(
                           active: hasMemory,
                           narrow: narrow,
                           onPressed: c.ready
@@ -184,8 +278,16 @@ class _MacSensePageState extends _SensePageState {
                           child: Row(
                             spacing: 8,
                             children: [
+                              if (c.store.audio != null &&
+                                  c.store.allTracks.isNotEmpty)
+                                _DesktopQuickSceneChip(
+                                  icon: Icons.graphic_eq_rounded,
+                                  label: tr(context, '本机选歌', 'Local picks'),
+                                  onPressed: () =>
+                                      setState(() => c.localOnly = true),
+                                ),
                               for (final (mode, icon, label) in quickModes)
-                                _MacQuickSceneChip(
+                                _DesktopQuickSceneChip(
                                   key: ValueKey('sense-${mode.name}'),
                                   icon: icon,
                                   label: label,
@@ -208,6 +310,12 @@ class _MacSensePageState extends _SensePageState {
                             margin: const EdgeInsets.only(top: 12),
                             retry: () {
                               final activity = c.activity!;
+                              if (activity.discoverShortcut) {
+                                _preview(
+                                  const SenseIntent(mode: SenseMode.discover),
+                                );
+                                return;
+                              }
                               if (activity.similarShortcut) {
                                 _preview(
                                   const SenseIntent(mode: SenseMode.similar),
@@ -330,7 +438,7 @@ class _MacSensePageState extends _SensePageState {
     bool ready,
   ) {
     final p = context.palette;
-    final narrow = box.maxWidth < 540;
+    final narrow = box.maxWidth < _narrowBreakpoint;
     final wide = box.maxWidth >= _wideComposerBreakpoint;
     final showRefresh = c.connected && _refresh;
     final showSearch = c.connected && _search;
@@ -398,8 +506,14 @@ class _MacSensePageState extends _SensePageState {
               search: _search,
               ai: _ai && _aiAvailable,
               onRefreshChanged: (v) => setState(() => _refresh = v),
-              onSearchChanged: (v) => setState(() => _search = v),
-              onAiChanged: (v) => setState(() => _ai = v),
+              onSearchChanged: (v) => setState(() {
+                _manualOptionsPicked = true;
+                _search = v;
+              }),
+              onAiChanged: (v) => setState(() {
+                _manualOptionsPicked = true;
+                _ai = v;
+              }),
             ),
           )
         : null;
@@ -480,8 +594,17 @@ class _MacSensePageState extends _SensePageState {
                           child: Row(
                             spacing: 6,
                             children: [
+                              if (c.store.audio != null &&
+                                  c.store.allTracks.isNotEmpty)
+                                _DesktopQuickSceneChip(
+                                  compact: true,
+                                  icon: Icons.graphic_eq_rounded,
+                                  label: tr(context, '本机选歌', 'Local picks'),
+                                  onPressed: () =>
+                                      setState(() => c.localOnly = true),
+                                ),
                               for (final (mode, icon, label) in quickModes)
-                                _MacQuickSceneChip(
+                                _DesktopQuickSceneChip(
                                   key: ValueKey('sense-${mode.name}'),
                                   icon: icon,
                                   label: label,
@@ -517,7 +640,7 @@ class _MacSensePageState extends _SensePageState {
     );
   }
 
-  Widget _resultsHeader(BoxConstraints box, _MacTableSpec spec) {
+  Widget _resultsHeader(BoxConstraints box, _DesktopTableSpec spec) {
     final p = context.palette;
     final ready = c.ready && !c.busy;
     final selected = c.results;
@@ -528,6 +651,9 @@ class _MacSensePageState extends _SensePageState {
     final usage = !c.busy && c.savedName == null && c.previewRun != null
         ? _usage(c.previewRun!)
         : '';
+    final sharedReason = spec.sharedReason;
+    final showUsage =
+        usage.isNotEmpty && (c.previewRun!.tokens > 0 || c.showingMemoryMix);
     final infoLines = [
       if (summary.isNotEmpty) summary,
       if (!c.busy && c.savedName == null && impact.isNotEmpty) impact,
@@ -596,13 +722,13 @@ class _MacSensePageState extends _SensePageState {
               case 'remember':
                 _remember(context, c);
               case 'inspect':
-                showSenseInspector(context, c);
+                showSenseInspector(context, c, ranking: true);
             }
           },
           itemBuilder: (_) => [
             if (c.deck.current != null && box.maxWidth < 480)
               PopupMenuItem(value: 'append', child: Text(t('追加队列', 'Append'))),
-            if (c.showingDaily && c.canDaily)
+            if ((c.showingDaily && c.canDaily) || c.showingMemoryMix)
               PopupMenuItem(
                 value: 'refreshDaily',
                 child: Text(t('刷新今日推荐', 'Refresh daily mix')),
@@ -630,6 +756,12 @@ class _MacSensePageState extends _SensePageState {
       ],
     );
 
+    final platform = selected.where((r) => r.row is CloudMusicRow).length;
+    final local = selected.length - platform;
+    final sourceText = [
+      if (platform > 0) t('平台 $platform 首', '$platform streaming'),
+      if (local > 0) t('本机 $local 首', '$local local'),
+    ].join(' · ');
     final title = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -642,13 +774,14 @@ class _MacSensePageState extends _SensePageState {
                       c.savedName ??
                       (c.showingDaily
                           ? t('今日 AI 推荐', 'Daily AI mix')
+                          : c.showingMemoryMix
+                          ? c.learning
+                                ? t('今日记忆推荐', 'Today’s memory mix')
+                                : t('今日推荐', 'Today’s mix')
                           : t('推荐预览', 'Your mix')),
                 ),
                 TextSpan(
-                  text: t(
-                    '   ${selected.length} 首',
-                    '   ${selected.length} tracks',
-                  ),
+                  text: '   $sourceText',
                   style: TextStyle(
                     color: p.muted,
                     fontSize: 13.5,
@@ -666,13 +799,16 @@ class _MacSensePageState extends _SensePageState {
             ),
           ),
         ),
-        if (infoLines.isNotEmpty) ...[
+        if (infoLines.isNotEmpty || c.showingDaily) ...[
           const SizedBox(width: 4),
           Tooltip(
-            message: infoLines,
+            message: [
+              if (infoLines.isNotEmpty) infoLines,
+              t('查看推荐过程', 'View ranking details'),
+            ].join('\n'),
             child: IconButton(
               key: const ValueKey('sense-mix-details'),
-              onPressed: () => showSenseInspector(context, c),
+              onPressed: () => showSenseInspector(context, c, ranking: true),
               style: IconButton.styleFrom(
                 foregroundColor: p.subtle,
                 minimumSize: const Size.square(28),
@@ -705,10 +841,46 @@ class _MacSensePageState extends _SensePageState {
           const SizedBox(height: 6),
           actions,
         ],
+        if (!c.busy &&
+            c.savedName == null &&
+            (showUsage || impact.isNotEmpty || sharedReason != null))
+          Padding(
+            key: const ValueKey('sense-mix-context'),
+            padding: const EdgeInsets.only(top: 4),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 3,
+              children: [
+                if (impact.isNotEmpty)
+                  Text(impact, style: TextStyle(color: p.muted, fontSize: 12)),
+                if (sharedReason != null)
+                  Tooltip(
+                    message: sharedReason,
+                    constraints: const BoxConstraints(maxWidth: 360),
+                    child: Text(
+                      sharedReason,
+                      key: const ValueKey('sense-shared-reason'),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.muted, fontSize: 12),
+                    ),
+                  ),
+                if (showUsage)
+                  Text(usage, style: TextStyle(color: p.muted, fontSize: 12)),
+              ],
+            ),
+          ),
+        if (!c.busy &&
+            c.showingDaily &&
+            platform == 0 &&
+            (c.connected || c.cloud.accounts.connectionIssues.isNotEmpty) &&
+            c.missing.isEmpty &&
+            !c.dailyFailed)
+          _PlatformGap(c),
         SenseQueueBar(controller: c),
         if (spec.table) ...[
           const SizedBox(height: 12),
-          _MacSenseTableHeader(spec: spec),
+          _DesktopSenseTableHeader(spec: spec),
           const SizedBox(height: 4),
         ] else
           const SizedBox(height: 10),
@@ -720,27 +892,35 @@ class _MacSensePageState extends _SensePageState {
     BoxConstraints box,
     List<SenseResult> selected,
     bool ready,
-    _MacTableSpec spec,
+    _DesktopTableSpec spec,
   ) {
     final p = context.palette;
-    final narrow = box.maxWidth < 540;
+    final narrow = box.maxWidth < _narrowBreakpoint;
     return SliverList.builder(
       itemCount: selected.length,
       itemBuilder: (context, index) {
         final item = selected[index];
+        // Explain the first track in each run in full. Only repeated generic
+        // explanations get a shorter label. Keep individual evidence intact.
+        final repeated =
+            spec.showReason &&
+            index > 0 &&
+            item.reason == selected[index - 1].reason;
+        final label = repeated ? compactSenseReason(item.reason) : null;
         final row = item.row;
         final local = row is LocalMusicRow;
         final active = c.player.matchesRow(row, c.deck.current);
         final artist = row.artist.trim().isEmpty
             ? t('未知艺术家', 'Unknown artist')
             : row.artist;
-        final album = _macAlbumOf(row).trim();
-        final durationMs = _macDurationMsOf(row);
+        final album = _albumOf(row).trim();
+        final durationMs = _durationMsOf(row);
         return StaggeredEntrance(
           key: ValueKey(item.id),
           index: index,
-          offsetY: 10,
-          duration: Motion.normal,
+          offsetY: 6,
+          scaleBegin: 1,
+          duration: Motion.press,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: MusicRowSurface(
@@ -775,6 +955,16 @@ class _MacSensePageState extends _SensePageState {
                   },
                 );
                 final titleRow = trackTitle(row, active);
+                final why = _DesktopReasonButton(
+                  item: item,
+                  label: label ?? item.reason,
+                  spec: spec,
+                  width: box.maxWidth,
+                  highlighted: hovered || focused,
+                  onPressed: ready
+                      ? () => guard(context, () => _why(context, c, item))
+                      : null,
+                );
                 final actionButtons = AnimatedOpacity(
                   opacity: hovered || focused || narrow ? 1 : .48,
                   duration: Motion.duration(context, Motion.fast),
@@ -791,6 +981,7 @@ class _MacSensePageState extends _SensePageState {
                       mainAxisSize: MainAxisSize.min,
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
+                        if (spec.sharedReason != null) why,
                         if (local)
                           IconButton(
                             tooltip: t('编辑标签', 'Edit tags'),
@@ -846,66 +1037,7 @@ class _MacSensePageState extends _SensePageState {
                           playingIndicator(),
                           const SizedBox(width: 6),
                         ],
-                        if (spec.showReason)
-                          Tooltip(
-                            message: t(
-                              '查看推荐理由，调整偏好',
-                              'Why this song? Adjust preferences',
-                            ),
-                            child: TextButton(
-                              key: ValueKey('sense-why-${item.id}'),
-                              onPressed: ready
-                                  ? () => guard(
-                                      context,
-                                      () => _why(context, c, item),
-                                    )
-                                  : null,
-                              style: TextButton.styleFrom(
-                                foregroundColor: hovered || focused
-                                    ? p.accentInk
-                                    : p.muted,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                minimumSize: const Size(32, 32),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: narrow
-                                  ? const Icon(
-                                      Icons.info_outline_rounded,
-                                      size: 17,
-                                    )
-                                  : ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        maxWidth: (box.maxWidth * .32).clamp(
-                                          130.0,
-                                          210.0,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              item.reason,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w400,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          const Icon(
-                                            Icons.chevron_right_rounded,
-                                            size: 15,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                            ),
-                          ),
+                        if (spec.showReason) why,
                         actionButtons,
                       ],
                     ),
@@ -914,7 +1046,7 @@ class _MacSensePageState extends _SensePageState {
 
                 return Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: _MacTableSpec.edge,
+                    horizontal: _DesktopTableSpec.edge,
                     vertical: 7,
                   ),
                   decoration: musicRowDecoration(
@@ -926,7 +1058,7 @@ class _MacSensePageState extends _SensePageState {
                   child: Row(
                     children: [
                       SizedBox(
-                        width: _MacTableSpec.indexWidth,
+                        width: _DesktopTableSpec.indexWidth,
                         child: Center(
                           child: active
                               ? playingIndicator()
@@ -948,11 +1080,11 @@ class _MacSensePageState extends _SensePageState {
                                 ),
                         ),
                       ),
-                      const SizedBox(width: _MacTableSpec.indexGap),
+                      const SizedBox(width: _DesktopTableSpec.indexGap),
                       artwork,
-                      const SizedBox(width: _MacTableSpec.artGap),
+                      const SizedBox(width: _DesktopTableSpec.artGap),
                       Expanded(flex: spec.songFlex, child: titleRow),
-                      const SizedBox(width: _MacTableSpec.columnGap),
+                      const SizedBox(width: _DesktopTableSpec.columnGap),
                       Expanded(
                         flex: spec.artistFlex,
                         child: Text(
@@ -963,7 +1095,7 @@ class _MacSensePageState extends _SensePageState {
                         ),
                       ),
                       if (spec.showAlbum) ...[
-                        const SizedBox(width: _MacTableSpec.columnGap),
+                        const SizedBox(width: _DesktopTableSpec.columnGap),
                         Expanded(
                           flex: spec.albumFlex,
                           child: Text(
@@ -975,70 +1107,19 @@ class _MacSensePageState extends _SensePageState {
                         ),
                       ],
                       if (spec.showReason) ...[
-                        const SizedBox(width: _MacTableSpec.columnGap),
+                        const SizedBox(width: _DesktopTableSpec.columnGap),
                         Expanded(
                           flex: spec.reasonFlex,
                           child: Align(
                             alignment: Alignment.centerLeft,
-                            child: Tooltip(
-                              message: t(
-                                '查看推荐理由，调整偏好',
-                                'Why this song? Adjust preferences',
-                              ),
-                              child: TextButton(
-                                key: ValueKey('sense-why-${item.id}'),
-                                onPressed: ready
-                                    ? () => guard(
-                                        context,
-                                        () => _why(context, c, item),
-                                      )
-                                    : null,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: hovered || focused
-                                      ? p.accentInk
-                                      : p.muted,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: _MacTableSpec.reasonPad,
-                                    vertical: 4,
-                                  ),
-                                  minimumSize: const Size(32, 30),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                  alignment: Alignment.centerLeft,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        item.reason,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w400,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Icon(
-                                      Icons.chevron_right_rounded,
-                                      size: 15,
-                                      color: hovered || focused
-                                          ? p.accentInk
-                                          : p.subtle,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                            child: why,
                           ),
                         ),
                       ],
                       if (spec.showDuration) ...[
-                        const SizedBox(width: _MacTableSpec.metaGap),
+                        const SizedBox(width: _DesktopTableSpec.metaGap),
                         SizedBox(
-                          width: _MacTableSpec.durationWidth,
+                          width: _DesktopTableSpec.durationWidth,
                           child: Text(
                             durationMs > 0
                                 ? clockText(Duration(milliseconds: durationMs))
@@ -1054,7 +1135,7 @@ class _MacSensePageState extends _SensePageState {
                           ),
                         ),
                       ],
-                      const SizedBox(width: _MacTableSpec.actionGap),
+                      const SizedBox(width: _DesktopTableSpec.actionGap),
                       SizedBox(
                         width: spec.actionsWidth,
                         child: Align(
@@ -1074,20 +1155,112 @@ class _MacSensePageState extends _SensePageState {
   }
 }
 
-String _macAlbumOf(MusicRow row) => switch (row) {
+class _DesktopReasonButton extends StatelessWidget {
+  const _DesktopReasonButton({
+    required this.item,
+    required this.label,
+    required this.spec,
+    required this.width,
+    required this.highlighted,
+    required this.onPressed,
+  });
+
+  final SenseResult item;
+  final String label;
+  final _DesktopTableSpec spec;
+  final double width;
+  final bool highlighted;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final key = ValueKey('sense-why-${item.id}');
+    final hint = tr(
+      context,
+      '查看推荐理由，调整偏好',
+      'Why this song? Adjust preferences',
+    );
+    final shared = spec.sharedReason != null;
+    final narrow = width < _DesktopSensePageState._narrowBreakpoint;
+    final content = Semantics(
+      label: '${item.row.title} · ${item.reason}',
+      hint: hint,
+      excludeSemantics: true,
+      child: shared || narrow
+          ? Icon(
+              shared ? Icons.tune_rounded : Icons.info_outline_rounded,
+              size: shared ? 18 : 17,
+            )
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: spec.table ? 12.5 : 12,
+                      height: 1.25,
+                      fontWeight: FontWeight.w400,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 15,
+                  color: highlighted ? p.accentInk : p.subtle,
+                ),
+              ],
+            ),
+    );
+    return Tooltip(
+      message: [if (item.reason.isNotEmpty) item.reason, hint].join('\n'),
+      constraints: const BoxConstraints(maxWidth: 360),
+      excludeFromSemantics: true,
+      showOnFocus: true,
+      child: shared
+          ? IconButton(key: key, onPressed: onPressed, icon: content)
+          : TextButton(
+              key: key,
+              onPressed: onPressed,
+              style: TextButton.styleFrom(
+                foregroundColor: highlighted ? p.accentInk : p.muted,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: _DesktopTableSpec.reasonPad,
+                  vertical: 4,
+                ),
+                fixedSize: Size.infinite,
+                minimumSize: const Size(32, 32),
+                maximumSize: !spec.table && !narrow
+                    ? Size((width * .32).clamp(130.0, 210.0), double.infinity)
+                    : null,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                alignment: Alignment.centerLeft,
+              ),
+              child: content,
+            ),
+    );
+  }
+}
+
+String _albumOf(MusicRow row) => switch (row) {
   LocalMusicRow(:final track) => track.album,
   CloudMusicRow(:final item) => item.album,
 };
 
-int _macDurationMsOf(MusicRow row) => switch (row) {
+int _durationMsOf(MusicRow row) => switch (row) {
   LocalMusicRow(:final track) => track.durationMs,
   CloudMusicRow(:final item) => item.durationMs,
 };
 
-class _MacTableSpec {
-  const _MacTableSpec({
+class _DesktopTableSpec {
+  const _DesktopTableSpec({
     required this.table,
     required this.showReason,
+    required this.sharedReason,
     required this.showAlbum,
     required this.showDuration,
     required this.actionsWidth,
@@ -1097,21 +1270,33 @@ class _MacTableSpec {
     required this.reasonFlex,
   });
 
-  factory _MacTableSpec.of({
+  factory _DesktopTableSpec.of({
     required double width,
     required List<SenseResult> results,
     required bool showReason,
   }) {
-    final table = width >= _MacSensePageState._tableBreakpoint;
+    final table = width >= _DesktopSensePageState._tableBreakpoint;
+    // A single explanation for the whole mix belongs above the rows.
+    // Keep a focusable feedback action for each track in either layout.
+    final sharedReason =
+        showReason &&
+            results.length >= 3 &&
+            results.first.reason.isNotEmpty &&
+            results.every((e) => e.reason == results.first.reason)
+        ? results.first.reason
+        : null;
+    showReason = showReason && sharedReason == null;
     final hasLocal = results.any((e) => e.row is LocalMusicRow);
-    final hasAlbum = results.any((e) => _macAlbumOf(e.row).trim().isNotEmpty);
-    final hasDuration = results.any((e) => _macDurationMsOf(e.row) > 0);
+    final hasAlbum = results.any((e) => _albumOf(e.row).trim().isNotEmpty);
+    final hasDuration = results.any((e) => _durationMsOf(e.row) > 0);
     final showAlbum =
         table &&
         hasAlbum &&
-        (showReason ? width >= _MacSensePageState._albumBreakpoint : true);
+        (showReason ? width >= _DesktopSensePageState._albumBreakpoint : true);
     final showDuration =
-        table && hasDuration && width >= _MacSensePageState._durationBreakpoint;
+        table &&
+        hasDuration &&
+        width >= _DesktopSensePageState._durationBreakpoint;
     final (songFlex, artistFlex, albumFlex, reasonFlex) = switch ((
       showAlbum,
       showReason,
@@ -1121,12 +1306,13 @@ class _MacTableSpec {
       (true, false) => (5, 3, 3, 0),
       (false, false) => (5, 3, 0, 0),
     };
-    return _MacTableSpec(
+    return _DesktopTableSpec(
       table: table,
       showReason: showReason,
+      sharedReason: sharedReason,
       showAlbum: showAlbum,
       showDuration: showDuration,
-      actionsWidth: hasLocal ? 68.0 : 34.0,
+      actionsWidth: (hasLocal ? 68.0 : 34.0) + (sharedReason == null ? 0 : 34),
       songFlex: songFlex,
       artistFlex: artistFlex,
       albumFlex: albumFlex,
@@ -1147,6 +1333,7 @@ class _MacTableSpec {
 
   final bool table;
   final bool showReason;
+  final String? sharedReason;
   final bool showAlbum;
   final bool showDuration;
   final double actionsWidth;
@@ -1156,10 +1343,10 @@ class _MacTableSpec {
   final int reasonFlex;
 }
 
-class _MacSenseTableHeader extends StatelessWidget {
-  const _MacSenseTableHeader({required this.spec});
+class _DesktopSenseTableHeader extends StatelessWidget {
+  const _DesktopSenseTableHeader({required this.spec});
 
-  final _MacTableSpec spec;
+  final _DesktopTableSpec spec;
 
   @override
   Widget build(BuildContext context) {
@@ -1175,9 +1362,9 @@ class _MacSenseTableHeader extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
-            _MacTableSpec.edge + 1,
+            _DesktopTableSpec.edge + 1,
             0,
-            _MacTableSpec.edge + 1,
+            _DesktopTableSpec.edge + 1,
             8,
           ),
           child: DefaultTextStyle.merge(
@@ -1187,42 +1374,44 @@ class _MacSenseTableHeader extends StatelessWidget {
             child: Row(
               children: [
                 const SizedBox(
-                  width: _MacTableSpec.indexWidth,
+                  width: _DesktopTableSpec.indexWidth,
                   child: Text('#', textAlign: TextAlign.center),
                 ),
                 const SizedBox(
                   width:
-                      _MacTableSpec.indexGap +
-                      _MacTableSpec.artSize +
-                      _MacTableSpec.artGap,
+                      _DesktopTableSpec.indexGap +
+                      _DesktopTableSpec.artSize +
+                      _DesktopTableSpec.artGap,
                 ),
                 Expanded(flex: spec.songFlex, child: Text(t('歌曲', 'Song'))),
-                const SizedBox(width: _MacTableSpec.columnGap),
+                const SizedBox(width: _DesktopTableSpec.columnGap),
                 Expanded(flex: spec.artistFlex, child: Text(t('歌手', 'Artist'))),
                 if (spec.showAlbum) ...[
-                  const SizedBox(width: _MacTableSpec.columnGap),
+                  const SizedBox(width: _DesktopTableSpec.columnGap),
                   Expanded(flex: spec.albumFlex, child: Text(t('专辑', 'Album'))),
                 ],
                 if (spec.showReason) ...[
-                  const SizedBox(width: _MacTableSpec.columnGap),
+                  const SizedBox(width: _DesktopTableSpec.columnGap),
                   Expanded(
                     flex: spec.reasonFlex,
                     child: Padding(
                       padding: const EdgeInsets.only(
-                        left: _MacTableSpec.reasonPad,
+                        left: _DesktopTableSpec.reasonPad,
                       ),
                       child: Text(t('推荐理由', 'Why this')),
                     ),
                   ),
                 ],
                 if (spec.showDuration) ...[
-                  const SizedBox(width: _MacTableSpec.metaGap),
+                  const SizedBox(width: _DesktopTableSpec.metaGap),
                   SizedBox(
-                    width: _MacTableSpec.durationWidth,
+                    width: _DesktopTableSpec.durationWidth,
                     child: Text(t('时长', 'Time'), textAlign: TextAlign.right),
                   ),
                 ],
-                SizedBox(width: _MacTableSpec.actionGap + spec.actionsWidth),
+                SizedBox(
+                  width: _DesktopTableSpec.actionGap + spec.actionsWidth,
+                ),
               ],
             ),
           ),
@@ -1237,8 +1426,8 @@ final _mixButton = actionButtonStyle.copyWith(
   fixedSize: const WidgetStatePropertyAll(Size.fromHeight(34)),
 );
 
-class _MacMemoryEntryButton extends StatelessWidget {
-  const _MacMemoryEntryButton({
+class _DesktopMemoryEntryButton extends StatelessWidget {
+  const _DesktopMemoryEntryButton({
     required this.active,
     required this.narrow,
     required this.onPressed,
@@ -1289,8 +1478,8 @@ class _MacMemoryEntryButton extends StatelessWidget {
   }
 }
 
-class _MacQuickSceneChip extends StatefulWidget {
-  const _MacQuickSceneChip({
+class _DesktopQuickSceneChip extends StatefulWidget {
+  const _DesktopQuickSceneChip({
     super.key,
     required this.icon,
     required this.label,
@@ -1304,10 +1493,10 @@ class _MacQuickSceneChip extends StatefulWidget {
   final bool compact;
 
   @override
-  State<_MacQuickSceneChip> createState() => _MacQuickSceneChipState();
+  State<_DesktopQuickSceneChip> createState() => _DesktopQuickSceneChipState();
 }
 
-class _MacQuickSceneChipState extends State<_MacQuickSceneChip> {
+class _DesktopQuickSceneChipState extends State<_DesktopQuickSceneChip> {
   bool _hovered = false;
 
   @override

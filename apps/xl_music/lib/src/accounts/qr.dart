@@ -23,6 +23,18 @@ abstract interface class QrArtistSearchProvider {
   );
 }
 
+/// Catalog playlist search is distinct from listing the user's library.
+/// Only a connector with this capability receives playlist search terms.
+abstract interface class QrPlaylistSearchProvider {
+  Future<AccountPage> searchPlaylists(
+    String? credential,
+    String query,
+    int offset,
+    int limit,
+    AccountOperation op,
+  );
+}
+
 abstract interface class QrFavoriteProvider {
   Future<void> setFavorite(
     String credential,

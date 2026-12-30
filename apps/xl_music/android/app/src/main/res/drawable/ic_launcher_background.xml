@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Full-bleed XLMusic porcelain glaze substrate -->
+    <path android:pathData="M0,0H108V108H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="108"
+                android:endY="108"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FFF5FAFE"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFEAF4FA"
+                    android:offset="0.52" />
+                <item
+                    android:color="#FFD7EBF7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft upper-left studio sheen -->
+    <path
+        android:fillAlpha="0.38"
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M-22,20a46,46 0 1,0 92,0a46,46 0 1,0 -92,0" />
+
+    <!-- Subtle concentric acoustic vinyl arcs for launcher parallax depth -->
+    <path
+        android:pathData="M44,82a38,38 0 1,0 76,0a38,38 0 1,0 -76,0"
+        android:strokeAlpha="0.42"
+        android:strokeColor="#FFBEDBF0"
+        android:strokeWidth="1.2" />
+    <path
+        android:pathData="M30,82a52,52 0 1,0 104,0a52,52 0 1,0 -104,0"
+        android:strokeAlpha="0.28"
+        android:strokeColor="#FFBEDBF0"
+        android:strokeWidth="1.0" />
+    <path
+        android:pathData="M16,82a66,66 0 1,0 132,0a66,66 0 1,0 -132,0"
+        android:strokeAlpha="0.18"
+        android:strokeColor="#FFBEDBF0"
+        android:strokeWidth="0.9" />
+</vector>

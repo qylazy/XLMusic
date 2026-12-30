@@ -6,6 +6,92 @@ import 'app_language.dart';
 import 'account_ui.dart';
 import 'accounts/models.dart';
 import 'design.dart';
+import 'motion_tokens.dart';
+
+/// Compact desktop actions share the row's material and keep an independent
+/// keyboard outline. No per-cell ink animation or theme resolution on scroll.
+class MusicRowAction extends StatefulWidget {
+  const MusicRowAction({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.favorite = false,
+    super.key,
+  });
+
+  final String tooltip;
+  final Widget icon;
+  final VoidCallback? onPressed;
+  final bool favorite;
+
+  @override
+  State<MusicRowAction> createState() => _MusicRowActionState();
+}
+
+class _MusicRowActionState extends State<MusicRowAction> {
+  bool _hover = false;
+  bool _focus = false;
+  bool _press = false;
+
+  void _pressing(bool down) {
+    if (mounted && down != _press) setState(() => _press = down);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final action = widget.onPressed;
+    final enabled = action != null;
+    final p = context.palette;
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      child: Tooltip(
+        message: widget.tooltip,
+        positionDelegate: widget.favorite ? favoriteTooltipPosition : null,
+        child: FocusableActionDetector(
+          enabled: enabled,
+          mouseCursor: enabled
+              ? SystemMouseCursors.click
+              : SystemMouseCursors.basic,
+          onShowHoverHighlight: (v) => setState(() => _hover = v),
+          onShowFocusHighlight: (v) => setState(() => _focus = v),
+          actions: {
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                action?.call();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: action,
+            onTapDown: enabled ? (_) => _pressing(true) : null,
+            onTapUp: enabled ? (_) => _pressing(false) : null,
+            onTapCancel: enabled ? () => _pressing(false) : null,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                color: enabled && (_hover || _press)
+                    ? p.ink.withValues(alpha: _press ? .13 : .07)
+                    : null,
+                border: _focus && enabled
+                    ? Border.all(color: p.accentInk)
+                    : null,
+              ),
+              child: Center(
+                child: _press && !Motion.reduced(context)
+                    ? Transform.scale(scale: .92, child: widget.icon)
+                    : widget.icon,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 // Keep the label on this row, clear of the adjacent play control.
 Offset favoriteTooltipPosition(TooltipPositionContext p) => Offset(
@@ -103,6 +189,7 @@ class MusicTrackTitle extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 14,
+              height: 1.32,
               color: color,
               fontWeight: FontWeight.w600,
               letterSpacing: -0.15,

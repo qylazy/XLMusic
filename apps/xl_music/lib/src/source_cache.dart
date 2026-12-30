@@ -4,7 +4,11 @@ final class _SourceFlight {
   String? _cancelled;
   HttpClient? client;
 
-  Future<HttpClient> open(Uri uri, {bool useSystemProxy = false}) async {
+  Future<HttpClient> open(
+    Uri uri, {
+    bool useSystemProxy = false,
+    Future<int?> Function()? mobileProxyPort,
+  }) async {
     const ioDeadline = SourceStore._ioDeadline;
     const rejectRoute = FormatException('拒绝代理或跳转');
     check();
@@ -12,16 +16,18 @@ final class _SourceFlight {
     Future<List<InternetAddress>> lookup() =>
         InternetAddress.lookup(uri.host).timeout(ioDeadline);
 
-    // Opted-in macOS calls need DNS before HttpClient chooses DIRECT or CONNECT.
-    final checkedAddresses = useSystemProxy && Platform.isMacOS
+    // Check DNS first. Only an explicitly enabled, local HTTPS proxy may
+    // resolve Fake-IP addresses, and it never sees plain HTTP requests.
+    final checkedAddresses =
+        useSystemProxy && (Platform.isMacOS || Platform.isWindows || Platform.isAndroid)
         ? await lookup()
         : null;
     check();
     final proxyPort =
         checkedAddresses != null && containsOnlySourceFakeIps(checkedAddresses)
-        ? macSystemConnectPort(uri) ??
+        ? (Platform.isAndroid ? await mobileProxyPort?.call() : systemConnectPort(uri)) ??
               (throw const FormatException(
-                '此音源域名使用 Fake-IP，但 macOS 没有适用的 127.0.0.1 HTTPS 系统代理',
+                '此音源域名使用 Fake-IP，但系统没有适用的 127.0.0.1 HTTPS 代理',
               ))
         : null;
 
@@ -293,7 +299,7 @@ extension on SourceStore {
         }
       });
 
-  static Future<String> _download(
+  Future<String> _download(
     Uri uri,
     Directory staging,
     _SourceFlight flight, {
@@ -301,7 +307,11 @@ extension on SourceStore {
   }) async {
     const ioDeadline = SourceStore._ioDeadline;
     const audioLimit = SourceStore._audioLimit;
-    final client = await flight.open(uri, useSystemProxy: useSystemProxy);
+    final client = await flight.open(
+      uri,
+      useSystemProxy: useSystemProxy,
+      mobileProxyPort: mobileProxyPort,
+    );
     try {
       final request = await client.getUrl(uri).timeout(ioDeadline);
       flight.check();

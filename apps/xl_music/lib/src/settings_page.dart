@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +19,8 @@ import 'desktop_lyrics_settings.dart';
 import 'desktop_controls.dart';
 import 'diagnostic_log.dart';
 import 'local_cover_lookup.dart';
+import 'lyric_readings.dart';
+import 'lyric_source_names.dart';
 import 'lyrics_controller.dart';
 import 'motion.dart';
 import 'player_preferences.dart';
@@ -212,7 +216,7 @@ class _SettingsPageState extends State<SettingsPage> {
           trailing: SettingChoice<StartPage>(
             key: const ValueKey('settings-start-page'),
             selection: preferences.startPage,
-            values: StartPage.values,
+            values: StartPage.values.where((v) => v != StartPage.home).toList(),
             label: (value) => _text(value.zh, value.en),
             onSelect: (value) =>
                 guard(context, () => preferences.update(startPage: value)),
@@ -222,10 +226,14 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.layers_outlined,
           title: _text('后台运行', 'Keep running in background'),
           description: desktop == null
-              ? _text('适用于 macOS', 'Available on macOS')
+              ? _text('适用于 macOS 和 Windows', 'Available on macOS and Windows')
               : _text(
-                  '关闭窗口后继续播放，可从 Dock 返回',
-                  'Keep playing when the window closes',
+                  Platform.isWindows
+                      ? '关闭窗口后继续播放，可从系统托盘返回'
+                      : '关闭窗口后继续播放，可从 Dock 返回',
+                  Platform.isWindows
+                      ? 'Keep playing when closed. Reopen from the system tray.'
+                      : 'Keep playing when the window closes',
                 ),
           trailing: Switch(
             key: const ValueKey('settings-background'),
@@ -304,7 +312,7 @@ class _SettingsPageState extends State<SettingsPage> {
           icon: Icons.notifications_none_rounded,
           title: _text('切歌时通知', 'Notify on track change'),
           description: desktop == null
-              ? _text('适用于 macOS', 'Available on macOS')
+              ? _text('适用于 macOS 和 Windows', 'Available on macOS and Windows')
               : _text(
                   '在系统通知中显示歌名和歌手',
                   'Show the title and artist in system notifications',
@@ -318,8 +326,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     if (value && !await desktop.requestNotifications()) {
                       throw StateError(
                         _text(
-                          '请在 macOS 系统设置中允许 XLMusic 发送通知',
-                          'Allow XLMusic notifications in macOS System Settings',
+                          '请在系统设置中允许 XLMusic 发送通知',
+                          'Allow XLMusic notifications in system settings',
                         ),
                       );
                     }
@@ -399,7 +407,11 @@ class _SettingsPageState extends State<SettingsPage> {
                 key: const ValueKey('settings-lyric-priority'),
                 selection: widget.lyrics.preferredSource,
                 values: [null, ...widget.lyrics.installedSources],
-                label: (source) => source?.label ?? _text('自动匹配', 'Automatic'),
+                menuWidth: languageOf(context) == AppLanguage.english
+                    ? 230
+                    : 174,
+                label: (source) =>
+                    source?.labelFor(context) ?? _text('自动匹配', 'Automatic'),
                 onSelect: (source) => guard(
                   context,
                   () => widget.lyrics.setPreferredSource(source),
@@ -441,6 +453,25 @@ class _SettingsPageState extends State<SettingsPage> {
                   key: ValueKey(key),
                   value: value,
                   onChanged: (next) => guard(context, () => update(next)),
+                ),
+              ),
+            if (display.romanization)
+              SettingRow(
+                icon: Icons.record_voice_over_outlined,
+                title: _text('缺少中文注音时', 'Missing Chinese romanization'),
+                trailing: SettingChoice<ReadingMode>(
+                  selection: widget.lyrics.readingMode,
+                  values: ReadingMode.values,
+                  label: (mode) => switch (mode) {
+                    ReadingMode.automatic => _text('自动识别', 'Automatic'),
+                    ReadingMode.jyutping => _text('粤拼', 'Jyutping'),
+                    ReadingMode.pinyin => _text('普通话拼音', 'Pinyin'),
+                    ReadingMode.sourceOnly => _text('不补全', 'Leave blank'),
+                  },
+                  onSelect: (mode) => guard(
+                    context,
+                    () => widget.lyrics.setDisplay(readingMode: mode),
+                  ),
                 ),
               ),
             SettingRow(

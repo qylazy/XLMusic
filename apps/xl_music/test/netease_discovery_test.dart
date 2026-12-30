@@ -21,6 +21,99 @@ const _public = '/personalized/playlist';
 
 void main() {
   test(
+    'playlist search requests type 1000, maps creators and respects pages',
+    () async {
+      const path = '/cloudsearch/pc';
+      final fixture = _Fixture([
+        (
+          path,
+          _reply(200, {
+            'result': {
+              'playlists': [
+                {
+                  'id': 101,
+                  'name': '晚风',
+                  'creator': {'nickname': '小蓝'},
+                  'coverImgUrl': 'https://p1.music.126.net/test/123.jpg',
+                },
+              ],
+              'playlistCount': 2,
+            },
+          }),
+        ),
+        (_profile, _account()),
+        (_tracks, _detail(101, [20])),
+        (_songs, _songDetails([20])),
+        (
+          path,
+          _reply(200, {
+            'result': {
+              'playlists': [
+                {'id': '102', 'name': '晚风 2'},
+              ],
+              'playlistCount': 2,
+            },
+          }),
+        ),
+        (
+          path,
+          _reply(200, {
+            'result': {'playlistCount': 0},
+          }),
+        ),
+        (
+          path,
+          _reply(200, {
+            'result': {
+              'playlists': [
+                {'name': '无效'},
+              ],
+              'playlistCount': 1,
+            },
+          }),
+        ),
+      ]);
+      Future<AccountPage> page(int offset) => fixture.provider.searchPlaylists(
+        _credential,
+        '晚风',
+        offset,
+        1,
+        AccountOperation(),
+      );
+      final first = await page(0);
+      expect(fixture.payloads.single['type'], 1000);
+      expect(fixture.payloads.single['s'], '晚风');
+      expect(fixture.payloads.single['limit'], 1);
+      expect(first.nextOffset, 1);
+      final item = first.items.single;
+      expect(item.subtitle, '小蓝');
+      expect(item.coverUrl?.host, 'p1.music.126.net');
+      expect(
+        item.sourceUrl.toString(),
+        'https://music.163.com/playlist?id=101',
+      );
+      final songs = await fixture.provider.page(
+        _credential,
+        item.id,
+        0,
+        2,
+        AccountOperation(),
+      );
+      expect(fixture.payloads[2]['id'], item.id);
+      expect(songs.items.single.id, '20');
+      final last = await page(first.nextOffset!);
+      expect(fixture.payloads.last['offset'], 1);
+      expect(last.nextOffset, isNull);
+      expect(last.items.single.id, '102');
+      expect((await page(0)).items, isEmpty);
+      await expectLater(
+        page(0),
+        throwsA(_error(AccountErrorCode.invalidResponse)),
+      );
+    },
+  );
+
+  test(
     'pages tracks from the verified owner’s explicitly marked playlist',
     () async {
       final otherPlaylists = _lists([

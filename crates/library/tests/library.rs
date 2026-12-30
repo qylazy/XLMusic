@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use tempfile::tempdir;
-use xl_library::{import_paths, remove, search};
+use xl_library::{import_files, import_paths, remove, search, search_ordered};
 
 fn path(p: &Path) -> String {
     p.to_str().unwrap().to_owned()
@@ -35,6 +35,40 @@ fn wav(file: &Path, title: Option<&str>) {
 }
 
 #[test]
+fn flat_import_reports_committed_work_and_skips_bad_files_without_walking() {
+    let dir = tempdir().unwrap();
+    let db = path(&dir.path().join("index.sqlite"));
+    let mut files = Vec::new();
+    for i in 0..260 {
+        let name = dir.path().join(format!("Sample {i:03}.wav"));
+        wav(&name, None);
+        files.push(path(&name));
+    }
+    let broken = dir.path().join("broken.wav");
+    fs::write(&broken, b"malformed").unwrap();
+    let nested = dir.path().join("folder");
+    fs::create_dir(&nested).unwrap();
+    wav(&nested.join("hidden.wav"), None);
+    files.extend([path(&nested), path(&broken), files[0].clone()]);
+    let mut events = Vec::new();
+    let added = import_files(&db, &files, |n| {
+        if n == 128 {
+            assert_eq!(search(&db, "Sample 000", 1, 0).unwrap().len(), 1);
+        }
+        events.push(n);
+    })
+    .unwrap();
+    assert_eq!(added, 260);
+    assert_eq!(events, [128, 256, 263]);
+    assert!(search(&db, "hidden", 1, 0).unwrap().is_empty());
+    assert_eq!(import_files(&db, &files, |_| {}).unwrap(), 0);
+    wav(Path::new(&files[11]), Some("New tag"));
+    assert_eq!(import_files(&db, &files, |_| {}).unwrap(), 1);
+    assert_eq!(search(&db, "New tag", 1, 0).unwrap().len(), 1);
+    assert!(import_files(&db, &[path(&broken)], |_| {}).is_err());
+}
+
+#[test]
 fn indexes_real_tags_and_searches_literal_substrings() {
     let dir = tempdir().unwrap();
     let db = path(&dir.path().join("nested/index.sqlite"));
@@ -62,6 +96,57 @@ fn indexes_real_tags_and_searches_literal_substrings() {
     for term in ["_", "*", "OR NOT", "\" OR 1=1 --", "xxx:"] {
         assert!(search(&db, term, 10, 0).unwrap().is_empty(), "{term}");
     }
+}
+
+#[test]
+fn upgrade_preserves_search_then_backfills_album_positions_once() {
+    let dir = tempdir().unwrap();
+    let db = path(&dir.path().join("index.sqlite"));
+    let file = dir.path().join("song.wav");
+    wav(&file, Some("Earlier"));
+    let input = vec![path(&file)];
+    assert_eq!(import_paths(&db, input.clone()).unwrap(), 1);
+    let previous = search(&db, "Earlier", 10, 0).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE tracks DROP COLUMN track_number;
+         ALTER TABLE tracks DROP COLUMN disc_number;",
+    )
+    .unwrap();
+    drop(conn);
+    assert_eq!(search(&db, "Earlier", 10, 0).unwrap(), previous);
+    assert_eq!(import_paths(&db, input.clone()).unwrap(), 1);
+    assert_eq!(import_paths(&db, input).unwrap(), 0);
+    assert_eq!(search(&db, "", 10, 0).unwrap(), previous);
+}
+
+#[test]
+fn order_applies_before_page_boundaries_and_keeps_untagged_songs_last() {
+    let dir = tempdir().unwrap();
+    let db = path(&dir.path().join("index.sqlite"));
+    for title in ["A", "B", "C", "D", "E"] {
+        wav(&dir.path().join(format!("{title}.wav")), Some(title));
+    }
+    assert_eq!(import_paths(&db, vec![path(dir.path())]).unwrap(), 5);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "UPDATE tracks SET disc_number = 2, track_number = 1 WHERE title = 'A';
+         UPDATE tracks SET track_number = 3 WHERE title = 'C';
+         UPDATE tracks SET disc_number = 1, track_number = 1 WHERE title = 'D';
+         UPDATE tracks SET track_number = 2, duration_ms = 5000 WHERE title = 'E';",
+    )
+    .unwrap();
+    let album: Vec<_> = (0..3)
+        .flat_map(|page| search_ordered(&db, "Sessions", 2, 2 * page, Some("album")).unwrap())
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(album, ["D", "E", "C", "B", "A"]);
+    assert_eq!(
+        search_ordered(&db, "", 1, 0, Some("duration")).unwrap()[0].title,
+        "E"
+    );
+    assert_eq!(search(&db, "", 1, 0).unwrap()[0].title, "A");
+    assert!(search_ordered(&db, "", 10, 0, Some("unknown")).is_err());
 }
 
 #[test]
@@ -153,6 +238,10 @@ fn reads_tags_from_multiple_audio_formats() {
                 "artist=XL",
                 "-metadata",
                 "album=Samples",
+                "-metadata",
+                "track=7/14",
+                "-metadata",
+                "disc=2/3",
             ])
             .arg(dir.path().join(format!("{codec}.{extension}")))
             .status()
@@ -166,6 +255,8 @@ fn reads_tags_from_multiple_audio_formats() {
     for track in tracks {
         assert_eq!(track.artist, "XL", "{track:?}");
         assert_eq!(track.album, "Samples", "{track:?}");
+        assert_eq!(track.track_number, Some(7), "{track:?}");
+        assert_eq!(track.disc_number, Some(2), "{track:?}");
         assert!((900..=1100).contains(&track.duration_ms), "{track:?}");
     }
 }

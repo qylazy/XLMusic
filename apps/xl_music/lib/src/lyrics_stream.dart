@@ -141,6 +141,7 @@ class _LyricsStreamViewState extends State<_LyricsStreamView> {
     return (
       widget.track.path,
       widget.controller.synced,
+      widget.controller.readingRevision,
       lines.length,
       lines.isEmpty ? 0 : lines.first.timeMs,
       lines.isEmpty ? '' : lines.first.text,

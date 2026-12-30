@@ -132,10 +132,10 @@ class _SenseOptionsButton extends StatelessWidget {
             if (connected) ...[
               _OptionMenuRow(
                 icon: Icons.cloud_download_outlined,
-                title: Platform.isMacOS
+                title: hasDesktopWorkspace
                     ? t('加入平台收藏和歌单', 'Include platform music')
                     : t('载入平台歌单', 'Load playlists'),
-                subtitle: Platform.isMacOS
+                subtitle: hasDesktopWorkspace
                     ? t('不限额度时读取全部', 'Load all with unlimited budget')
                     : null,
                 value: refresh,
@@ -165,7 +165,7 @@ class _SenseOptionsButton extends StatelessWidget {
           ],
         ),
       ),
-      trigger: Platform.isMacOS
+      trigger: hasDesktopWorkspace
           ? Container(
               height: 32,
               padding: const EdgeInsets.symmetric(horizontal: 9),

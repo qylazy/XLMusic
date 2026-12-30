@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/accounts.dart';
+import 'package:xl_music/src/cloud_art_preference.dart';
 import 'package:xl_music/src/cloud_collection_art.dart';
 import 'package:xl_music/src/cloud_library.dart';
 import 'package:xl_music/src/cloud_playback.dart';
@@ -13,6 +14,8 @@ import 'package:xl_music/src/design.dart';
 import 'package:xl_music/src/global_music_search.dart';
 import 'package:xl_music/src/library.dart';
 import 'package:xl_music/src/playback.dart';
+import 'package:xl_music/src/music_row_ui.dart' show MusicRowSurface;
+import 'package:xl_music/src/playlist_search.dart';
 import 'package:xl_music/src/representative_art.dart';
 import 'package:xl_music/src/search_artist_row.dart';
 import 'package:xl_music/src/track_art.dart';
@@ -143,6 +146,60 @@ class _Provider extends _CachedProvider
   }
 }
 
+class _PlaylistProvider extends _Provider implements QrPlaylistSearchProvider {
+  final calls = <(String, int)>[];
+  final details = <String>[];
+  bool failIndex = false;
+
+  @override
+  Future<AccountPage> page(
+    String credential,
+    String? playlistId,
+    int offset,
+    int limit,
+    AccountOperation op,
+  ) async {
+    if (playlistId != null) {
+      details.add(playlistId);
+      return AccountPage(const [AccountItem('song', '月光曲', '李')], null);
+    }
+    if (failIndex) {
+      failIndex = false;
+      throw const AccountException(AccountErrorCode.network, 'offline');
+    }
+    return AccountPage(const [
+      AccountItem('one', '晚风', '小蓝'),
+      AccountItem('two', '归途', '晚风'),
+    ], null);
+  }
+
+  @override
+  Future<AccountPage> searchPlaylists(
+    String? credential,
+    String query,
+    int offset,
+    int limit,
+    AccountOperation op,
+  ) async {
+    calls.add((query, offset));
+    if (query == '过期') {
+      op.onCancel(() => cancelled = true);
+      return pending.future;
+    }
+    if (query == '断线' && calls.length == 1) {
+      throw const AccountException(AccountErrorCode.network, 'offline');
+    }
+    if (offset == 0) {
+      return AccountPage([
+        const AccountItem('one', '晚风', '小蓝'),
+        AccountItem('public', 'Wind Mix', '小林', coverUrl: _photo),
+      ], 10);
+    }
+    if (offset == 10) return AccountPage(const [], 20);
+    return AccountPage(const [AccountItem('third', '后来', 'A')], null);
+  }
+}
+
 class _AlbumProvider extends _Provider {
   @override
   Future<AccountPage> searchTracks(
@@ -164,6 +221,8 @@ Future<_Deck> _mount(
   WidgetTester tester, {
   _CachedProvider? provider,
   double width = 640,
+  bool loadCovers = true,
+  MusicSearchRequest? request,
   _Library? testLibrary,
 }) async {
   final originalLocal = TrackArt.defaultLoader;
@@ -217,13 +276,17 @@ Future<_Deck> _mount(
         body: SizedBox(
           width: width,
           height: 400,
-          child: GlobalMusicSearch(
-            library: library,
-            cloud: cloud,
-            playback: playback,
-            store: store,
-            wide: false,
-            focus: focus,
+          child: CloudArtPreference(
+            enabled: loadCovers,
+            child: GlobalMusicSearch(
+              request: request,
+              library: library,
+              cloud: cloud,
+              playback: playback,
+              store: store,
+              wide: false,
+              focus: focus,
+            ),
           ),
         ),
       ),
@@ -245,6 +308,212 @@ Future<void> _submit(WidgetTester tester) async {
 }
 
 void main() {
+  final playlists = find.byKey(const ValueKey('global-search-playlists'));
+
+  testWidgets('a direct playlist request respects the cloud cover preference', (
+    tester,
+  ) async {
+    final provider = _PlaylistProvider();
+    await _mount(
+      tester,
+      provider: provider,
+      loadCovers: false,
+      request: MusicSearchRequest('晚风', artists: false, playlists: true),
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(provider.calls, [('晚风', 0)]);
+    expect(provider.trackCalls, isEmpty);
+    final artwork = tester.widgetList<CloudPlaylistArt>(
+      find.byType(CloudPlaylistArt),
+    );
+    expect(artwork.any((a) => a.coverUrl == _photo), isTrue);
+    expect(artwork.every((a) => !a.loadOriginal), isTrue);
+    await tester.tap(find.text('Wind Mix'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CloudPlaylistArt>(find.byType(CloudPlaylistArt).first)
+          .loadOriginal,
+      isFalse,
+    );
+  });
+
+  test(
+    'playlist matching ranks titles above creators and separates sources',
+    () {
+      const qq = (platform: AccountPlatform.qq, web: false);
+      const net = (platform: _platform, web: false);
+      final address = Uri.https('y.qq.com', '/n/ryqq_v2/playlist/2');
+      final hits = matchPlaylists(
+        'NighT drive',
+        local: const [],
+        library: [
+          const PlaylistSearchResult.cloud(
+            net,
+            AccountItem('4', 'Quiet', 'Night Drive'),
+          ),
+          const PlaylistSearchResult.cloud(
+            net,
+            AccountItem('3', 'My Night Drive', ''),
+          ),
+          PlaylistSearchResult.cloud(
+            qq,
+            AccountItem('public:2', 'Night Drive 2', '', sourceUrl: address),
+            section: CloudSection.recommendations,
+          ),
+          const PlaylistSearchResult.cloud(
+            net,
+            AccountItem('2', 'night   drive', ''),
+          ),
+        ],
+        online: [
+          PlaylistSearchResult.cloud(
+            qq,
+            AccountItem('2', 'Night Drive 2', '', sourceUrl: address),
+          ),
+          const PlaylistSearchResult.cloud(net, AccountItem('5', '夜行', '')),
+        ],
+      );
+      expect(hits.map((hit) => hit.item.id), ['2', 'public:2', '3', '4', '5']);
+      expect(hits[1].section, CloudSection.recommendations);
+      expect(
+        matchPlaylists('   ', local: const [], library: hits, online: hits),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'playlist mode merges the library, pages and reopens the same result',
+    (tester) async {
+      final provider = _PlaylistProvider();
+      await _mount(tester, provider: provider);
+      await tester.tap(playlists);
+      await _type(tester, '晚风');
+      await tester.pumpAndSettle();
+      expect(provider.calls, [('晚风', 0)]);
+      expect(provider.trackCalls, isEmpty);
+      expect(provider.artistCalls, isEmpty);
+      expect(provider.details, isEmpty);
+      expect(
+        find.descendant(
+          of: find.byType(MusicRowSurface),
+          matching: find.text('晚风'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('归途'), findsOneWidget);
+      expect(find.text('Wind Mix'), findsOneWidget);
+      for (int i = 0; i < 2; i++) {
+        await tester.tap(find.text('加载更多'));
+        await tester.pumpAndSettle();
+      }
+      expect(provider.calls, [('晚风', 0), ('晚风', 10), ('晚风', 20)]);
+      expect(find.text('加载更多'), findsNothing);
+      await tester.ensureVisible(find.text('后来'));
+      await tester.tap(find.text('后来'));
+      await tester.pumpAndSettle();
+      expect(provider.details, ['third']);
+      expect(find.text('月光曲'), findsOneWidget);
+      await tester.tap(find.byTooltip('返回搜索结果'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(_field).controller!.text, '晚风');
+      expect(find.text('后来'), findsOneWidget);
+      expect(provider.calls, hasLength(3));
+    },
+  );
+
+  testWidgets(
+    'playlist mode finds cached creators without a search capability',
+    (tester) async {
+      await _mount(tester, provider: _CachedProvider());
+      await tester.tap(playlists);
+      await _type(tester, '肖洋');
+      await tester.pumpAndSettle();
+      expect(find.text('夜游'), findsOneWidget);
+      expect(find.text('蓝鲸之歌'), findsOneWidget);
+      expect(find.text('游弋'), findsNothing);
+      expect(find.byTooltip('重试搜索'), findsNothing);
+    },
+  );
+
+  testWidgets('playlist mode shows cached matches before sending a query', (
+    t,
+  ) async {
+    final provider = _PlaylistProvider();
+    await _mount(t, provider: provider);
+    final cloud = t
+        .widget<GlobalMusicSearch>(find.byType(GlobalMusicSearch))
+        .cloud;
+    final load = cloud.loadAll(CloudSection.playlists, (
+      platform: _platform,
+      web: false,
+    ));
+    await t.pump(Duration.zero);
+    await load;
+    await t.tap(playlists);
+    await t.enterText(_field, '晚风');
+    await t.pump(const Duration(milliseconds: 50));
+    expect(find.text('归途'), findsOneWidget);
+    expect(provider.calls, isEmpty);
+    await t.enterText(_field, '');
+    await t.pump(const Duration(milliseconds: 400));
+    expect(provider.calls, isEmpty);
+    expect(find.text('归途'), findsNothing);
+  });
+
+  testWidgets('playlist mode cancels stale calls and drops a disabled source', (
+    tester,
+  ) async {
+    final provider = _PlaylistProvider();
+    await _mount(tester, provider: provider);
+    await tester.tap(playlists);
+    await _type(tester, '过期');
+    await _type(tester, '晚风');
+    expect(provider.cancelled, isTrue);
+    provider.pending.complete(
+      AccountPage(const [AccountItem('old', '旧歌单', '')], null),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('旧歌单'), findsNothing);
+    expect(find.text('Wind Mix'), findsOneWidget);
+    await tester.tap(find.text('Wind Mix'));
+    await tester.pumpAndSettle();
+    expect(find.text('月光曲'), findsOneWidget);
+    final accounts = tester
+        .widget<GlobalMusicSearch>(find.byType(GlobalMusicSearch))
+        .cloud
+        .accounts;
+    await accounts.setEnabled(_platform, false);
+    await tester.pumpAndSettle();
+    expect(find.text('Wind Mix'), findsNothing);
+    expect(find.text('月光曲'), findsNothing);
+    expect(find.byTooltip('返回搜索结果'), findsNothing);
+  });
+
+  for (final indexFailed in [true, false]) {
+    testWidgets(
+      'playlist mode retries only the failed request (index $indexFailed)',
+      (tester) async {
+        final provider = _PlaylistProvider()..failIndex = indexFailed;
+        await _mount(tester, provider: provider);
+        await tester.tap(playlists);
+        await _type(tester, indexFailed ? '晚风' : '断线');
+        await tester.pumpAndSettle();
+        final retry = find.byTooltip('重试搜索');
+        expect(retry, findsOneWidget);
+        if (indexFailed) expect(find.text('Wind Mix'), findsOneWidget);
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(retry, findsNothing);
+        expect(find.text('Wind Mix'), findsOneWidget);
+        if (indexFailed) expect(find.text('归途'), findsOneWidget);
+        expect(provider.calls, hasLength(indexFailed ? 1 : 2));
+      },
+    );
+  }
+
   testWidgets('pausing during live search only saves the submitted query', (
     tester,
   ) async {
@@ -258,7 +527,6 @@ void main() {
     expect(find.byType(InputChip), findsOneWidget);
     expect(find.widgetWithText(InputChip, 'die for you'), findsOneWidget);
   });
-
 
   testWidgets('recalls and deletes individual or all search terms', (
     tester,
@@ -367,6 +635,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(deck.tracks, expected);
       expect(deck.current, items.first);
+      expect(deck.automaticSelection, isTrue);
       expect(deck.tracks.contains(items.last), isFalse);
     },
   );

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 13+ themed monochrome layer: pure opaque silhouette in 66dp safe zone -->
+    <path
+        android:pathData="M33.92,41.92L51.60,66.08M51.60,41.92L33.92,66.08M63.20,41.92L63.20,66.08L74.08,66.08"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="7.2" />
+</vector>

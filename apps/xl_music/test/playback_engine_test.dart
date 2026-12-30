@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
@@ -85,6 +86,24 @@ class _Output implements PlaybackOutput {
   }
 }
 
+class _FocusDeck extends PlaybackDeck {
+  _FocusDeck(super.output);
+  bool deny = false;
+  int requests = 0;
+  int releases = 0;
+
+  @override
+  Future<void> activateOutput() async {
+    requests++;
+    if (deny) throw StateError('focus denied');
+  }
+
+  @override
+  Future<void> deactivateOutput() async {
+    releases++;
+  }
+}
+
 void main() {
   late Directory root;
   late List<LibraryTrack> songs;
@@ -129,6 +148,120 @@ void main() {
     }
     output = _Output();
     deck = PlaybackDeck(output, root: root, random: Random(17));
+  });
+
+  test(
+    'focus is held on pause and change, released on stop, end and clear',
+    () async {
+      final output = _Output();
+      final player = _FocusDeck(output);
+      final session = SystemMediaSession(player);
+      addTearDown(() async {
+        session.detach();
+        player.dispose();
+        await player.closed;
+      });
+      await player.open(songs.take(2).toList(), 0);
+      final first = session.mediaItem.value!.id;
+      expect(first, isNot(contains(root.path)));
+      await session.pause();
+      expect(session.mediaItem.value!.id, first);
+      expect(player.releases, 0);
+      await session.play();
+      output.finish();
+      await player.savePlaybackState();
+      expect(player.playing, isTrue);
+      expect(player.releases, 0);
+      expect(session.mediaItem.value!.id, isNot(first));
+      await session.stop();
+      expect(player.releases, 1);
+      expect(player.current, songs[1]);
+      await session.play();
+      output.finish();
+      await player.savePlaybackState();
+      expect(player.releases, 2);
+      expect(player.playing, isFalse);
+      await session.play();
+      await player.clearQueue();
+      expect(player.releases, 3);
+      await session.stop();
+      expect(player.releases, 3);
+    },
+  );
+
+  test(
+    'denied audio focus keeps the track loaded for an explicit retry',
+    () async {
+      final output = _Output();
+      final player = _FocusDeck(output)
+        ..deny = true
+        ..skipOnFailure = true;
+      addTearDown(() async {
+        player.dispose();
+        await player.closed;
+      });
+      final error = player.errors.stream.first;
+      await player.open(songs, 3);
+      expect(await error, contains('音频焦点'));
+      expect(player.requests, 1);
+      expect(player.current, songs[3]);
+      expect(player.playing, isFalse);
+      expect(output.resumes, 0);
+      player.deny = false;
+      await player.toggle();
+      expect(player.requests, 2);
+      expect(output.loads, [songs[3].path]);
+      expect(player.playing, isTrue);
+    },
+  );
+
+  test(
+    'system cover updates after metadata and rejects stale completions',
+    () async {
+      final session = SystemMediaSession(deck);
+      addTearDown(session.detach);
+      final slow = Completer<Uint8List?>();
+      final image = await File('assets/branding/xlmusic-app-icon.png')
+          .readAsBytes();
+      session.setCoverLoader((track) async {
+        if (track == songs.first) return slow.future;
+        return track == songs[1] ? image : null;
+      });
+      await deck.open(songs.take(3).toList(), 0);
+      expect(session.mediaItem.value?.title, songs.first.title);
+      expect(session.mediaItem.value?.artUri, isNull);
+      await deck.step(1);
+      final item = await session.mediaItem
+          .firstWhere((item) => item?.artUri != null)
+          .timeout(const Duration(seconds: 5));
+      expect(item!.title, songs[1].title);
+      final cover = File.fromUri(item.artUri!);
+      expect(await cover.readAsBytes(), session.thumbnail);
+      expect(session.thumbnail!.length, lessThan(512 * 1024));
+      await deck.pause();
+      expect(session.mediaItem.value?.artUri, cover.uri);
+      await deck.step(1);
+      slow.complete(image);
+      await Future<void>.delayed(Duration.zero);
+      expect(session.mediaItem.value?.title, songs[2].title);
+      expect(session.mediaItem.value?.artUri, isNull);
+      expect(session.thumbnail, isNull);
+    },
+  );
+
+  test('local segue queues in order without replacing playback or duplicating the tail', () async {
+    await deck.open(songs.take(4).toList(), 0);
+    await deck.queueLocalMix(songs.first, [songs[3], songs[5]]);
+    expect(deck.current, songs.first);
+    expect(deck.tracks, [songs[0], songs[3], songs[5], songs[1], songs[2]]);
+    expect(deck.upcomingTrack, songs[3]);
+    await deck.step(1);
+    expect(deck.upcomingTrack, songs[5]);
+    await expectLater(
+      deck.queueLocalMix(songs.first, [songs[6]]),
+      throwsStateError,
+    );
+    expect(deck.current, songs[3]);
   });
 
   tearDown(() async {
@@ -179,6 +312,96 @@ void main() {
       await deck.suspendPlayback();
       expect(output.volumeChanges, isEmpty);
       expect(deck.playing, false);
+    },
+  );
+
+  test(
+    'collection pass keeps decoder, explicit next, metadata and undo intact',
+    () async {
+      await deck.openRecommendations(songs.take(5).toList(), 1, scene: 'focus');
+      await deck.seek(const Duration(seconds: 3));
+      await deck.setMode(PlayMode.shuffle);
+      await deck.playNext(songs[6]);
+      await deck.playNext(songs[7]);
+      final old = deck.tracks;
+      final edit = await deck.reviseUpcoming(
+        snapshot: old,
+        anchor: 1,
+        add: [songs[10], songs[9]],
+        stillValid: () => true,
+      );
+      expect(deck.mode, PlayMode.sequential);
+      expect(deck.tracks, [
+        songs[0],
+        songs[1],
+        songs[6],
+        songs[7],
+        songs[10],
+        songs[9],
+      ]);
+      expect(deck.upcomingTrack, same(songs[6]));
+      expect(deck.recommendationScene, 'focus');
+      expect(deck.playing, isTrue);
+      expect(deck.position.value, const Duration(seconds: 3));
+      expect(output.loads, [songs[1].path]);
+      expect(await edit!.undo(), isTrue);
+      expect(await edit.undo(), isFalse);
+      expect(deck.tracks, old);
+      expect(deck.mode, PlayMode.shuffle);
+      expect(deck.pendingPositions, [2, 3]);
+      final tidy = await deck.reviseUpcoming(
+        snapshot: deck.tracks,
+        anchor: 1,
+        keep: [6, 4],
+        stillValid: () => true,
+      );
+      expect(output.loads, [songs[1].path]);
+      await deck.step(1);
+      expect(deck.current, same(songs[6]));
+      expect(deck.automaticSelection, isFalse);
+      expect(await tidy!.undo(), isFalse);
+      await deck.step(1);
+      await deck.step(1);
+      expect(deck.current, same(songs[4]));
+      expect(deck.automaticSelection, isTrue);
+      expect(deck.recommendationScene, 'focus');
+    },
+  );
+
+  test(
+    'queue-only edit respects repeat one and refuses stale or repeated indices',
+    () async {
+      await deck.open(songs, 0);
+      await deck.setMode(PlayMode.repeatOne);
+      final initial = deck.tracks;
+      Future<UpcomingEdit?> apply(List<int> keep, {bool valid = true}) =>
+          deck.reviseUpcoming(
+            snapshot: initial,
+            anchor: 0,
+            keep: keep,
+            stillValid: () => valid,
+          );
+      expect(await apply([1, 1]), isNull);
+      expect(await apply([1], valid: false), isNull);
+      expect(await apply([12]), isNull);
+      expect(await apply([0, 1]), isNull);
+      expect(deck.tracks, same(initial));
+      final edit = await apply([3, 2]);
+      expect(deck.mode, PlayMode.repeatOne);
+      expect(deck.upcomingTrack, same(songs[0]));
+      expect(await apply([5]), isNull);
+      final fromPlaylist = await deck.reviseUpcoming(
+        snapshot: deck.tracks,
+        anchor: 0,
+        add: [songs[6], songs[2]],
+        stillValid: () => true,
+      );
+      expect(deck.mode, PlayMode.repeatOne);
+      expect(deck.upcomingTrack, same(songs[0]));
+      expect(await fromPlaylist!.undo(), isTrue);
+      await deck.playNext(songs[6]);
+      expect(await edit!.undo(), isFalse);
+      expect(deck.upcomingTrack, same(songs[6]));
     },
   );
 
@@ -333,6 +556,25 @@ void main() {
     await restored.deck.toggle();
     expect(restored.output.seeks, [const Duration(seconds: 7)]);
   });
+
+  test(
+    'queue snapshots round-trip disc and track tags alongside legacy rows',
+    () async {
+      final tagged = LibraryTrack(
+        path: songs.first.path,
+        title: 'Second disc',
+        artist: 'Artist',
+        album: 'Live',
+        durationMs: songs.first.durationMs,
+        discNumber: 2,
+        trackNumber: 12,
+      );
+      await deck.open([tagged, songs[1]], 0);
+      await deck.savePlaybackState();
+      final restored = await restartFromCheckpoint();
+      expect(restored.deck.tracks, [tagged, songs[1]]);
+    },
+  );
 
   test(
     'cursor restores selection and consumes inserts across missing files',

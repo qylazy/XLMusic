@@ -159,6 +159,113 @@ void main() {
     );
   }
 
+  test('a weak automatic fallback must still identify the same song', () async {
+    for (final query in [
+      const LyricQuery(title: 'Sky', artist: '', durationMs: 200000),
+      const LyricQuery(title: 'Sky', artist: 'Another', durationMs: 200000),
+      const LyricQuery(title: 'Sky (Live)', artist: 'Mira', durationMs: 200000),
+      const LyricQuery(title: 'Sea', artist: 'Mira', durationMs: 200000),
+    ]) {
+      final client = LyricLookup();
+      addTearDown(client.close);
+      final provider = _Version(LyricSource.qq, _timed);
+      final ranked = rankLyrics(query, await client.search([provider], query));
+      expect(ranked.single.sameSong, isFalse);
+      expect(
+        await resolveLyrics(
+          client,
+          {provider.source: provider},
+          ranked,
+          query.durationMs,
+        ),
+        isNull,
+        reason: query.keyword,
+      );
+      expect(provider.calls, 0);
+      // The same candidate remains available by explicit manual selection.
+      expect(
+        await client.fetch(provider, ranked.single.candidate),
+        same(_timed),
+      );
+    }
+    final provisional = _Version(LyricSource.soda, _timed, duration: 0);
+    final picked = await pick([provisional]);
+    expect(picked?.match.sameSong, isTrue);
+    expect(picked?.match.eligible, isFalse);
+  });
+  test(
+    'a concert header cannot silently override a studio recording',
+    () async {
+      final concert = _Version(
+        LyricSource.kugou,
+        const LyricPayload(
+          text: '[00:00]Sky (2024 演唱会) - Mira\n$_plain',
+          wordTimings: {1000: _units},
+        ),
+      );
+      final studio = _Version(LyricSource.qq, const LyricPayload(text: _plain));
+      final selected = await pick([concert, studio], preferred: concert.source);
+      expect(selected?.match.candidate.source, studio.source);
+      expect(await pick([concert]), isNull);
+    },
+  );
+
+  test('header checks require the same credit and a new version label', () {
+    LyricMatch candidate(String name) => LyricMatch(
+      candidate: LyricCandidate(
+        id: '1',
+        source: LyricSource.kugou,
+        title: name,
+        artist: 'Mira',
+      ),
+      score: 98,
+      eligible: true,
+      reason: 'match',
+    );
+    final plain = candidate('Sky');
+    for (final line in ['Sky （演唱会） - Mira', 'Mira — Sky (Live)']) {
+      final result = reviewLyricHeading(plain, line);
+      expect(result.eligible, isFalse);
+      expect(result.score, 70);
+    }
+    for (final line in [
+      'We live to sing',
+      'Moon (Live) - Mira',
+      'Sky (Live) - Another Artist',
+      'Sky (Live)',
+      'Sky - Mira',
+    ]) {
+      expect(reviewLyricHeading(plain, line), same(plain));
+    }
+    final fallback = rankLyrics(
+      const LyricQuery(title: '天光', artist: '林', durationMs: 255000),
+      const [
+        LyricCandidate(
+          source: LyricSource.kugou,
+          id: '2',
+          title: '天光',
+          artist: '林',
+          durationMs: 249000,
+        ),
+      ],
+    ).single;
+    expect(fallback.eligible, isFalse);
+    expect(
+      reviewLyricHeading(fallback, '天光 (Live) - 林 (Lin)').score,
+      fallback.score - 28,
+    );
+    final liveQuery = rankLyrics(
+      const LyricQuery(title: '天光 (Live)', artist: '林', durationMs: 255000),
+      [fallback.candidate],
+    ).single;
+    expect(
+      reviewLyricHeading(liveQuery, '天光 (Live) - 林 (Lin)'),
+      same(liveQuery),
+    );
+    final concert = candidate('Sky (Live)');
+    expect(reviewLyricHeading(concert, 'Sky (Live) - Mira'), same(concert));
+  });
+
   test(
     'selects a usable 95-point candidate when versions are ambiguous',
     () async {

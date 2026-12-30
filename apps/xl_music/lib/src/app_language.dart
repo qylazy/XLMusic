@@ -48,6 +48,10 @@ AppLanguage languageOf(BuildContext context) =>
 String tr(BuildContext context, String chinese, String english) =>
     languageOf(context).text(chinese, english);
 
+/// For regular count nouns used in library summaries.
+String englishCount(int count, String noun) =>
+    count == 1 ? '1 $noun' : '$count ${noun}s';
+
 final appLanguage = AppLanguagePreference();
 
 final class AppLanguagePreference extends ChangeNotifier
@@ -55,6 +59,7 @@ final class AppLanguagePreference extends ChangeNotifier
     implements ValueListenable<AppLanguage> {
   File? _file;
   Future<void> _pending = Future.value();
+  Future<void> get saved => _pending;
   WidgetsBinding? _binding;
   AppLanguage _system = AppLanguage.chinese;
 

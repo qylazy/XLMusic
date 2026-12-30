@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
@@ -17,20 +18,64 @@ import 'src/artwork_disk_cache.dart';
 import 'src/design.dart';
 import 'src/diagnostic_log.dart';
 import 'src/desktop_controls.dart';
+import 'src/desktop_platform.dart';
 import 'src/player_preferences.dart';
 import 'src/home.dart';
 import 'src/sense/page.dart' show SenseOverlayHost;
 import 'src/library.dart';
+import 'src/mobile/neon.dart';
+import 'src/mobile/render_budget.dart';
 import 'src/playback.dart';
 import 'src/sources.dart';
 import 'src/updates.dart';
+import 'src/windows_verification.dart';
 
 final _root = getApplicationSupportDirectory();
 const _window = MethodChannel('com.xinglanzhenke.xlmusic/window');
 final _titlebarInset = ValueNotifier<double>(0);
 
-Future<void> main() async {
+Future<void> main([List<String> arguments = const []]) async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isAndroid) {
+    // The OS may warm the audio_service engine before there is an Activity,
+    // for example at boot. The platform UI channel has no handler then.
+    // Do not open a library, restore accounts or auto-play on that prewarm.
+    bool visible(AppLifecycleState? state) =>
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+    if (!visible(binding.lifecycleState)) {
+      final ready = Completer<void>();
+      final lifecycle = AppLifecycleListener(
+        onStateChange: (state) {
+          if (visible(state) && !ready.isCompleted) ready.complete();
+        },
+      );
+      try {
+        await ready.future;
+      } finally {
+        lifecycle.dispose();
+      }
+    }
+  }
+  if (Platform.isWindows &&
+      arguments.length == 1 &&
+      arguments.single == '--verify-package') {
+    return verifyWindowsPackage((library, deck, sources) {
+      runApp(
+        ProviderScope(
+          overrides: [
+            servicesProvider.overrideWith(
+              (ref) async => (library: library, deck: deck, sources: sources),
+            ),
+          ],
+          child: MusicApp(
+            preferences: PlayerPreferences(),
+            desktop: DesktopControls(),
+          ),
+        ),
+      );
+    });
+  }
   appLanguage.observeSystem(binding);
   final previousFlutterError = FlutterError.onError;
   FlutterError.onError = (details) {
@@ -57,9 +102,24 @@ Future<void> main() async {
       'assets/licenses/qmweb-sign.txt',
     );
     yield LicenseEntryWithLineBreaks(['qmweb-sign'], license);
+    yield LicenseEntryWithLineBreaks([
+      'rime-cantonese',
+      'python-pinyin',
+    ], await rootBundle.loadString('assets/licenses/lyric-readings.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Symphonia',
+    ], await rootBundle.loadString('assets/licenses/mpl-2.0.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'RustFFT',
+    ], await rootBundle.loadString('assets/licenses/rustfft.txt'));
   });
-  final preferences = PlayerPreferences();
-  final desktop = Platform.isMacOS ? DesktopControls() : null;
+  final preferences = PlayerPreferences(
+    startPage: Platform.isAndroid ? StartPage.home : null,
+  );
+  if (Platform.isAndroid) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+  final desktop = hasDesktopWorkspace ? DesktopControls() : null;
   try {
     final root = await _root;
     diagnosticLog.configure(root);
@@ -76,7 +136,7 @@ Future<void> main() async {
     // The service provider reports application directory errors in the UI.
     debugPrint('读取本机设置失败 · $error');
   }
-  if (Platform.isMacOS) {
+  if (hasDesktopWorkspace) {
     _window.setMethodCallHandler((call) async {
       if (call.method == 'titlebarInset') {
         _updateTitlebarInset(call.arguments);
@@ -84,12 +144,29 @@ Future<void> main() async {
     });
     _applyWindowTheme();
     appearance.addListener(_applyWindowTheme);
+    if (windowsDesktop) {
+      _applyWindowLanguage();
+      appLanguage.addListener(_applyWindowLanguage);
+    }
   }
   runApp(
     ProviderScope(
       child: MusicApp(preferences: preferences, desktop: desktop),
     ),
   );
+}
+
+Future<void> _applyWindowLanguage() async {
+  try {
+    await _window.invokeMethod<String>(
+      'language',
+      appLanguage.value.locale.languageCode,
+    );
+  } on PlatformException catch (error) {
+    debugPrint('Window language unavailable · ${error.code}');
+  } on MissingPluginException {
+    // Older hosts use the system language for the tray.
+  }
 }
 
 Future<void> _applyWindowTheme() async {
@@ -132,7 +209,7 @@ final servicesProvider = FutureProvider<Services>((ref) async {
     );
     rethrow;
   }
-  final lifecycle = Platform.isMacOS
+  final lifecycle = hasDesktopWorkspace
       ? AppLifecycleListener(
           onExitRequested: () async {
             try {
@@ -149,7 +226,21 @@ final servicesProvider = FutureProvider<Services>((ref) async {
     lifecycle?.dispose();
     deck.dispose();
   });
-  return (library: LocalLibrary(root), deck: deck, sources: SourceStore(root));
+  const mobile = MethodChannel('com.xinglanzhenke.xlmusic/mobile');
+  final worker = Platform.isAndroid
+      ? await mobile.invokeMethod<String>('workerPath')
+      : null;
+  return (
+    library: LocalLibrary(root),
+    deck: deck,
+    sources: SourceStore(
+      root,
+      workerPath: worker,
+      mobileProxyPort: Platform.isAndroid
+          ? () => mobile.invokeMethod<int>('proxyPort')
+          : null,
+    ),
+  );
 });
 
 class MusicApp extends ConsumerWidget {
@@ -158,13 +249,17 @@ class MusicApp extends ConsumerWidget {
     this.lyricProviders = lyricCatalog,
     this.preferences,
     this.desktop,
+    this.mobile,
   });
+  final bool? mobile;
   final PlayerPreferences? preferences;
   final DesktopControls? desktop;
   final List<LyricProvider> lyricProviders;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final startup = ref.watch(servicesProvider);
+    final phone = mobile ?? Platform.isAndroid;
+    final appTheme = phone ? neonMobileTheme : musicTheme;
     return ListenableBuilder(
       listenable: Listenable.merge([appearance, preferences]),
       child: startup.when(
@@ -176,31 +271,45 @@ class MusicApp extends ConsumerWidget {
           lyricProviders: lyricProviders,
           preferences: preferences,
           desktop: desktop,
+          mobile: phone,
         ),
         loading: () => const Scaffold(body: Center(child: Mark())),
-        error: (e, _) => Scaffold(
-          body: SafeArea(
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(30),
-                child: SingleChildScrollView(
-                  child: SelectableText('XLMusic 启动失败\n\n$e'),
+        error: (e, _) => phone
+            ? _MobileStartupFailure(
+                error: e,
+                retry: () => ref.invalidate(servicesProvider),
+              )
+            : Scaffold(
+                body: SafeArea(
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(30),
+                      child: SingleChildScrollView(
+                        child: Builder(
+                          builder: (context) => SelectableText(
+                            tr(
+                              context,
+                              'XLMusic 启动失败\n\n$e',
+                              'XLMusic could not start\n\n$e',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-        ),
       ),
       builder: (context, home) => ValueListenableBuilder<AppLanguage>(
         valueListenable: appLanguage,
         builder: (context, language, _) => MaterialApp(
           title: 'XLMusic',
           debugShowCheckedModeBanner: false,
-          theme: musicTheme(
+          theme: appTheme(
             Brightness.light,
             preferences?.accent ?? ThemeAccent.sky,
           ),
-          darkTheme: musicTheme(
+          darkTheme: appTheme(
             Brightness.dark,
             preferences?.accent ?? ThemeAccent.sky,
           ),
@@ -222,8 +331,10 @@ class MusicApp extends ConsumerWidget {
               child: AnnotatedRegion<SystemUiOverlayStyle>(
                 value: style.copyWith(
                   statusBarColor: Colors.transparent,
-                  systemNavigationBarColor: Theme.of(context)
-                      .scaffoldBackgroundColor,
+                  systemNavigationBarColor: phone
+                      ? Colors.transparent
+                      : Theme.of(context).scaffoldBackgroundColor,
+                  systemNavigationBarContrastEnforced: !phone,
                   systemNavigationBarIconBrightness: dark
                       ? Brightness.light
                       : Brightness.dark,
@@ -251,6 +362,8 @@ class MusicApp extends ConsumerWidget {
                           );
                         },
                       )
+                    : phone
+                    ? MobileRenderBudget(child: child!)
                     : SenseOverlayHost(child: child!),
               ),
             );
@@ -260,4 +373,53 @@ class MusicApp extends ConsumerWidget {
       ),
     );
   }
+}
+
+class _MobileStartupFailure extends StatelessWidget {
+  const _MobileStartupFailure({required this.error, required this.retry});
+  final Object error;
+  final VoidCallback retry;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: NeonEmptyState(
+        icon: Icons.graphic_eq_rounded,
+        title: tr(context, '暂时无法启动', 'Unable to start'),
+        description: tr(
+          context,
+          '请检查剩余存储空间后重试。若问题持续，可导出诊断日志。',
+          'Check available storage and try again. If the issue persists, export diagnostics.',
+        ),
+        primaryLabel: tr(context, '重试', 'Retry'),
+        primaryIcon: Icons.refresh_rounded,
+        onPrimary: retry,
+        secondaryLabel: tr(context, '诊断信息', 'Diagnostics'),
+        secondaryIcon: Icons.info_outline_rounded,
+        onSecondary: () => showNeonActionSheet(
+          context,
+          title: tr(context, '启动失败', 'Startup failure'),
+          subtitle: error.toString(),
+          actions: [
+            NeonActionItem(
+              label: tr(context, '复制错误信息', 'Copy error'),
+              icon: Icons.copy_rounded,
+              onTap: () =>
+                  Clipboard.setData(ClipboardData(text: error.toString())),
+            ),
+            NeonActionItem(
+              label: tr(context, '导出诊断日志', 'Export diagnostics'),
+              icon: Icons.ios_share_rounded,
+              onTap: () => guard(context, () async {
+                await const MethodChannel('com.xinglanzhenke.xlmusic/mobile')
+                    .invokeMethod<bool>('exportLog', {
+                      'bytes': await diagnosticLog.snapshot(),
+                    });
+              }),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

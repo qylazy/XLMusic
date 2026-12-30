@@ -1,19 +1,23 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 
 import 'collection_data.dart';
 import 'accounts.dart';
 import 'cloud_track_reference.dart';
 import 'cloud_library.dart';
+import 'desktop_platform.dart';
 import 'library.dart';
+import 'local_audio.dart';
 import 'playback.dart';
+import 'sense/models.dart';
 import 'unified_music.dart';
-
-import 'dart:convert';
+import 'version_choice.dart';
 
 @immutable
 final class LocalPlaylist {
@@ -26,6 +30,21 @@ final class LocalPlaylist {
 
 enum CollectionFeedback { favorite, unfavorite, playlist }
 
+/// Ephemeral position in a planned run. It says nothing about how many
+/// songs the listener completed. Queue edits invalidate the run by identity.
+final class PlaylistPass {
+  PlaylistPass(
+    this.start,
+    this.count,
+    this.recent,
+    this.folded,
+    this.forgotten,
+  );
+  final int start, count, recent, folded, forgotten;
+  bool _finished = false;
+  bool get finished => _finished;
+}
+
 /// Local collections resolve saved paths against the latest library snapshot.
 final class CollectionStore extends ChangeNotifier {
   CollectionStore(
@@ -34,30 +53,182 @@ final class CollectionStore extends ChangeNotifier {
     this.library, {
     this.historyAccount,
     this.pluginByName,
-  }) : _file = CollectionFile(root) {
+  }) : audio = hasMusicWorkspace && library is LocalLibrary && root != null
+           ? LocalAudioIndex(root)
+           : null,
+       _file = CollectionFile(root) {
     deck.addListener(_observeDeck);
     deck.position.addListener(_observePosition);
+    _endSubscription = deck.ends.listen(_observeEnd);
     _observeDeck();
   }
 
   final Deck deck;
   final Library library;
+  final LocalAudioIndex? audio;
   final String? Function(CloudSource)? historyAccount;
   final PluginPlatform? Function(String)? pluginByName;
   final CollectionFile _file;
+  late final StreamSubscription<PlaybackEnd> _endSubscription;
+  final _recentFailures = <String, DateTime>{};
+  final _passes = Expando<PlaylistPass>();
+  PlaylistPass? get currentPass =>
+      deck.mode == PlayMode.sequential ? _passes[deck.tracks] : null;
+
+  void markPass({
+    required int count,
+    required int recent,
+    required int folded,
+    required int forgotten,
+  }) {
+    if (_disposed ||
+        count <= 0 ||
+        count > deck.tracks.length ||
+        deck.mode != PlayMode.sequential && deck.mode != PlayMode.repeatOne) {
+      return;
+    }
+    _passes[deck.tracks] = PlaylistPass(
+      deck.tracks.length - count,
+      count,
+      recent,
+      folded,
+      forgotten,
+    );
+    _notify();
+  }
+
+  void _observeEnd(PlaybackEnd end) {
+    if (end.reason == PlaybackEndReason.completed &&
+        deck.index == deck.tracks.length - 1 &&
+        identical(end.track, deck.current)) {
+      currentPass?._finished = true;
+    }
+    if (end.reason != PlaybackEndReason.failed) return;
+    final id = senseTrackId(end.track);
+    if (id == null) return;
+    final now = DateTime.now();
+    _recentFailures.removeWhere((_, until) => !until.isAfter(now));
+    _recentFailures[id] = now.add(const Duration(minutes: 5));
+    if (_recentFailures.length > 200) {
+      _recentFailures.remove(_recentFailures.keys.first);
+    }
+  }
+
+  bool recentlyFailed(MusicRow row) {
+    if (_recentFailures.isEmpty) return false;
+    final id = savedRowId(row, (s) => historyAccount?.call(s));
+    return _recentFailures[id]?.isAfter(DateTime.now()) ?? false;
+  }
 
   CollectionData _data = const CollectionData();
   Future<void> _pending = Future<void>.value();
+  Future<void> flush() => _pending;
   bool _restored = false;
   bool _disposed = false;
   Map<String, LibraryTrack> _tracks = const {};
   List<LibraryTrack> _allTracks = const [];
   Map<String, List<LibraryTrack>> _albums = const {};
   Map<String, List<LibraryTrack>> _artists = const {};
+  // These immutable views depend only on local paths and the current catalog.
+  // Position, search and history writes must not remap every playlist.
+  List<LibraryTrack>? _resolvedFavorites;
+  int? _missingFavorites;
+  Map<String, LibraryTrack>? _localById;
+  List<LocalPlaylist>? _resolvedPlaylists;
+  int _savedRevision = 0;
+  int get savedRevision => _savedRevision;
+  Set<String>? _playlistPaths;
+
+  // A song can belong to multiple playlists. Rebuild on the first membership
+  // check following an edit, never once per event or playback tick.
+  bool inAnyPlaylist(LibraryTrack track) =>
+      track is! TransientTrack &&
+      (_playlistPaths ??= {
+        for (final list in _data.playlists) ...list.paths,
+      }).contains(track.path);
 
   List<LibraryTrack> get allTracks => _allTracks;
-  List<LibraryTrack> get favorites => _resolve(_data.favorites);
+  List<LibraryTrack> get favorites =>
+      _resolvedFavorites ??= _resolve(_data.favorites);
   List<LibraryTrack> get history => _resolve(_data.history);
+  // The ordinary recent list includes short starts. Only the listening
+  // classifier can say which tracks were genuinely heard.
+  List<SenseEvent> Function()? readListens;
+  Map<String, int> Function()? rotationPreferences;
+
+  LibraryTrack? trackForId(String id) => (_localById ??= {
+    for (final track in _allTracks) ?senseTrackId(track): track,
+  })[id];
+  bool indexed(String path) => _tracks.containsKey(path);
+  int get missingFavorites => _missingFavorites ??= _data.favorites
+      .where(
+        (path) =>
+            !path.startsWith(_cloudHistoryPrefix) && !_tracks.containsKey(path),
+      )
+      .length;
+
+  int missingIn(LocalPlaylist playlist) {
+    final list = _data.playlists.where((p) => p.id == playlist.id).firstOrNull;
+    return list == null ? 0 : list.paths.length - playlist.tracks.length;
+  }
+
+  Map<String, VersionChoice> get versions => _data.versions;
+
+  /// Resolve the original list in its saved order, including lost files.
+  /// A placeholder is for inspection only and must never reach the decoder.
+  List<LocalMusicRow> inspectionRows({String? playlistId}) {
+    final paths = playlistId == null
+        ? _data.favorites
+        : _data.playlists.where((p) => p.id == playlistId).firstOrNull?.paths ??
+              const <String>[];
+    return [
+      for (final path in paths)
+        if (!path.startsWith(_cloudHistoryPrefix))
+          LocalMusicRow(
+            _tracks[path] ??
+                _data.savedTags[path] ??
+                LibraryTrack(
+                  path: path,
+                  title: p.basenameWithoutExtension(path),
+                  artist: '',
+                  album: '',
+                  durationMs: 0,
+                ),
+          ),
+    ];
+  }
+
+  /// A compare-and-swap also protects undo from overwriting a newer edit.
+  Future<bool> updateVersions(
+    Map<String, VersionChoice> expected,
+    Map<String, VersionChoice?> edits, {
+    required bool Function() active,
+  }) async {
+    var accepted = false;
+    await _edit((data) {
+      if (_disposed ||
+          !identical(expected, data.versions) ||
+          edits.isEmpty ||
+          !active()) {
+        return data;
+      }
+      final next = {...data.versions};
+      for (final entry in edits.entries) {
+        final choice = entry.value;
+        if (choice == null) {
+          next.remove(entry.key);
+        } else {
+          if (choice.origin != entry.key) return data;
+          next[entry.key] = choice;
+        }
+      }
+      if (!VersionChoice.direct(next)) return data;
+      accepted = true;
+      return data.copyWith(versions: Map.unmodifiable(next));
+    });
+    return accepted;
+  }
+
   List<String> get searchHistory => List.unmodifiable(_data.searchHistory);
 
   Future<void> rememberSearch(String query) {
@@ -93,13 +264,38 @@ final class CollectionStore extends ChangeNotifier {
         ? 0
         : utf8.encode(jsonEncode(_data.history)).length,
   );
-  List<MusicRow> get historyRows => [
-    for (final key in _data.history)
-      if (_tracks[key] case final track?)
-        LocalMusicRow(track)
-      else
-        ?_visibleCloudHistory(key),
-  ];
+  // Decode immutable references once, but always re-check ownership. A plugin
+  // can be removed or reinstalled without a write to the collection file.
+  final _historyIndex = <String, ({CloudMusicRow row, String account})>{};
+
+  ({CloudMusicRow row, String account})? _historyRecord(String key) {
+    if (!key.startsWith(_cloudHistoryPrefix)) return null;
+    final cached = _historyIndex[key];
+    if (cached != null) return cached;
+    final record = _decodeCloudHistory(key, pluginByName);
+    if (record != null && record.row.source.platform is AccountPlatform) {
+      _historyIndex[key] = record;
+    }
+    return record;
+  }
+
+  List<MusicRow> get historyRows {
+    final owners = <CloudSource, String?>{};
+    final rows = <MusicRow>[];
+    for (final key in _data.history) {
+      if (_tracks[key] case final track?) {
+        rows.add(LocalMusicRow(track));
+      } else if (_historyRecord(key) case final record?) {
+        final source = record.row.source;
+        final owner = owners.putIfAbsent(
+          source,
+          () => historyAccount?.call(source),
+        );
+        if (owner == record.account) rows.add(record.row);
+      }
+    }
+    return rows;
+  }
 
   CloudMusicRow? _visibleCloudHistory(String key) {
     final record = _decodeCloudHistory(key, pluginByName);
@@ -112,11 +308,12 @@ final class CollectionStore extends ChangeNotifier {
 
   Map<String, List<LibraryTrack>> get albums => _albums;
   Map<String, List<LibraryTrack>> get artists => _artists;
-  List<LocalPlaylist> get playlists => List<LocalPlaylist>.unmodifiable(
-    _data.playlists.map(
-      (list) => LocalPlaylist._(list.id, list.name, _resolve(list.paths)),
-    ),
-  );
+  List<LocalPlaylist> get playlists =>
+      _resolvedPlaylists ??= List<LocalPlaylist>.unmodifiable(
+        _data.playlists.map(
+          (list) => LocalPlaylist._(list.id, list.name, _resolve(list.paths)),
+        ),
+      );
 
   // A local bookmark contains display metadata and the account fingerprint,
   // never an audio URL or a credential. Do not write to the remote library.
@@ -165,13 +362,25 @@ final class CollectionStore extends ChangeNotifier {
     if (reference == null) return;
     final ref = '$_cloudHistoryPrefix${jsonEncode(reference)}';
     if (ref.length > 8192) throw StateError('曲目信息过长，无法收藏');
+    final feedback = onBookmarkChanged;
+    final generation = historyGeneration;
+    bool? liked;
     await _edit((data) {
       if (historyAccount?.call(row.source) != owner) return data;
       final paths = {...data.favorites};
       paths.removeWhere((e) => _visibleCloudHistory(e)?.key == row.key);
-      if (paths.length == data.favorites.length) paths.add(ref);
+      liked = paths.length == data.favorites.length;
+      if (liked!) paths.add(ref);
       return data.copyWith(favorites: paths);
     });
+    if (!_disposed &&
+        liked != null &&
+        generation != null &&
+        generation == historyGeneration &&
+        identical(feedback, onBookmarkChanged) &&
+        historyAccount?.call(row.source) == owner) {
+      feedback?.call(row.source, row.item, liked!);
+    }
   }
 
   bool canBookmarkTrack(TransientTrack track) {
@@ -190,6 +399,7 @@ final class CollectionStore extends ChangeNotifier {
       _restored && !_suspendHistory && historyEnabled ? _historyEpoch : null;
   Future<void> Function()? onHistoryCleared;
   void Function(LibraryTrack, CollectionFeedback)? onFeedback;
+  void Function(CloudSource, AccountItem, bool)? onBookmarkChanged;
   bool get lookupLocalCovers => _data.lookupLocalCovers;
 
   Future<void> setLookupLocalCovers(bool value) => _edit(
@@ -277,9 +487,34 @@ final class CollectionStore extends ChangeNotifier {
       (albums[albumKey(track)] ??= []).add(track);
       (artists[track.artist.trim()] ??= []).add(track);
     }
+    // Preserve the stable library order for equal or missing track numbers.
+    // This changes album playback only, never a user's playlist or queue.
+    for (final album in albums.values) {
+      if (!album.any((t) => t.trackNumber != null || t.discNumber != null)) {
+        continue;
+      }
+      mergeSort<LibraryTrack>(
+        album,
+        compare: (a, b) {
+          final disc = (a.discNumber ?? 1).compareTo(b.discNumber ?? 1);
+          if (disc != 0) return disc;
+          return (a.trackNumber ?? 0x100000000).compareTo(
+            b.trackNumber ?? 0x100000000,
+          );
+        },
+      );
+    }
 
     _tracks = tracks;
+    // Backfill old collections in memory and save with the next actual edit.
+    // The original file is not rewritten just because the app launched.
+    _data = _withSavedTags(_data);
+    _localById = null;
+    _missingFavorites = null;
+    _resolvedFavorites = null;
+    _resolvedPlaylists = null;
     _allTracks = List<LibraryTrack>.unmodifiable(tracks.values);
+    audio?.sync(_allTracks);
     _albums = _freezeGroups(albums);
     _artists = _freezeGroups(artists);
     _notify();
@@ -423,24 +658,28 @@ final class CollectionStore extends ChangeNotifier {
             : list;
       });
 
-  Future<void> moveTrack(String id, int from, int to) =>
-      _editPlaylist(id, (list) {
-        // Positions in the public playlist omit tracks outside the index.
-        final indexes = [
-          for (var i = 0; i < list.paths.length; i++)
-            if (_tracks.containsKey(list.paths[i])) i,
-        ];
-        RangeError.checkValidIndex(from, indexes, 'from');
-        RangeError.checkValidIndex(to, indexes, 'to');
-        if (from == to) return list;
-        final paths = [...list.paths];
-        final ordered = [for (final index in indexes) paths[index]];
-        ordered.insert(to, ordered.removeAt(from));
-        for (var i = 0; i < indexes.length; i++) {
-          paths[indexes[i]] = ordered[i];
-        }
-        return PlaylistData(id, list.name, paths);
-      });
+  Future<void> moveTrack(
+    String id,
+    int from,
+    int to, {
+    bool includeMissing = false,
+  }) => _editPlaylist(id, (list) {
+    // Positions in the public playlist omit tracks outside the index.
+    final indexes = [
+      for (var i = 0; i < list.paths.length; i++)
+        if (includeMissing || _tracks.containsKey(list.paths[i])) i,
+    ];
+    RangeError.checkValidIndex(from, indexes, 'from');
+    RangeError.checkValidIndex(to, indexes, 'to');
+    if (from == to) return list;
+    final paths = [...list.paths];
+    final ordered = [for (final index in indexes) paths[index]];
+    ordered.insert(to, ordered.removeAt(from));
+    for (var i = 0; i < indexes.length; i++) {
+      paths[indexes[i]] = ordered[i];
+    }
+    return PlaylistData(id, list.name, paths);
+  });
 
   static String _playlistName(String name) {
     final trimmed = name.trim();
@@ -478,6 +717,7 @@ final class CollectionStore extends ChangeNotifier {
 
   Future<void> clearHistory() async {
     _historyEpoch++;
+    _recentFailures.clear();
     // Even an empty recent list can have learning evidence, e.g. a favorite.
     await Future.wait([
       _edit(
@@ -496,14 +736,19 @@ final class CollectionStore extends ChangeNotifier {
     final edit = ++_preferenceEdits;
     if (!enabled) {
       _historyEpoch++;
+      _recentFailures.clear();
       _suspendHistory = true;
+      if (!_disposed) notifyListeners();
     }
     return _edit((data) {
       return enabled == data.historyEnabled
           ? data
           : data.copyWith(historyEnabled: enabled);
     }).whenComplete(() {
-      if (edit == _preferenceEdits) _suspendHistory = false;
+      if (edit == _preferenceEdits && _suspendHistory) {
+        _suspendHistory = false;
+        if (!_disposed) notifyListeners();
+      }
     });
   }
 
@@ -517,7 +762,13 @@ final class CollectionStore extends ChangeNotifier {
   Duration _sampledAt = Duration.zero;
   int _advances = 0;
 
-  void _observeDeck() => _observePlayback(positionChanged: false);
+  void _observeDeck() {
+    if (deck.playing || deck.index != deck.tracks.length - 1) {
+      currentPass?._finished = false;
+    }
+    _observePlayback(positionChanged: false);
+  }
+
   void _observePosition() => _observePlayback(positionChanged: true);
 
   void _observePlayback({required bool positionChanged}) {
@@ -548,6 +799,12 @@ final class CollectionStore extends ChangeNotifier {
     if (!deck.playing || !_playing || jumped) _advances = 0;
     final wasPlaying = _playing;
     _playing = deck.playing;
+    if (_playing &&
+        _recentFailures.isNotEmpty &&
+        current != null &&
+        (newTrack || !wasPlaying)) {
+      _recentFailures.remove(senseTrackId(current));
+    }
     if (path == null ||
         !positionChanged ||
         !wasPlaying ||
@@ -589,7 +846,7 @@ final class CollectionStore extends ChangeNotifier {
           ...data.history.where((entry) {
             if (entry == dataKey) return false;
             if (current is! TransientTrack) return true;
-            final previous = _decodeCloudHistory(entry, pluginByName);
+            final previous = _historyRecord(entry);
             return previous?.row.key != current.musicRow?.key ||
                 previous?.account != current.historyAccount;
           }),
@@ -603,20 +860,74 @@ final class CollectionStore extends ChangeNotifier {
     );
   }
 
+  CollectionData _withSavedTags(CollectionData data) {
+    final tags = <String, LibraryTrack>{};
+    var budget = 2000000;
+    for (final path in {
+      ...data.favorites,
+      for (final p in data.playlists) ...p.paths,
+    }) {
+      final track = _tracks[path] ?? data.savedTags[path];
+      if (track == null ||
+          track is TransientTrack ||
+          track.title.length > 512 ||
+          track.artist.length > 512 ||
+          track.album.length > 512 ||
+          path.startsWith(_cloudHistoryPrefix)) {
+        continue;
+      }
+      budget -=
+          path.length +
+          track.title.length +
+          track.artist.length +
+          track.album.length +
+          32;
+      if (budget < 0) break;
+      tags[path] = track;
+    }
+    return data.copyWith(savedTags: tags);
+  }
+
   Future<void> _edit(CollectionData Function(CollectionData) edit) =>
       _enqueue(() async {
-        final updated = edit(_data);
+        var updated = edit(_data);
         if (identical(updated, _data)) return;
+        if (!identical(updated.favorites, _data.favorites) ||
+            !identical(updated.playlists, _data.playlists)) {
+          updated = _withSavedTags(updated);
+        }
         await _file.write(updated);
-        _data = updated;
+        _replaceData(updated);
         _notify();
       });
+
+  void _replaceData(CollectionData updated) {
+    final favoritesChanged = !identical(updated.favorites, _data.favorites);
+    final playlistsChanged = !identical(updated.playlists, _data.playlists);
+    if (favoritesChanged || playlistsChanged) _savedRevision++;
+    if (favoritesChanged) {
+      _resolvedFavorites = null;
+      _missingFavorites = null;
+      _indexedFavorites = null;
+      _bookmarkIndex.clear();
+    }
+    if (playlistsChanged) {
+      _resolvedPlaylists = null;
+      _playlistPaths = null;
+    }
+    if (!identical(updated.history, _data.history) &&
+        _historyIndex.isNotEmpty) {
+      final kept = updated.history.toSet();
+      _historyIndex.removeWhere((key, _) => !kept.contains(key));
+    }
+    _data = updated;
+  }
 
   Future<void> _enqueue(Future<void> Function() operation) {
     if (_disposed) return Future<void>.value();
     final next = _pending.then((_) async {
       if (!_restored) {
-        _data = await _file.read();
+        _replaceData(await _file.read());
         _restored = true;
       }
       await operation();
@@ -632,6 +943,9 @@ final class CollectionStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_endSubscription.cancel());
+    _historyIndex.clear();
+    audio?.dispose();
     deck.removeListener(_observeDeck);
     deck.position.removeListener(_observePosition);
     super.dispose();

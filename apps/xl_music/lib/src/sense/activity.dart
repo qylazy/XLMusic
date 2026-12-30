@@ -3,8 +3,14 @@ part of 'controller.dart';
 /// Ephemeral, user-visible activity. Never persist drafts or use them for
 /// catalog requests. Only the completed, validated response can start a search.
 class SenseActivity extends ChangeNotifier {
-  SenseActivity(this.request, this.english, {this.similarShortcut = false});
+  SenseActivity(
+    this.request,
+    this.english, {
+    this.similarShortcut = false,
+    this.discoverShortcut = false,
+  });
   final bool similarShortcut;
+  final bool discoverShortcut;
   final String request;
   final bool english;
   final steps = <String>[];

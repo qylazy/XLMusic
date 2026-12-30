@@ -207,7 +207,12 @@ class UpdateCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             c.canInstall
-                ? 'macOS  ·  ${(update.length / 1048576).toStringAsFixed(1)} MB'
+                ? update.name.endsWith('-windows-x64.zip')
+                      ? t(
+                          'Windows x64 · 安装时将重启播放器',
+                          'Windows x64 · The player will restart',
+                        )
+                      : 'macOS  ·  ${(update.length / 1048576).toStringAsFixed(1)} MB'
                 : t(
                     '当前系统暂不支持应用内安装',
                     'In-app install is unavailable on this system',
@@ -389,8 +394,8 @@ class _AccessState extends State<_Access> {
             children: [
               Text(
                 t(
-                  '创建 GitHub 细粒度令牌，只选择 ${c.repository}，将 Contents 设为只读。令牌保存在此 Mac 上。',
-                  'Create a fine-grained token for ${c.repository} only. Set Contents to read-only. It stays on this Mac.',
+                  '创建 GitHub 细粒度令牌，只选择 ${c.repository}，将 Contents 设为只读。令牌保存在本机。',
+                  'Create a fine-grained token for ${c.repository} only. Set Contents to read-only. It stays on this device.',
                 ),
                 style: const TextStyle(height: 1.55),
               ),

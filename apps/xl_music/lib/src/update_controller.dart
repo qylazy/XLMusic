@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import 'release_feed.dart';
+import 'windows_update.dart';
 
 enum UpdatePhase { idle, checking, current, available, installing, error }
 
@@ -27,7 +28,11 @@ final class UpdateController extends ChangeNotifier {
   }) : _file = File(p.join(root.path, 'update-check-v1.json')),
        _feed = feed ?? GitHubReleaseFeed(),
        _clock = clock ?? DateTime.now,
-       _invoke = call ?? _channel.invokeMethod<Object?>,
+       _invoke =
+           call ??
+           (Platform.isWindows
+               ? windowsUpdateCall
+               : _channel.invokeMethod<Object?>),
        _native = call == null;
 
   static const _channel = MethodChannel('com.xinglanzhenke.xlmusic/updates');
@@ -286,7 +291,7 @@ final class UpdateController extends ChangeNotifier {
   }
 
   /// Invoked only by the install button. Even after a successful automatic
-  /// check, fetch the signed metadata again before handing control to Sparkle.
+  /// check, fetch the signed metadata again before starting the installer.
   Future<void> install() async {
     final target = _release;
     if (busy ||
@@ -300,13 +305,19 @@ final class UpdateController extends ChangeNotifier {
       final credential = await _credential();
       if (_disposed) return;
       final arguments = await _feed.installer(target, credential);
-      if (!_disposed) await _invoke('install', arguments);
+      if (_disposed) return;
+      await _invoke('install', arguments);
+      // Android opens a system confirmation screen. If the user cancels,
+      // leave the button ready. Sparkle reports completion asynchronously.
+      if (arguments['format'] == 'apk') _set(UpdatePhase.available);
     } on UpdateException catch (e) {
       _fail(e.issue);
     } on PlatformException catch (e) {
       _fail(switch (e.code) {
         'credential' => UpdateIssue.credential,
         'busy' => UpdateIssue.busy,
+        'asset' => UpdateIssue.asset,
+        'network' => UpdateIssue.network,
         'unavailable' => UpdateIssue.unsupported,
         _ => UpdateIssue.installation,
       });

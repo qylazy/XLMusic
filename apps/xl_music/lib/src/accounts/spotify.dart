@@ -405,7 +405,8 @@ AccountPage spotifyPage(
 }
 
 AccountItem? _playlist(Object? data) {
-  if (data case {'id': String id, 'name': String name} when isSpotifyId(id)) {
+  if (data case {'id': String id, 'name': String name}
+      when isSpotifyId(id) && name.trim().isNotEmpty) {
     final owner = switch (data) {
       {'owner': {'display_name': String value}} => value,
       _ => '',
@@ -432,13 +433,25 @@ AccountPage spotifySearchPage(
   int offset,
   int limit, {
   bool artists = false,
+  bool playlists = false,
 }) {
   final json = spotifyJson(response);
-  if (json[artists ? 'artists' : 'tracks']
-      case {'items': List rows, 'next': final next} when rows.length <= limit) {
+  final key = playlists
+      ? 'playlists'
+      : artists
+      ? 'artists'
+      : 'tracks';
+  if (json[key] case {'items': List rows, 'next': final next}
+      when rows.length <= limit) {
     return AccountPage(
       rows
-          .map(artists ? _catalogArtist : _catalogTrack)
+          .map(
+            playlists
+                ? _playlist
+                : artists
+                ? _catalogArtist
+                : _catalogTrack,
+          )
           .whereType<AccountItem>(),
       rows.isNotEmpty && next is String ? offset + rows.length : null,
     );

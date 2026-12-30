@@ -11,6 +11,8 @@ import 'cloud_art_preference.dart';
 import 'cloud_collection_art.dart';
 import 'cover_store.dart';
 import 'design.dart';
+import 'mobile/neon_tokens.dart' show NeonTokens;
+import 'mobile/track_art_android.dart';
 import 'motion.dart';
 import 'local_cover_lookup.dart';
 import 'playback.dart' show TransientTrack;
@@ -363,6 +365,11 @@ class _TrackArtState extends State<TrackArt> {
         ? BorderRadius.circular(size * 0.5)
         : (widget.borderRadius ?? albumCoverRadius(size));
 
+    // Follow the actual phone shell. A desktop window using Android input
+    // conventions (or a platform override in a test) keeps desktop sleeves.
+    final useAndroidFallback =
+        Theme.of(context).extension<NeonTokens>() != null;
+
     Widget buildFallback() {
       if (widget.circular) {
         final artist = track.artist.trim();
@@ -390,6 +397,14 @@ class _TrackArtState extends State<TrackArt> {
                 ),
         );
       }
+      if (useAndroidFallback) {
+        return AndroidTrackPlaceholderArt(
+          track: track,
+          size: size,
+          borderRadius: radius,
+          elevated: widget.elevated,
+        );
+      }
       return RecordArt(
         size: size,
         seed: seed,
@@ -407,6 +422,7 @@ class _TrackArtState extends State<TrackArt> {
       final cover = CloudPlaylistArt(
         seed: seed,
         platform: platform,
+        placeholder: useAndroidFallback ? buildFallback() : null,
         coverUrl: track.coverUrl,
         loadOriginal: true,
         size: size,

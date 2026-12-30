@@ -72,6 +72,7 @@ final class QqQrProvider
         QrLikesProvider,
         QrSearchProvider,
         QrArtistSearchProvider,
+        QrPlaylistSearchProvider,
         QrFavoriteProvider,
         QrRecommendationsProvider,
         QrDailyProvider,
@@ -521,6 +522,15 @@ final class QqQrProvider
     int limit,
     AccountOperation op,
   ) => _searchQq(this, credential, query, offset, limit, op);
+
+  @override
+  Future<AccountPage> searchPlaylists(
+    String? credential,
+    String query,
+    int offset,
+    int limit,
+    AccountOperation op,
+  ) => _searchQqPlaylists(this, credential, query, offset, limit, op);
 
   @override
   Future<AccountPage> searchArtists(

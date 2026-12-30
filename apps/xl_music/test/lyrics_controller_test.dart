@@ -58,11 +58,13 @@ class _Source implements LyricProvider {
   final queries = <LyricQuery>[];
   final fetches = <String>[];
   Completer<void>? slow;
+  Completer<void>? searchGate;
   bool failed = false;
 
   @override
   Future<List<LyricCandidate>> search(LyricHttp http, LyricQuery query) async {
     queries.add(query);
+    if (searchGate != null) await searchGate!.future;
     if (failed) throw const FormatException('private lookup must stay hidden');
     return [
       LyricCandidate(
@@ -101,12 +103,13 @@ void main() {
   late _Source provider;
   late LyricsController lyrics;
   const source = LyricSource.qq;
-  void prepare([_Source? more]) {
+  void prepare([_Source? more, bool progressive = false]) {
     deck = _Player();
     provider = _Source();
     lyrics = LyricsController(
       deck,
       providers: [provider, ?more],
+      progressive: progressive,
       debounce: const Duration(milliseconds: 50),
     );
     addTearDown(() {
@@ -119,6 +122,48 @@ void main() {
     await tester.pump(const Duration(milliseconds: 60));
     await tester.pump();
   }
+
+  testWidgets(
+    'phone displays verified lyrics while another source waits, then upgrades once',
+    (tester) async {
+      final delayed = _Source(LyricSource.soda)..searchGate = Completer<void>();
+      prepare(delayed, true);
+      await lyrics.install([source, delayed.source]);
+      await deck.open([_track('初夏')], 0);
+      await resolve(tester);
+      expect(lyrics.busy, isTrue);
+      expect(lyrics.lines.first.text, '初夏');
+      expect(lyrics.selected?.candidate.source, source);
+      expect(lyrics.manual, isFalse);
+      delayed.searchGate!.complete();
+      await tester.pump();
+      expect(lyrics.busy, isFalse);
+      expect(lyrics.selected?.candidate.source, delayed.source);
+      expect(lyrics.lines.first.words, hasLength(2));
+      expect(provider.fetches, ['1']);
+      expect(delayed.fetches, ['1']);
+    },
+  );
+
+  testWidgets('a late mobile preview cannot replace a newer track', (
+    tester,
+  ) async {
+    final delayed = _Source(LyricSource.soda)..searchGate = Completer<void>();
+    prepare(delayed, true);
+    provider.slow = Completer<void>();
+    await lyrics.install([source, delayed.source]);
+    await deck.open([_track('慢'), _track('新歌')], 0);
+    await resolve(tester);
+    await deck.jump(1);
+    await resolve(tester);
+    expect(lyrics.lines.first.text, '新歌');
+    provider.slow!.complete();
+    await tester.pump();
+    expect(lyrics.lines.first.text, '新歌');
+    delayed.searchGate!.complete();
+    await tester.pump();
+    expect(lyrics.selected?.candidate.title, '新歌');
+  });
 
   testWidgets(
     'warms only the next song and replays cached lyrics without debounce',
@@ -316,6 +361,31 @@ void main() {
       expect(lyrics.selected!.candidate.source, source);
       expect(lyrics.cached, isTrue);
       expect(extra.fetches, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'a title-only plugin request never guesses a singer but allows a manual pin',
+    (tester) async {
+      prepare(null, true);
+      await lyrics.install([source]);
+      await deck.open([_track('Prelude', artist: ''), _track('第二首')], 0);
+      await resolve(tester);
+      expect(lyrics.candidates, isNotEmpty);
+      expect(lyrics.lines, isEmpty);
+      expect(provider.fetches, isEmpty);
+      await lyrics.choose(lyrics.candidates.first);
+      expect(lyrics.lines.first.text, 'Prelude');
+      await deck.jump(1);
+      await resolve(tester);
+      await deck.jump(0);
+      await resolve(tester);
+      expect(lyrics.manual, isTrue);
+      expect(lyrics.cached, isTrue);
+      expect(lyrics.lines.first.text, 'Prelude');
+      await lyrics.rematch();
+      expect(lyrics.lines, isEmpty);
+      expect(lyrics.manual, isFalse);
     },
   );
 

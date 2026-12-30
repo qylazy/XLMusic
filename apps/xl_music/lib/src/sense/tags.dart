@@ -53,6 +53,7 @@ final class SenseTags extends ChangeNotifier {
   final String? _path;
   Future<void>? _loading;
   Future<void> _pending = Future.value();
+  Future<void> flush() => _pending;
   bool _disposed = false;
   Map<String, _Entry> _entries = const {};
 

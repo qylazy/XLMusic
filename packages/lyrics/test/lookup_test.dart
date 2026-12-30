@@ -80,6 +80,37 @@ class _SearchAdapter extends _Adapter {
 
 void main() {
   test(
+    'a failed preview still shares its download with the resolver',
+    () async {
+      final client = LyricLookup();
+      addTearDown(client.close);
+      const lyrics = LyricPayload(text: '[00:01]a\n[00:02]b');
+      final fast = _Adapter(LyricSource.netease, lyrics);
+      final delay = Completer<void>();
+      final slow = _Adapter(LyricSource.qq, null, delay: delay);
+      var previews = 0;
+      final pending = client.searchMatches(
+        [fast, slow],
+        track,
+        onPreview: (_, payload) {
+          previews++;
+          throw const FormatException('preview unavailable');
+        },
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(previews, 1);
+      delay.complete();
+      final rows = await pending;
+      final candidate = rows.firstWhere(
+        (m) => m.candidate.source == fast.source,
+      );
+      expect(await client.fetch(fast, candidate.candidate), same(lyrics));
+      expect(fast.fetches, 1);
+      expect(client.failures, isEmpty);
+    },
+  );
+
+  test(
     'retries a bilingual title without treating a live recording as equivalent',
     () async {
       final client = LyricLookup();

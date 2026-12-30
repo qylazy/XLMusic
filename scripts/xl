@@ -30,13 +30,17 @@ case "${1:-help}" in
     cargo clippy --workspace --all-targets --locked -- -D warnings
     cargo test --workspace --locked
     cargo build --locked -p xl_core -p xl-source-worker
-    node --test sdk/typescript/*.test.mjs
+    node --test sdk/typescript/*.test.mjs scripts/test-windows-website.mjs
     python3 crates/updater/tests/test_local_release.py
+    python3 scripts/test-android-apk.py
     dart analyze --fatal-infos
     export FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR="${CARGO_TARGET_DIR:-$root/target}/debug"
     (cd packages/core_bridge && dart test --reporter expanded)
     (cd packages/lyrics && dart test --reporter expanded)
-    (cd apps/xl_music && flutter test --no-pub --reporter expanded test tool/layout_test.dart)
+    # Bound the number of test runners on busy Macs. Worker subprocesses use
+    # real deadlines even when the Flutter test clock is stopped.
+    (cd apps/xl_music && flutter test --no-pub --reporter expanded \
+      ${XL_TEST_JOBS:+"--concurrency=$XL_TEST_JOBS"} test tool/layout_test.dart)
     ;;
   audio-check)
     cargo test --locked -p xl-library --test library -- --include-ignored

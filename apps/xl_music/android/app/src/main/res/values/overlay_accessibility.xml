@@ -1,0 +1,13 @@
+<resources>
+    <item name="overlay_toggle_playback" type="id" />
+    <item name="overlay_track_previous" type="id" />
+    <item name="overlay_track_next" type="id" />
+    <string name="overlay_island">Mini Island</string>
+    <string name="overlay_lyrics">Floating lyrics</string>
+    <string name="overlay_expand">Show controls</string>
+    <string name="overlay_collapse">Hide controls</string>
+    <string name="overlay_play">Play</string>
+    <string name="overlay_pause">Pause</string>
+    <string name="overlay_previous">Previous track</string>
+    <string name="overlay_next">Next track</string>
+</resources>

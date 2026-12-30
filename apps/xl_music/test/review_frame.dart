@@ -25,7 +25,9 @@ Future<void> loadReviewFonts() async {
   ];
   for (final family in [
     'PingFang SC',
+    'Microsoft YaHei UI',
     'Roboto',
+    'Segoe UI',
     'Ahem',
     'FlutterTest',
     '.AppleSystemUIFont',

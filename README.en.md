@@ -35,6 +35,7 @@ If you used a private test build, install the public build manually once. XLMusi
 | Feature | What you can do |
 | --- | --- |
 | Library | Scan folders, browse by artist or album, and manage playlists and the queue. [Audio formats](docs/formats.md) · [Transitions](docs/player-settings.md) |
+| Playlist check | Find missing copies and compare versions without changing the original playlist. Rediscover favorites or reorder the upcoming queue with fewer repeats. [Guide in Chinese](docs/playlist-care.md) |
 | Lyrics | Follow lines or individual words. Select a line to seek. On Mac, use the desktop overlay or the island at the top of the screen. [Lyrics sources](docs/lyrics.md) · [Desktop controls](docs/desktop-lyrics.md) |
 | XL Sense | Describe a mix, preview recommendations, and refine your music profile with listening history and feedback. [Music memory](docs/sense.md) |
 | Connected services | Connect your own accounts on Mac, browse favorites and playlists, and search with ⌘K. [Services](docs/accounts.md) · [Sessions](docs/account-sessions.md) |
@@ -91,7 +92,9 @@ The wrapper prefers tools in `~/.local/share/xlmusic` and falls back to the syst
 | Linux | `flutter build linux --debug` |
 | Android arm64 | `flutter build apk --debug --target-platform android-arm64` |
 
-Build hooks compile the Rust library and bundle a separate source worker on desktop. The first build needs a network connection to fetch dependencies and install the [Rust targets](crates/core/rust-toolchain.toml). For local macOS installs, pass absolute paths for the app and installation directory to [install-macos.sh](scripts/install-macos.sh). An optional third path specifies a backup directory. See [installation and rollback](docs/macos-release.md).
+For a locally signed, optimized Android ARM64 APK, run `./scripts/build-android.sh --no-pub` from the repository root after fetching dependencies. The package and SHA-256 checksum go to `dist/android/`. See the [Android guide](docs/android.md) for same-device sign-in, media controls, signing and emulator tests.
+
+Build hooks compile the Rust library and bundle a separate source worker on desktop and Android. The first build needs a network connection to fetch dependencies and install the [Rust targets](crates/core/rust-toolchain.toml). For local macOS installs, pass absolute paths for the app and installation directory to [install-macos.sh](scripts/install-macos.sh). An optional third path specifies a backup directory. See [installation and rollback](docs/macos-release.md).
 
 ## Development and testing
 

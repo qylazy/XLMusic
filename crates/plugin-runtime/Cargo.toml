@@ -15,3 +15,8 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 url = "2"
+
+# rquickjs-sys ships desktop bindings. Generate Android bindings against the
+# selected NDK sysroot without requiring libclang for non-Android builds.
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs = { version = "0.15", default-features = false, features = ["std", "bindgen"] }

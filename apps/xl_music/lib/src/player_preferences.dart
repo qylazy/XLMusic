@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'design.dart';
 
 enum StartPage {
+  home('主页', 'Home'),
   nowPlaying('播放页', 'Now playing'),
   library('本地音乐', 'Local music'),
   favorites('我喜欢的', 'Favorites'),
@@ -70,8 +71,13 @@ class ShortcutBinding {
   List<String> get keys => [
     if (control) 'Ctrl',
     if (alt) Platform.isMacOS ? '⌥' : 'Alt',
-    if (shift) '⇧',
-    if (meta) Platform.isMacOS ? '⌘' : 'Meta',
+    if (shift) Platform.isWindows ? 'Shift' : '⇧',
+    if (meta)
+      Platform.isMacOS
+          ? '⌘'
+          : Platform.isWindows
+          ? 'Win'
+          : 'Meta',
     if (key == LogicalKeyboardKey.space.keyId) 'Space' else label,
   ];
 
@@ -148,6 +154,7 @@ class PlayerPreferences extends ChangeNotifier {
   final _global = <PlayerCommand, ShortcutBinding>{};
   File? _file;
   Future<void> _pending = Future.value();
+  Future<void> get saved => _pending;
 
   ThemeAccent get accent => _accent;
   StartPage get startPage => _startPage;
@@ -246,12 +253,21 @@ class PlayerPreferences extends ChangeNotifier {
     String text(String zh, String en) => translate?.call(zh, en) ?? zh;
     if (global && binding.modifiers & 14 == 0) {
       return text(
-        '全局快捷键需要 Command、Control 或 Option',
-        'Global shortcuts need Command, Control or Option',
+        Platform.isWindows
+            ? '全局快捷键需要 Ctrl、Alt 或 Win'
+            : '全局快捷键需要 Command、Control 或 Option',
+        Platform.isWindows
+            ? 'Global shortcuts need Ctrl, Alt or Win'
+            : 'Global shortcuts need Command, Control or Option',
       );
     }
     if (binding.key == LogicalKeyboardKey.escape.keyId) {
       return text('Esc 用于关闭窗口或取消', 'Esc closes a window or cancels');
+    }
+    if (Platform.isWindows &&
+        binding.modifiers == 4 &&
+        binding.key == LogicalKeyboardKey.f4.keyId) {
+      return text('Alt + F4 用于关闭窗口', 'Alt + F4 closes a window');
     }
     if (Platform.isMacOS &&
         binding.modifiers == 8 &&

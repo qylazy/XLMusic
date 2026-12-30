@@ -315,9 +315,8 @@ class PageFadeSlide extends StatelessWidget {
       );
 }
 
-/// Finite, zero-ticker staggered entrance reveal for cards, hero blocks and
-/// list items. Always settles cleanly in `pumpAndSettle()` and skips motion
-/// immediately when reduced motion is active.
+/// Reveal just the leading group. A lazy list should never hold newly
+/// scrolled-in items invisible while waiting for an entrance delay.
 class StaggeredEntrance extends StatelessWidget {
   const StaggeredEntrance({
     required this.child,
@@ -336,9 +335,10 @@ class StaggeredEntrance extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (Motion.reduced(context)) return child;
-    final clampedIndex = index.clamp(0, 6);
-    final delayMs = clampedIndex * 34;
+    if (index >= 6 || duration == Duration.zero || Motion.reduced(context)) {
+      return child;
+    }
+    final delayMs = math.max(0, index) * 18;
     final total = Duration(milliseconds: duration.inMilliseconds + delayMs);
     final startFrac = delayMs / total.inMilliseconds;
     return TweenAnimationBuilder<double>(
@@ -354,11 +354,13 @@ class StaggeredEntrance extends StatelessWidget {
           opacity: t.clamp(0.0, 1.0),
           child: Transform.translate(
             offset: Offset(0, offsetY * remaining),
-            child: Transform.scale(
-              scale: scaleBegin + (1.0 - scaleBegin) * t,
-              alignment: Alignment.topCenter,
-              child: content,
-            ),
+            child: scaleBegin == 1
+                ? content
+                : Transform.scale(
+                    scale: scaleBegin + (1.0 - scaleBegin) * t,
+                    alignment: Alignment.topCenter,
+                    child: content,
+                  ),
           ),
         );
       },
@@ -370,9 +372,11 @@ class StaggeredEntrance extends StatelessWidget {
 /// Zero-blur dual-bloom radial ambient wash that smoothly shifts tint to match
 /// the active track's palette. Pure gradient fill — crisp, airy, and 120Hz-safe.
 class AmbientAura extends StatelessWidget {
-  // Keep the macOS dark canvas black without affecting artwork or dialog accents.
+  // Keep the desktop dark canvas black without affecting artwork or dialog accents.
   static bool showPageBackground(BuildContext context) =>
-      defaultTargetPlatform != TargetPlatform.macOS || !context.palette.isDark;
+      !context.palette.isDark ||
+      (defaultTargetPlatform != TargetPlatform.macOS &&
+          defaultTargetPlatform != TargetPlatform.windows);
 
   const AmbientAura({
     required this.color,

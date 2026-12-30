@@ -164,6 +164,35 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('prepared local metadata still follows tag corrections', () async {
+    final tracks = List.generate(
+      750,
+      (i) => LibraryTrack(
+        path: '/music/$i.mp3',
+        title: 'Track $i',
+        artist: 'Test',
+        album: 'Jazz',
+        durationMs: 90000,
+      ),
+    )..add(_local);
+    var offset = 0;
+    while (offset < tracks.length) {
+      final next = SenseCatalog.prepareLocalSlice(tracks, offset);
+      expect(next, inInclusiveRange(offset + 1, tracks.length));
+      offset = next;
+    }
+    expect(catalog.rows, isEmpty);
+    expect(qq.searches, isEmpty);
+    expect(netease.searches, isEmpty);
+    catalog.snapshot();
+    expect(catalog.songs().single.tags, ['爵士']);
+    expect(catalog.songs(verifiedOnly: true).single.tags, isEmpty);
+    await labels.setLabels(_local, ['民谣']);
+    expect(catalog.songs().single.tags, ['民谣']);
+    await labels.setLabels(_local, []);
+    expect(catalog.songs().single.tags, ['爵士']);
+  });
+
   test('a blocked recording stays in the library but not in recommendations', () async {
     await enable(_net);
     const row = CloudMusicRow(

@@ -26,7 +26,7 @@ final result = await store.fetchTrack(
 
 - 调用方按优先级传入已经选择的 `SourceInfo` 快照。默认只试第一项。只有 `allowFallback: true` 才逐个尝试后续项；宿主逐项校验已安装、已启用、批准的包未改变、域名已授权及所选音质受支持。重复 ID 只考虑首次出现。宿主沿用同一档位，不自动降档。
 - 当曲目来自平台插件且带独有 ID 时，传入可选的 `trackId: SourceTrackId(sourceId, value)`。只有同 ID 的源可接收它；其他候选会跳过。跨源只适用仅含曲名和歌手的独立请求。
-- `useSystemProxy` 默认为 `false`，应仅在用户明确同意本次操作时传入 `true`。macOS 上，只有已批准的 HTTPS 域名的 DNS 结果全部落在 `198.18.0.0/15` 时，宿主才使用系统为该 URL 启用的静态 `127.0.0.1` HTTP CONNECT 代理。代理必须使用合法端口。系统绕过规则仍然生效，未找到符合条件的代理时返回错误。宿主不执行 PAC、不读取代理凭据。
+- `useSystemProxy` 默认为 `false`，应仅在用户明确同意本次操作时传入 `true`。macOS 和 Windows 上，只有已批准的 HTTPS 域名的 DNS 结果全部落在 `198.18.0.0/15` 时，宿主才使用系统为该 URL 启用的静态 `127.0.0.1` HTTP CONNECT 代理。代理必须使用合法端口。系统绕过规则仍然生效，未找到符合条件的代理时返回错误。宿主不执行 PAC、不读取代理凭据。
 - 公网地址仍使用经过验证的直连，混合地址、其他内网和保留地址一律拒绝。CONNECT 后仍验证原 HTTPS 域名的证书，应用原有权限、重定向、音频格式和大小检查。代理授权只用于本次 `fetchTrack` 的网络请求，不保存为插件设置。旧 `fetch` 不使用代理。
 - `SourceFetchResult` 公开 `file`、实际成功的 `source`、请求的 `quality`、`fromCache` 和尝试记录 `attempts`。UI 以 `result.source.name` 标注来源。音质值表示传给插件的请求档位。
 - `SourceAttempt` 提供 `source`、`status`（`succeeded`、`skipped` 或 `failed`）和中文 `message`。所有候选都未成功时抛出 `SourceFetchException`，其 `message` 可直接显示，`attempts` 可用于逐项展示。每次回退前都有一次独立的权限检查。

@@ -1155,22 +1155,17 @@ class CloudTrackRow extends StatelessWidget {
               if (onUnfavorite != null)
                 SizedBox.square(
                   dimension: 36,
-                  child: Tooltip(
-                    message: tr(context, '取消收藏', 'Remove from favorites'),
-                    positionDelegate: favoriteTooltipPosition,
-                    child: IconButton(
-                      key: ValueKey('cloud-unfavorite-${item.id}'),
-
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                      onPressed: onUnfavorite,
-                      icon: FavoriteGlyph(
-                        selected: true,
-                        size: 20,
-                        color: p.isDark
-                            ? const Color(0xfff47892)
-                            : const Color(0xffde4a6b),
-                      ),
+                  child: MusicRowAction(
+                    key: ValueKey('cloud-unfavorite-${item.id}'),
+                    favorite: true,
+                    tooltip: tr(context, '取消收藏', 'Remove from favorites'),
+                    onPressed: onUnfavorite,
+                    icon: FavoriteGlyph(
+                      selected: true,
+                      size: 20,
+                      color: p.isDark
+                          ? const Color(0xfff47892)
+                          : const Color(0xffde4a6b),
                     ),
                   ),
                 ),
@@ -1179,10 +1174,8 @@ class CloudTrackRow extends StatelessWidget {
               if (onRemove != null)
                 SizedBox.square(
                   dimension: 30,
-                  child: IconButton(
+                  child: MusicRowAction(
                     tooltip: tr(context, '删除此条记录', 'Remove from history'),
-                    padding: EdgeInsets.zero,
-                    visualDensity: VisualDensity.compact,
                     onPressed: onRemove,
                     icon: Icon(
                       Icons.close_rounded,
@@ -2136,6 +2129,7 @@ class CloudPlaylistDetailView extends StatelessWidget {
     this.onPlayTrack,
     this.bufferingId,
     this.playAllButton,
+    this.listTools,
     this.playingId,
     super.key,
   });
@@ -2157,9 +2151,30 @@ class CloudPlaylistDetailView extends StatelessWidget {
   final ValueChanged<int>? onPlayTrack;
   final String? bufferingId;
   final Widget? playAllButton;
+  final Widget? listTools;
   final String? playingId;
 
   Widget _layoutHeader(Widget child) => headerBuilder?.call(child) ?? child;
+
+  Widget _backAndTools(Widget back) {
+    final tools = listTools;
+    if (tools == null) return back;
+    return LayoutBuilder(
+      builder: (_, space) => Row(
+        children: [
+          Expanded(child: back),
+          ConstrainedBox(
+            // Reserve space for Back, but let it reclaim unused label space
+            // when the actions have reduced to icons.
+            constraints: BoxConstraints(
+              maxWidth: (space.maxWidth * .7).clamp(96, double.infinity),
+            ),
+            child: tools,
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2187,42 +2202,58 @@ class CloudPlaylistDetailView extends StatelessWidget {
         _layoutHeader(
           Row(
             children: [
-              TactilePress(
-                onTap: onBack,
-                pressedScale: 0.96,
-                child: Container(
-                  key: const ValueKey('cloud-detail-back'),
-                  height: 34,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: p.panel,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: p.line),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.arrow_back_rounded, size: 17, color: p.ink),
-                      const SizedBox(width: 5),
-                      Text(
-                        isRec
-                            ? tr(
-                                context,
-                                '返回推荐歌单',
-                                'Back to featured playlists',
-                              )
-                            : tr(context, '返回歌单', 'Back to playlists'),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: p.ink,
+              Expanded(
+                child: _backAndTools(
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TactilePress(
+                      onTap: onBack,
+                      pressedScale: 0.96,
+                      child: Container(
+                        key: const ValueKey('cloud-detail-back'),
+                        height: 34,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: p.panel,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: p.line),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.arrow_back_rounded,
+                              size: 17,
+                              color: p.ink,
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                compactHeader && listTools != null
+                                    ? tr(context, '返回歌单', 'Back')
+                                    : isRec
+                                    ? tr(
+                                        context,
+                                        '返回推荐歌单',
+                                        'Back to featured playlists',
+                                      )
+                                    : tr(context, '返回歌单', 'Back to playlists'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.ink,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-              const Spacer(),
               CollectionRefreshButton(
                 key: const ValueKey('cloud-detail-refresh'),
                 loading: page.loading,

@@ -1,9 +1,11 @@
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_music/src/collection_page.dart';
 import 'package:xl_music/src/design.dart';
 import 'package:xl_music/src/motion.dart';
+import 'package:xl_music/src/music_row_ui.dart';
 import 'package:xl_music/src/playback_popover.dart';
 
 Widget _screen(Widget body, {bool reduced = false}) => MaterialApp(
@@ -20,6 +22,62 @@ Widget _screen(Widget body, {bool reduced = false}) => MaterialApp(
 );
 
 void main() {
+  testWidgets(
+    'desktop row actions preserve keyboard activation, label and hit target',
+    (tester) async {
+      var row = 0, action = 0;
+      await tester.pumpWidget(
+        _screen(
+          Center(
+            child: MusicRowSurface(
+              onTap: () => row++,
+              builder: (_, _) => SizedBox.square(
+                dimension: 36,
+                child: MusicRowAction(
+                  tooltip: 'Remove this song',
+                  onPressed: () => action++,
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final button = find.byTooltip('Remove this song');
+      expect(tester.getSize(button), const Size.square(36));
+      expect(tester.getSemantics(button).tooltip, 'Remove this song');
+      await tester.tapAt(tester.getTopLeft(button) + const Offset(3, 3));
+      expect(action, 1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(action, 3);
+      expect(row, 0);
+    },
+  );
+
+  testWidgets(
+    'scrolling never starts a delayed reveal beyond the first few rows',
+    (tester) async {
+      await tester.pumpWidget(
+        _screen(const StaggeredEntrance(index: 24, child: Text('No delay'))),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(StaggeredEntrance),
+          matching: find.byType(Opacity),
+        ),
+        findsNothing,
+      );
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
   testWidgets('macOS keeps dark pages black and light pages tinted', (
     tester,
   ) async {

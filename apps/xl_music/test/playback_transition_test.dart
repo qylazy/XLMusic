@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -300,8 +301,10 @@ void main() {
       final saved = File('${root.path}/playback.json').readAsStringSync();
       expect(saved, isNot(contains(cloud.path)));
       expect(saved, isNot(contains(audio.path)));
+      expect(saved, isNot(contains(jsonEncode(audio.path))));
       expect(saved, isNot(contains(cloud.title)));
-      expect(saved, contains(songs.first.path));
+      final tracks = jsonDecode(saved)['tracks'] as List;
+      expect(tracks.whereType<Map>().map((row) => row['path']), contains(songs.first.path));
       await deck.revokeTransientPlayback(cloud.owner);
       expect(deck.index, 0);
       expect(deck.current, same(songs.first));

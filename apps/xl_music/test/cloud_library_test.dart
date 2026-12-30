@@ -358,12 +358,17 @@ void main() {
       final duplicate = library.loadAll(section, _netApi, playlistId: id);
       final single = library.load(section, _netApi, playlistId: id, more: true);
       final partial = library.page(section, _netApi, playlistId: id);
+      final stillPartial = library.watchPage(section, _netApi, playlistId: id);
+      expect(stillPartial(), isTrue);
       expect(partial.items, hasLength(20));
       expect(partial.loading, isTrue);
       releaseSecond.complete();
       await Future.wait([all, duplicate, single]);
 
       final complete = library.page(section, _netApi, playlistId: id);
+      expect(stillPartial(), isFalse);
+      final stillComplete = library.watchPage(section, _netApi, playlistId: id);
+      expect(stillComplete(), isTrue);
       expect(complete.items.map((item) => item.id), [
         for (var index = 0; index < 125; index++) '$index',
       ]);
@@ -371,6 +376,7 @@ void main() {
       expect(complete.hasMore, isFalse);
       expect(complete.loading, isFalse);
       await library.loadAll(section, _netApi, playlistId: id);
+      expect(stillComplete(), isTrue);
       expect(netease.calls.map((call) => call.offset), [
         0,
         20,
@@ -485,6 +491,7 @@ void main() {
 
       now = DateTime(2026, 12, 19);
       expect(library.page(_daily, _netApi).loaded, isFalse);
+      expect(library.matchingTracks(_netApi, ''), isEmpty);
       await library.loadAll(_daily, _netApi);
       expect(library.page(_daily, _netApi).items.map((item) => item.id), [
         '19:0',

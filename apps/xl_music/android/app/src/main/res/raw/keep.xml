@@ -1,0 +1,4 @@
+<!-- audio_service looks up the Flutter-supplied drawable names at runtime.
+     Legacy Android MediaStyle controls need the icons in the installed APK. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_music,@drawable/ic_like,@drawable/ic_liked,@drawable/ic_unlock,@drawable/audio_service_skip_previous,@drawable/audio_service_skip_next,@drawable/audio_service_pause,@drawable/audio_service_play_arrow" />

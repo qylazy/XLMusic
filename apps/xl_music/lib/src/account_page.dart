@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'desktop_platform.dart';
 import 'app_language.dart';
 
 import 'account_qr_dialog.dart';
@@ -14,9 +15,11 @@ import 'design.dart';
 import 'motion.dart';
 import 'qq_signin_dialog.dart';
 
+part 'account_directory.dart';
+
 const _pageSize = 20;
 
-/// macOS music-platform account management view designed to embed directly as a
+/// Desktop music-platform account management view designed to embed directly as a
 /// tab inside [PluginHub].
 ///
 /// Owns no [Scaffold], adapts cleanly to finite width/height constraints from
@@ -25,6 +28,8 @@ const _pageSize = 20;
 class AccountPage extends StatefulWidget {
   const AccountPage({
     required this.controller,
+    this.directory = false,
+    this.initialPlatform,
     this.onOpenFavorites,
     this.onOpenPlaylists,
     this.cloudPlayback,
@@ -33,6 +38,11 @@ class AccountPage extends StatefulWidget {
   });
 
   final AccountController controller;
+
+  /// Plugin Hub starts with a list of services. The playlist repair flow can
+  /// still deep-link straight to a full authorization form.
+  final bool directory;
+  final AccountPlatform? initialPlatform;
   final VoidCallback? onOpenFavorites;
   final VoidCallback? onOpenPlaylists;
   final CloudPlayback? cloudPlayback;
@@ -55,6 +65,7 @@ class _AccountPageState extends State<AccountPage> {
   };
 
   final _overviewKey = GlobalKey();
+  AccountPlatform? _detail;
   _Notice? _notice;
   bool _loadingInitial = false;
   AccountPlatform? _activeQrDialogPlatform;
@@ -66,6 +77,12 @@ class _AccountPageState extends State<AccountPage> {
     super.initState();
     widget.controller.addListener(_onControllerChanged);
     _hydrateExistingWebState();
+    if (widget.initialPlatform case final platform?) {
+      if (widget.directory) _detail = platform;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_scrollToPlatformCard(platform));
+      });
+    }
     if (!widget.controller.loaded) {
       unawaited(_ensureLoaded());
     }
@@ -328,8 +345,12 @@ class _AccountPageState extends State<AccountPage> {
         _setNotice(
           tr(
             context,
-            '此版本暂时无法使用 MusicKit，可连接本机「音乐」或从官网同步歌单。',
-            'MusicKit unavailable. Connect Music on this Mac or sync on the web.',
+            windowsDesktop
+                ? '可连接 Windows 上的 Apple Music 或从官网同步歌单。'
+                : '此版本暂时无法使用 MusicKit，可连接本机「音乐」或从官网同步歌单。',
+            windowsDesktop
+                ? 'Connect Apple Music on Windows or sync on the web.'
+                : 'MusicKit unavailable. Connect Music on this Mac or sync on the web.',
           ),
         );
         await _scrollToPlatformCard(platform);
@@ -357,9 +378,29 @@ class _AccountPageState extends State<AccountPage> {
         qr.phase == QrPhase.verifying;
   }
 
+  Future<void> _openDetail(AccountPlatform platform) async {
+    if (!mounted || !widget.directory || _detail == platform) return;
+    setState(() => _detail = platform);
+    await WidgetsBinding.instance.endOfFrame;
+  }
+
+  Future<void> _connectPlayer(AccountState state) async {
+    final success = await _runAction(
+      () => widget.controller.connectPlayer(state.platform),
+    );
+    if (success && mounted) {
+      setState(() {
+        final view = _views[state.platform]!;
+        view.clearAllSessionData();
+        view.showSpotifyConfig = false;
+      });
+    }
+  }
+
   Future<void> _scrollToPlatformCard(AccountPlatform platform) async {
+    await _openDetail(platform);
     final targetContext = _cardKeys[platform]?.currentContext;
-    if (targetContext == null || !mounted) return;
+    if (targetContext == null || !targetContext.mounted || !mounted) return;
     await Scrollable.ensureVisible(
       targetContext,
       duration: Motion.duration(context, Motion.normal),
@@ -369,6 +410,7 @@ class _AccountPageState extends State<AccountPage> {
   }
 
   Future<void> _scrollToPlatformWebPanel(AccountPlatform platform) async {
+    await _openDetail(platform);
     if (!mounted) return;
     final cardContext = _cardKeys[platform]?.currentContext;
     if (cardContext != null && cardContext.mounted) {
@@ -1377,7 +1419,11 @@ class _AccountPageState extends State<AccountPage> {
             qqSnapshot?.state == 'signedIn');
     final qqMethods = widget.controller.qrMethods(AccountPlatform.qq);
 
+    final directory = widget.directory && _detail == null;
     final showAutoQqBanner =
+        (!widget.directory ||
+            _detail == AccountPlatform.qq ||
+            _notice?.isQqWindowSuccess == true) &&
         (_notice?.isQqWindowSuccess == true ||
             (_notice == null && qqAutoSession && !_qqAutoBannerDismissed)) &&
         qqSnapshot != null &&
@@ -1387,7 +1433,8 @@ class _AccountPageState extends State<AccountPage> {
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 580;
 
-        return ListView(
+        final list = ListView(
+          key: ValueKey(_detail),
           padding: EdgeInsets.fromLTRB(
             compact ? 2 : 4,
             compact ? 4 : 6,
@@ -1402,22 +1449,25 @@ class _AccountPageState extends State<AccountPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _AccountOverviewHeader(
-                      key: _overviewKey,
-                      compact: compact,
-                      loaded: loaded,
-                      installedCount: installedCount,
-                      enabledCount: enabledCount,
-                      authorizedCount: authorizedCount,
-                      webSignedInCount: webSignedInCount,
-                      totalCount: states.length,
-                      qrStates: qrStates,
-                      views: _views,
-                      webSnapshots: webSnapshots,
-                      qqWindowSignInActive: _qqWindowFlowActive,
-                      qqAutoSession: qqAutoSession,
-                      onQuickQrAction: _quickQrAction,
-                    ),
+                    if (widget.directory)
+                      SizedBox.shrink(key: _overviewKey)
+                    else
+                      _AccountOverviewHeader(
+                        key: _overviewKey,
+                        compact: compact,
+                        loaded: loaded,
+                        installedCount: installedCount,
+                        enabledCount: enabledCount,
+                        authorizedCount: authorizedCount,
+                        webSignedInCount: webSignedInCount,
+                        totalCount: states.length,
+                        qrStates: qrStates,
+                        views: _views,
+                        webSnapshots: webSnapshots,
+                        qqWindowSignInActive: _qqWindowFlowActive,
+                        qqAutoSession: qqAutoSession,
+                        onQuickQrAction: _quickQrAction,
+                      ),
                     if (showAutoQqBanner) ...[
                       const SizedBox(height: 12),
                       QqWindowSignInSuccessBanner(
@@ -1481,11 +1531,28 @@ class _AccountPageState extends State<AccountPage> {
                           onDismiss: () => setState(() => _notice = null),
                         ),
                     ],
-                    const SizedBox(height: 14),
+                    if (!widget.directory ||
+                        showAutoQqBanner ||
+                        _notice != null)
+                      const SizedBox(height: 14),
                     if (!loaded && _loadingInitial)
                       _AccountLoadingCard(palette: p)
+                    else if (directory)
+                      _AccountDirectory(
+                        controller: widget.controller,
+                        states: states,
+                        compact: compact,
+                        qrBusy: _isQrFlowActive,
+                        onManage: _openDetail,
+                        onQuick: _quickQrAction,
+                        onConnectPlayer: _connectPlayer,
+                        onInstall: _install,
+                        onEnable: (s) => _toggleEnabled(s, true),
+                      )
                     else
-                      for (final state in states)
+                      for (final state in states.where(
+                        (s) => _detail == null || _detail == s.platform,
+                      ))
                         KeyedSubtree(
                           key: _cardKeys[state.platform],
                           child: _AccountPlatformCard(
@@ -1501,20 +1568,7 @@ class _AccountPageState extends State<AccountPage> {
                             playerStatus: widget.controller.playerStatus(
                               state.platform,
                             ),
-                            onConnectPlayer: () async {
-                              final success = await _runAction(
-                                () => widget.controller.connectPlayer(
-                                  state.platform,
-                                ),
-                              );
-                              if (success && mounted) {
-                                setState(() {
-                                  final view = _views[state.platform]!;
-                                  view.clearAllSessionData();
-                                  view.showSpotifyConfig = false;
-                                });
-                              }
-                            },
+                            onConnectPlayer: () => _connectPlayer(state),
                             onPlayerAction: (action) => _runAction(
                               () => widget.controller.controlPlayer(
                                 state.platform,
@@ -1675,6 +1729,22 @@ class _AccountPageState extends State<AccountPage> {
             ),
           ],
         );
+        if (_detail == null) return list;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextButton.icon(
+              key: const ValueKey('account-directory-back'),
+              onPressed: () => setState(() {
+                _detail = null;
+                _notice = null;
+              }),
+              icon: const Icon(Icons.arrow_back_rounded, size: 18),
+              label: Text(tr(context, '所有平台', 'All services')),
+            ),
+            Expanded(child: list),
+          ],
+        );
       },
     );
   }
@@ -1755,8 +1825,8 @@ class _AccountOverviewHeader extends StatelessWidget {
                 Tooltip(
                   message: tr(
                     context,
-                    'macOS 钥匙串与会话隔离\n$description',
-                    'macOS Keychain and isolated sessions\n$description',
+                    '$credentialStoreZh与会话隔离\n$description',
+                    '$credentialStoreEn and isolated sessions\n$description',
                   ),
                   child: Icon(Icons.shield_outlined, size: 16, color: p.muted),
                 ),
@@ -2748,8 +2818,12 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                                           )
                                         : tr(
                                             context,
-                                            '通过 Mac「音乐」查看歌单和曲目，控制播放。',
-                                            'Browse playlists and control Music on your Mac.',
+                                            windowsDesktop
+                                                ? '连接 Apple Music 控制播放，或从官网同步歌单。'
+                                                : '通过 Mac「音乐」查看歌单和曲目，控制播放。',
+                                            windowsDesktop
+                                                ? 'Control Apple Music or sync playlists on the web.'
+                                                : 'Browse playlists and control Music on your Mac.',
                                           ))
                                   : (activeAuthorized && !s.desktop
                                         ? tr(
@@ -2760,7 +2834,7 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                                         : tr(
                                             context,
                                             '通过 Spotify 桌面端查看当前歌曲和控制播放。',
-                                            'View and control Spotify on this Mac.',
+                                            'View and control Spotify on this computer.',
                                           ))
                             : caps.description,
                         style: TextStyle(
@@ -2870,8 +2944,12 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                   Text(
                     tr(
                       context,
-                      '首次连接会打开播放器并请求自动化权限。',
-                      'The first connection opens the player and requests Automation access.',
+                      windowsDesktop
+                          ? '请先在对应的播放器中播放一首歌，再连接。'
+                          : '首次连接会打开播放器并请求自动化权限。',
+                      windowsDesktop
+                          ? 'Play a song in the desktop app before connecting.'
+                          : 'The first connection opens the player and requests Automation access.',
                     ),
                     style: TextStyle(fontSize: 12, color: p.muted),
                   ),
@@ -3025,8 +3103,10 @@ class _AccountPlatformCardState extends State<_AccountPlatformCard> {
                   icon: Icons.info_outline_rounded,
                   text: tr(
                     context,
-                    '当前构建或系统环境不支持 MusicKit 原生授权，但仍可使用隔离窗口打开 Apple Music 官网。',
-                    'MusicKit unavailable. You can still open Apple Music in the isolated browser.',
+                    windowsDesktop ? '在隔离窗口登录 Apple Music 官网后，可同步页面中可见的歌单和歌曲。' : '当前构建或系统环境不支持 MusicKit 原生授权，但仍可使用隔离窗口打开 Apple Music 官网。',
+                    windowsDesktop
+                        ? 'Sign in to Apple Music in the isolated browser to sync visible playlists and songs.'
+                        : 'MusicKit unavailable. You can still open Apple Music in the isolated browser.',
                   ),
                   tone: AccountBadgeTone.warm,
                 ),

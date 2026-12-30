@@ -8,6 +8,7 @@ import 'package:xl_lyrics/xl_lyrics.dart';
 
 import 'accounts/models.dart' show AccountPlatform;
 import 'diagnostic_log.dart';
+import 'lyric_readings.dart';
 import 'playback.dart';
 
 /// Local identifiers are only used as cache keys. Never send file paths,
@@ -133,6 +134,7 @@ final class LyricsController extends ChangeNotifier {
     Directory? root,
     Iterable<LyricProvider> providers = lyricCatalog,
     this.debounce = const Duration(milliseconds: 240),
+    this.progressive = false,
   }) : _store = LyricStore(root),
        _catalog = {for (final p in providers) p.source: p} {
     deck.addListener(_trackChanged);
@@ -141,6 +143,7 @@ final class LyricsController extends ChangeNotifier {
 
   final Deck deck;
   final Duration debounce;
+  final bool progressive;
   final Map<LyricSource, LyricProvider> _catalog;
   final LyricStore _store;
   late final Future<void> initialized;
@@ -152,7 +155,43 @@ final class LyricsController extends ChangeNotifier {
   Map<LyricSource, String> failures = const {};
   LyricMatch? selected;
   List<LyricMatch> candidates = const [];
-  LyricTimeline? _timeline;
+  LyricTimeline? _currentTimeline;
+  LyricTimeline? get _timeline => _currentTimeline;
+  set _timeline(LyricTimeline? timeline) {
+    _currentTimeline = timeline;
+    _refreshReadings();
+  }
+
+  ReadingMode _readingMode = ReadingMode.automatic;
+  ReadingMode get readingMode => _readingMode;
+  Map<LyricLine, String> _readings = const {};
+  int _readingRevision = 0;
+  // Subtitle content can change asynchronously without changing the timeline.
+  int get readingRevision => _readingRevision;
+
+  void _refreshReadings() {
+    final request = ++_readingRevision;
+    _readings = const {};
+    if (!_display.romanization || lines.isEmpty) return;
+    final metadata = '${_query?.title} ${_query?.album}';
+    unawaited(
+      missingReadings(lines, metadata, _readingMode)
+          .then((result) {
+            if (_disposed || request != _readingRevision || result.isEmpty) {
+              return;
+            }
+            _readings = result;
+            _readingRevision++;
+            notifyListeners();
+          })
+          .catchError((Object error) {
+            debugPrint(
+              'Offline lyric readings unavailable: ${error.runtimeType}',
+            );
+          }),
+    );
+  }
+
   bool get instrumental => _timeline?.instrumental ?? false;
   bool get synced => _timeline?.synced ?? false;
   bool get wordSynced => _timeline?.wordSynced ?? false;
@@ -204,6 +243,7 @@ final class LyricsController extends ChangeNotifier {
     'words': _display.words,
     'translation': _display.translation,
     'romanization': _display.romanization,
+    'readingMode': _readingMode.name,
     'language': _display.language.name,
     'offset': _offset,
     if (_preferred != null) 'preferredSource': _preferred!.name,
@@ -213,6 +253,7 @@ final class LyricsController extends ChangeNotifier {
     bool? words,
     bool? translation,
     bool? romanization,
+    ReadingMode? readingMode,
     LyricLanguage? language,
   }) async {
     await initialized;
@@ -223,8 +264,13 @@ final class LyricsController extends ChangeNotifier {
       romanization: romanization ?? _display.romanization,
       language: language ?? _display.language,
     );
-    if (next == _display) return;
+    final mode = readingMode ?? _readingMode;
+    if (next == _display && mode == _readingMode) return;
+    final changed =
+        next.romanization != _display.romanization || mode != _readingMode;
     _display = next;
+    _readingMode = mode;
+    if (changed) _refreshReadings();
     notifyListeners();
     await _savePreferences();
   }
@@ -254,7 +300,7 @@ final class LyricsController extends ChangeNotifier {
   }
 
   String romanizationFor(LyricLine line) =>
-      _display.romanization ? line.romanization : '';
+      _display.romanization ? _readings[line] ?? line.romanization : '';
 
   final _formats = <(LyricSource, String), String>{};
   final _previews = <(LyricSource, String), ResolvedLyrics>{};
@@ -263,7 +309,19 @@ final class LyricsController extends ChangeNotifier {
     return _formats[(item.source, item.id)];
   }
 
+  static List<LyricMatch> _withReview(
+    List<LyricMatch> matches,
+    LyricMatch reviewed,
+  ) {
+    final index = matches.indexWhere(
+      (m) => identical(m.candidate, reviewed.candidate),
+    );
+    if (index == -1 || identical(matches[index], reviewed)) return matches;
+    return List<LyricMatch>.of(matches)..[index] = reviewed;
+  }
+
   void _recordFormat(LyricMatch match, LyricTimeline timeline) {
+    candidates = _withReview(candidates, match);
     _formats[(match.candidate.source, match.candidate.id)] =
         timeline.timingLabel;
   }
@@ -296,7 +354,10 @@ final class LyricsController extends ChangeNotifier {
       timeline: timeline,
     );
     if (_previews.length > 6) _previews.remove(_previews.keys.first);
-    _recordFormat(match, timeline);
+    _recordFormat(
+      reviewLyricHeading(match, timeline.lines.firstOrNull?.text),
+      timeline,
+    );
     notifyListeners();
   }
 
@@ -332,6 +393,9 @@ final class LyricsController extends ChangeNotifier {
         if (values['offset'] case final int offset) {
           _offset = offset.clamp(-maxOffsetMs, maxOffsetMs);
         }
+        _readingMode =
+            ReadingMode.values.asNameMap()[values['readingMode']] ??
+            ReadingMode.automatic;
         _preferred = LyricSource.values.asNameMap()[values['preferredSource']];
         _display = (
           words: values['words'] != false,
@@ -447,6 +511,7 @@ final class LyricsController extends ChangeNotifier {
         onFetched: (item) {
           final c = item.match.candidate;
           job.formats[(c.source, c.id)] = item.timeline.timingLabel;
+          job.matches = _withReview(job.matches, item.match);
         },
       );
     } catch (_) {
@@ -615,6 +680,34 @@ final class LyricsController extends ChangeNotifier {
 
   Future<void> rematch() => _automatic(reset: true);
 
+  // Show a reliable timeline while slower sources are still looking. The
+  // full comparison still picks and caches the best result, and owns writes.
+  void _showEarly(
+    LyricLookup lookup,
+    LyricMatch match,
+    LyricPayload payload, [
+    LyricTimeline? parsed,
+  ]) {
+    if (_lookup != lookup || _disposed || selected != null || !match.eligible) {
+      return;
+    }
+    final duration = _query!.durationMs;
+    final timeline =
+        parsed ?? LyricTimeline.parse(payload, durationMs: duration);
+    if (!timeline.synced ||
+        !timeline.safeForAuto(duration) ||
+        !identical(
+          reviewLyricHeading(match, timeline.lines.firstOrNull?.text),
+          match,
+        )) {
+      return;
+    }
+    selected = match;
+    _timeline = timeline;
+    _recordFormat(match, timeline);
+    notifyListeners();
+  }
+
   Future<void> _automatic({bool reset = false, _UpcomingLyrics? warm}) => _run((
     lookup,
   ) async {
@@ -636,7 +729,12 @@ final class LyricsController extends ChangeNotifier {
           entry.payload,
           durationMs: track.durationMs,
         );
-        if (timeline.usable) {
+        final reviewed = reviewLyricHeading(
+          match,
+          timeline.lines.firstOrNull?.text,
+        );
+        if (timeline.usable &&
+            (entry.manual || (match.sameSong && identical(reviewed, match)))) {
           selected = match;
           _timeline = timeline;
           cached = true;
@@ -677,7 +775,14 @@ final class LyricsController extends ChangeNotifier {
         if (_lookup != lookup) return;
       }
       final providers = _active;
-      final matches = await lookup.searchMatches(providers.values, track);
+      final preview = progressive && selected == null && providers.length > 1;
+      final matches = await lookup.searchMatches(
+        providers.values,
+        track,
+        onPreview: preview
+            ? (match, payload) => _showEarly(lookup, match, payload)
+            : null,
+      );
       if (_lookup != lookup) return;
       candidates = matches;
       notifyListeners();
@@ -688,7 +793,11 @@ final class LyricsController extends ChangeNotifier {
         track.durationMs,
         preferredSource: preferred,
         onFetched: (item) {
-          if (_lookup == lookup) _recordFormat(item.match, item.timeline);
+          if (_lookup != lookup) return;
+          _recordFormat(item.match, item.timeline);
+          if (progressive) {
+            _showEarly(lookup, item.match, item.payload, item.timeline);
+          }
         },
       );
       if (_lookup != lookup) return;
@@ -706,8 +815,11 @@ final class LyricsController extends ChangeNotifier {
       return;
     }
     if (result == null) {
+      if (progressive && !manual && !cached) _clearSelection();
       message = candidates.isEmpty
           ? (lookup.failures.isEmpty ? '暂未找到歌词，可尝试其他关键词' : '部分歌词源不可用，可重试或手动搜索')
+          : candidates.every((candidate) => !candidate.sameSong)
+          ? '未能核对歌名、歌手或版本，请手动选择歌词'
           : '候选歌词暂不可用，可重试或手动搜索';
       return;
     }

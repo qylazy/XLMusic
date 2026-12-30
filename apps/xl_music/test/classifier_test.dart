@@ -294,10 +294,11 @@ void main() {
     expect(controller.cancelled, isTrue);
     expect(controller.processed, 24);
     expect(controller.stage, ClassificationStage.preview);
-    block.complete('{"labels":["摇滚"]}');
-    await Future<void>.delayed(Duration.zero);
+    expect(ai.busy, isNull);
     answer = normal;
     await controller.retry();
+    block.complete('{"labels":["摇滚"]}');
+    await Future<void>.delayed(Duration.zero);
     expect(chunks, [24, 1, 1]);
     expect(controller.error, isNull);
     expect(controller.groups['流行'], hasLength(25));

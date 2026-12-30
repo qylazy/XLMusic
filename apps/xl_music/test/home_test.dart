@@ -9,7 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
+import 'package:xl_lyrics/xl_lyrics.dart';
 import 'package:xl_music/main.dart';
+import 'package:xl_music/src/settings_page.dart';
 import 'package:xl_music/src/app_language.dart';
 import 'package:xl_music/src/appearance.dart';
 import 'package:xl_music/src/design.dart';
@@ -55,6 +57,18 @@ class _Library implements Library {
 }
 
 class _Deck extends Deck {
+  int queueStarts = 0;
+
+  @override
+  Future<void> openQueue(
+    List<LibraryTrack> items,
+    int start, {
+    PlayMode? mode,
+  }) {
+    queueStarts++;
+    return super.openQueue(items, start, mode: mode);
+  }
+
   @override
   Future<void> open(List<LibraryTrack> items, int start) async {
     tracks = List.unmodifiable(items);
@@ -385,6 +399,7 @@ void main() {
       expect(find.byKey(const ValueKey('now-playing-sheet')), findsOneWidget);
       expect(deck.current?.title, '夜曲');
       expect(deck.playing, true);
+      expect(deck.queueStarts, 1);
       final searchModifier = Platform.isMacOS
           ? LogicalKeyboardKey.metaLeft
           : LogicalKeyboardKey.controlLeft;
@@ -1012,6 +1027,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('播放全部'));
       await tester.pumpAndSettle();
+      expect(deck.queueStarts, 1);
       expect(deck.current?.title, '春天');
       expect(deck.playing, true);
       expect(find.byType(LiveEqGlyph), findsWidgets);
@@ -1159,6 +1175,70 @@ void main() {
     deck.dispose();
   });
 
+  testWidgets('preferred lyric source follows the interface language', (
+    tester,
+  ) async {
+    appLanguage.value = AppLanguage.english;
+    addTearDown(() => appLanguage.value = AppLanguage.chinese);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 740);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final deck = _Deck();
+    final library = _Library();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          servicesProvider.overrideWith(
+            (ref) async => (
+              library: library,
+              deck: deck,
+              sources: SourceStore(Directory.systemTemp),
+            ),
+          ),
+        ],
+        child: const MusicApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('nav-settings')));
+    await tester.pumpAndSettle();
+    final lyrics = tester
+        .widget<SettingsPage>(find.byType(SettingsPage))
+        .lyrics;
+    await lyrics.initialized;
+    await lyrics.install(LyricSource.values);
+    await lyrics.setPreferredSource(LyricSource.soda);
+    await tester.pumpAndSettle();
+    final picker = find.byKey(const ValueKey('settings-lyric-priority'));
+    await tester.ensureVisible(picker);
+    await tester.pumpAndSettle();
+    expect(find.text('Soda Music'), findsWidgets);
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    for (final label in [
+      'NetEase Cloud Music',
+      'QQ Music',
+      'KuGou Music',
+      'LRCLIB',
+      'AMLL DB',
+    ]) {
+      expect(find.text(label), findsWidgets);
+    }
+    await tester.tap(find.text('NetEase Cloud Music').last);
+    await tester.pumpAndSettle();
+    expect(lyrics.preferredSource, LyricSource.netease);
+    appLanguage.value = AppLanguage.chinese;
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: picker, matching: find.text('网易云音乐')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    deck.dispose();
+  });
+
   testWidgets('defaults to light mode and switches appearance on desktop', (
     tester,
   ) async {
@@ -1255,7 +1335,14 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('global-search-entry')));
     await tester.pumpAndSettle();
-    expect(find.text('Search songs, artists or albums'), findsOneWidget);
+    expect(
+      find.text('Search songs, artists, albums or playlists'),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('global-search-playlists')),
+      findsOneWidget,
+    );
     final field = find.byKey(const ValueKey('global-music-search-field'));
     final modes = find.byKey(const ValueKey('global-search-modes'));
     expect(tester.getSize(field).height, tester.getSize(modes).height);

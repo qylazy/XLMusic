@@ -18,6 +18,8 @@ import 'motion.dart';
 import 'lyrics_controller.dart';
 import 'lyrics_page.dart' show AlbumSleeve, QueueLyrics, sleeveTransition;
 import 'playback.dart';
+import 'playlist_actions.dart';
+import 'playlist_rotation.dart';
 import 'transport.dart';
 
 /// A full-window queue with room for the current album on larger displays.
@@ -622,6 +624,19 @@ class _QueuePageState extends State<QueuePage>
                   onSelected: (mode) =>
                       guard(context, () => deck.setMode(mode)),
                 ),
+                if (tracks.length > 1)
+                  _QueueTool(
+                    label: tr(
+                      context,
+                      '少播重复，重排待播歌曲',
+                      'Fewer repeats · reorder upcoming tracks',
+                    ),
+                    icon: Icons.low_priority_rounded,
+                    onPressed: () => guard(
+                      context,
+                      () => tidyUpcoming(context, widget.store),
+                    ),
+                  ),
                 if (tracks.isNotEmpty)
                   _QueueTool(
                     label: tr(context, '清空队列', 'Clear queue'),
@@ -653,6 +668,7 @@ class _QueuePageState extends State<QueuePage>
           ],
         ),
         SizedBox(height: wide ? (lowHeight ? 8 : 14) : (lowHeight ? 6 : 10)),
+        _PassProgress(store: widget.store),
         if (wide && tracks.isNotEmpty) ...[
           const TrackTableColumns(reorderable: true, removable: true),
           Divider(height: 1, thickness: 1, color: p.line),
@@ -704,32 +720,33 @@ class _QueuePageState extends State<QueuePage>
           },
           itemBuilder: (context, i) {
             final key = ValueKey(_cachedRowKeys[i]);
+            // Only moving rows subscribe to the controller. The snapshot
+            // has no semantics, so keep the real row in the accessibility
+            // tree even when it is temporarily transparent.
             final lifted = flight?.to == i && flight?.image != null;
             var shift = 0.0;
             if (flight != null) {
               if (flight.from <= i && i < flight.to) {
-                shift = flight.height;
+                shift = 1;
               } else if (flight.to < i && i <= flight.from) {
-                shift = -flight.height;
+                shift = -1;
               } else if (i == flight.to && !lifted) {
-                shift = (flight.from - flight.to) * flight.height;
+                shift = (flight.from - flight.to).toDouble();
               }
             }
-            return AnimatedBuilder(
+            return SlideTransition(
               key: key,
-              animation: _reorder,
-              builder: (context, child) => Transform.translate(
-                offset: Offset(
-                  0,
-                  shift * (1 - Motion.easeOut.transform(_reorder.value)),
-                ),
-                child: child,
-              ),
+              position: shift == 0
+                  ? const AlwaysStoppedAnimation(Offset.zero)
+                  : Tween<Offset>(begin: Offset(0, shift), end: Offset.zero)
+                        .chain(CurveTween(curve: Motion.easeOut))
+                        .animate(_reorder),
               child: IgnorePointer(
                 ignoring: lifted,
-                child: ExcludeSemantics(
-                  excluding: lifted,
-                  child: Opacity(opacity: lifted ? 0 : 1, child: row(i)),
+                child: Opacity(
+                  alwaysIncludeSemantics: true,
+                  opacity: lifted ? 0 : 1,
+                  child: row(i),
                 ),
               ),
             );
@@ -950,6 +967,124 @@ Widget _queueDragProxy(
       );
     },
   );
+}
+
+class _PassProgress extends StatelessWidget {
+  const _PassProgress({required this.store});
+  final CollectionStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final deck = store.deck;
+    return ListenableBuilder(
+      listenable: Listenable.merge([deck, store]),
+      builder: (context, _) {
+        final run = store.currentPass;
+        if (run == null) return const SizedBox.shrink();
+        final p = context.palette;
+        final at = (deck.index - run.start + 1).clamp(0, run.count);
+        final n = run.count;
+        String t(String zh, String en) => tr(context, zh, en);
+        final title = run.finished
+            ? t('这轮已结束', 'Round finished')
+            : at == 0
+            ? t('接下来 $n 首', '$n tracks up next')
+            : t('本轮第 $at / $n 首', 'Track $at of $n');
+        final changes = [
+          if (run.folded > 0)
+            t('已避开 ${run.folded} 首重复歌曲', '${run.folded} repeats avoided'),
+          if (run.recent > 0 && run.recent < n)
+            t(
+              '近 7 天听过的 ${run.recent} 首排在后面',
+              '${run.recent} recent tracks moved back',
+            ),
+          if (run.forgotten > 0)
+            t('${run.forgotten} 首久未收听', '${run.forgotten} older listens'),
+        ].join(' · ');
+        final note = t(
+          '仅参考 XL Sense 记录的有效收听。平台歌曲只看本次运行期间的记录。',
+          'Uses qualifying XL Sense listens. Streaming track history is limited to this session.',
+        );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Tooltip(
+            message: [if (changes.isNotEmpty) changes, note].join('\n'),
+            child: Column(
+              key: const ValueKey('playlist-pass'),
+              children: [
+                Row(
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      run.finished
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.shuffle_rounded,
+                      size: 16,
+                      color: p.accentInk,
+                    ),
+                    Flexible(
+                      flex: 2,
+                      child: Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: p.accentInk,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (run.finished)
+                      TextButton(
+                        onPressed: () => guard(context, () async {
+                          final ok = await RotationRequest(store)
+                              .shuffleAgain(run);
+                          if (!ok && context.mounted) {
+                            message(
+                              context,
+                              t(
+                                '队列已变化，请重新选歌',
+                                'Queue changed. Select your tracks again.',
+                              ),
+                            );
+                          }
+                        }),
+                        child: Text(t('重新洗牌', 'Shuffle again')),
+                      )
+                    else if (changes.isNotEmpty)
+                      Flexible(
+                        flex: 3,
+                        child: Text(
+                          changes,
+                          style: TextStyle(fontSize: 12, color: p.muted),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                TweenAnimationBuilder<double>(
+                  duration: Motion.duration(context, Motion.normal),
+                  curve: Motion.easeOut,
+                  tween: Tween(end: at / n),
+                  builder: (_, value, _) => LinearProgressIndicator(
+                    value: value,
+                    semanticsLabel: title,
+                    minHeight: 3,
+                    color: p.accent,
+                    backgroundColor: p.line,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _QueueTool extends StatelessWidget {

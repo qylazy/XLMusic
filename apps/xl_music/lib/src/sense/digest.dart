@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'evidence.dart';
 import 'journal.dart';
 import 'models.dart';
 import 'recommend.dart';
@@ -64,17 +65,23 @@ class _History {
 TasteDigest _summarize(_Input input) {
   final result = TasteDigest();
   final history = <String, _History>{};
-  for (final event in input.events) {
-    final age = input.now.difference(event.time);
-    if (age.isNegative || age.inDays >= 90) continue;
+  final scope = input.intent.scene.isEmpty
+      ? sensePeriod(input.now)
+      : input.intent.scene;
+  final start = listeningWeekStart(input.now);
+  for (final event in preferenceEvents(input.events, input.now)) {
+    if ((!event.isPlay || !event.direct) && event.reason != 'skip') continue;
+    final recent = !event.time.isBefore(start);
     final h = history.putIfAbsent(event.id, _History.new);
-    if (event.reason == 'skip' && age.inDays < 7) h.skips++;
-    if (event.weight <= 0 || !['listen', 'completed'].contains(event.reason)) {
+    if (event.reason == 'skip' && recent && listeningScope(event) == scope) {
+      h.skips++;
+    }
+    if (!event.isPlay || event.weight <= 0) {
       continue;
     }
-    if (age.inDays < 7) {
+    if (recent) {
       h.week++;
-    } else if (!event.recommended) {
+    } else {
       h.earlier += event.reason == 'completed' ? 2 : 1;
     }
   }
@@ -85,7 +92,7 @@ TasteDigest _summarize(_Input input) {
   ];
   final focus = {...intent.tags, if (intent.scene.isNotEmpty) intent.scene};
   final good = <String>{}, less = <String>{};
-  for (final n in input.notes) {
+  for (final n in effectiveTasteNotes(input.notes, input.now, intent.scene)) {
     if (n.recording.isEmpty &&
         (n.until == null || n.until!.isAfter(input.now))) {
       (n.less ? less : good).add(n.value);
@@ -111,12 +118,12 @@ TasteDigest _summarize(_Input input) {
     if (plays > 0) result.heard++;
     final tags = song.tags.where(allowed.contains).toSet();
     result.labels.addAll(tags);
-    if (senseDenied(song, rules)) continue;
+    if (song.trackOnly || senseDenied(song, rules)) continue;
     final weight =
         (song.favorite ? 4 : 0) +
         (song.inPlaylist ? 1 : 0) +
         (h?.earlier ?? 0).clamp(0, 6);
-    final skips = h?.skips ?? 0;
+    final skips = (h?.skips ?? 0) >= skipDaysForCooldown ? h!.skips : 0;
     final relevant =
         tags.any(focus.contains) ||
         song.artist == intent.referenceArtist &&
@@ -131,10 +138,10 @@ TasteDigest _summarize(_Input input) {
       if (less.contains(tag)) continue;
       if (weight > 0) stable[tag] = (stable[tag] ?? 0) + weight;
       if (plays > 0) week[tag] = (week[tag] ?? 0) + plays.clamp(1, 5);
-      if (skips >= 2 && plays == 0) skipped[tag] = (skipped[tag] ?? 0) + 1;
+      if (skips > 0 && plays == 0) skipped[tag] = (skipped[tag] ?? 0) + 1;
     }
     if ((!song.favorite && plays == 0) ||
-        skips >= 2 && plays == 0 ||
+        skips > 0 && plays == 0 ||
         !validTaste(song.title) ||
         !validTaste(song.artist)) {
       continue;
@@ -173,12 +180,12 @@ TasteDigest _summarize(_Input input) {
       .toList();
   if (related.isNotEmpty) result.profile['本次相关'] = related;
   top('相关作品常见特征', associated, 8);
-  top('收藏与长期倾向', stable, input.expanded ? 16 : 6);
+  top('收藏、歌单和较早点播的标签', stable, input.expanded ? 16 : 6);
   top('近7天常听', week, input.expanded ? 10 : 4);
   skipped.removeWhere(
     (t, n) => n < 3 || stable.containsKey(t) || week.containsKey(t),
   );
-  top('近期多首反复跳过', skipped, 2);
+  top('最近跳过的歌曲标签（仅描述）', skipped, 2);
   examples.sort((a, b) {
     final order = b.score.compareTo(a.score);
     return order == 0 ? a.song.id.compareTo(b.song.id) : order;

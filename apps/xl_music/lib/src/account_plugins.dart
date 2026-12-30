@@ -31,6 +31,7 @@ final class AccountPluginManifest {
   static const _streaming = [
     ..._catalog,
     ..._search,
+    'search.playlists',
     'library.favorites',
     'library.recommendations',
     'library.daily',
@@ -66,7 +67,12 @@ final class AccountPluginManifest {
         'www.spotify.com',
         'developer.spotify.com',
       ],
-      permissions: [..._catalog, ..._search, 'library.favorites'],
+      permissions: [
+        ..._catalog,
+        ..._search,
+        'search.playlists',
+        'library.favorites',
+      ],
     ),
     AccountPlatform.netease: AccountPluginManifest(
       name: '网易云音乐',

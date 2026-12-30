@@ -1,5 +1,83 @@
 part of 'qq_qr.dart';
 
+// Playlist search has its own response shape and uses the same first-party
+// music service as the account library. Use playlist IDs (never song MIDs).
+Future<AccountPage> _searchQqPlaylists(
+  QqQrProvider provider,
+  String? credential,
+  String query,
+  int offset,
+  int limit,
+  AccountOperation op,
+) async {
+  _checkQqPage(offset, limit, op);
+  if (credential == null) throw _unauthorized;
+  if (offset % limit != 0) throw invalidAccountResponse;
+  final page = offset ~/ limit + 1;
+  final data = await _musicuRequest(
+    provider,
+    'music.search.SearchCgiService',
+    'DoSearchForQQMusicDesktop',
+    {
+      'query': query,
+      'search_type': 3,
+      'remoteplace': 'sizer.newclient.playlist',
+      'page_num': page,
+      'num_per_page': limit,
+      'grp': 1,
+    },
+    op,
+    account: _QqCredential.decode(credential),
+  );
+  final meta = _object(data['meta']);
+  final body = _object(data['body']);
+  final section = body['songlist'];
+  final rows = section is Map ? section['list'] : body['item_songlist'];
+  if (rows is! List ||
+      rows.length > limit ||
+      (meta['curpage'] != null && _nonNegative(meta['curpage']) != page)) {
+    throw invalidAccountResponse;
+  }
+  final total = _nonNegative(meta['sum']) ?? _nonNegative(meta['estimate_sum']);
+  final more =
+      rows.length == limit &&
+      (total != null && total > 0
+          ? offset + limit < total
+          : (_nonNegative(meta['nextpage']) ?? 0) > page);
+  return AccountPage(
+    rows.map((raw) {
+      final row = _object(raw);
+      final id = int.tryParse(_id(row['dissid']) ?? '');
+      final title = _playlistSearchText(row['dissname']);
+      if (id == null || title.isEmpty) throw invalidAccountResponse;
+      final creator = row['creator'];
+      final owner = _playlistSearchText(
+        (creator is Map ? creator['name'] : null) ?? row['nickname'],
+      );
+      return AccountItem(
+        '$id',
+        title,
+        owner,
+        sourceUrl: _qqPlaylistUrl(id),
+        coverUrl:
+            cloudCoverUrl(AccountPlatform.qq, row['imgurl']) ??
+            _qqPlaylistCover(row),
+      );
+    }),
+    more ? offset + limit : null,
+  );
+}
+
+String _playlistSearchText(Object? value) =>
+    _text(value)
+        .replaceAll(RegExp(r'</?em>', caseSensitive: false), '')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&amp;', '&')
+        .trim();
+
 Future<AccountPage> _searchQq(
   QqQrProvider provider,
   String? credential,

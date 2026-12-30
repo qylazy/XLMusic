@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS tracks (
     title       TEXT NOT NULL,
     artist      TEXT NOT NULL,
     album       TEXT NOT NULL,
+    disc_number INTEGER,
+    track_number INTEGER,
     duration_ms INTEGER NOT NULL,
     byte_size   INTEGER NOT NULL,
     modified_ns INTEGER,

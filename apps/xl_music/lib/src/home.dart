@@ -1,15 +1,18 @@
 import 'dart:async';
-import 'dart:io' show Platform;
 import 'dart:math' show Random;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:xl_core_bridge/xl_core_bridge.dart';
 import 'package:xl_lyrics/xl_lyrics.dart';
 
+import 'desktop_platform.dart';
 import 'accounts.dart';
 import 'ai/ai_connections.dart';
 import 'app_language.dart';
+import 'appearance.dart';
+import 'diagnostic_log.dart';
 import 'ai/ai_settings.dart';
 import 'classifier.dart' show MusicClassifier;
 import 'classifier_page.dart';
@@ -18,15 +21,28 @@ import 'cloud_library.dart';
 import 'cloud_playback.dart';
 import 'collection_page.dart';
 import 'collection_store.dart';
+import 'local_audio_ui.dart';
+import 'local_mix_ui.dart';
 import 'design.dart';
 import 'desktop_lyrics.dart';
 import 'desktop_controls.dart';
 import 'player_preferences.dart';
 import 'global_music_search.dart';
+import 'playlist_search.dart';
 import 'library.dart';
 import 'lyrics_controller.dart';
 import 'lyrics_page.dart';
 import 'local_cover_lookup.dart';
+import 'mobile/accounts.dart';
+import 'mobile/ai.dart';
+import 'mobile/landing.dart';
+import 'mobile/library.dart';
+import 'mobile/neon.dart';
+import 'mobile/player.dart';
+import 'mobile/player_route.dart';
+import 'mobile/plugins.dart';
+import 'mobile/sense.dart';
+import 'mobile/settings.dart';
 import 'motion.dart';
 import 'playback.dart';
 import 'playback_popover.dart';
@@ -45,6 +61,8 @@ import 'transport.dart';
 import 'unified_music.dart';
 import 'update_controller.dart';
 import 'updates.dart';
+
+part 'mobile/shell.dart';
 
 enum _HomeSection {
   library('本地音乐', Icons.library_music_outlined, Icons.library_music_rounded),
@@ -126,7 +144,11 @@ extension _NavigationEntry on FeatureEntry {
   String title(BuildContext context, {bool tooltip = false}) =>
       label ??
       (tooltip && section == _HomeSection.search
-          ? tr(context, '搜索歌曲与歌手', 'Search songs and artists')
+          ? tr(
+              context,
+              '搜索歌曲、歌手、专辑或歌单',
+              'Search songs, artists, albums or playlists',
+            )
           : section!.localized(context));
 
   IconData glyph(bool selected) => pluginFeatureIcon(
@@ -145,6 +167,7 @@ class Home extends StatefulWidget {
     this.accounts,
     this.preferences,
     this.desktop,
+    this.mobile = false,
     super.key,
   });
 
@@ -155,6 +178,7 @@ class Home extends StatefulWidget {
   final AccountController? accounts;
   final PlayerPreferences? preferences;
   final DesktopControls? desktop;
+  final bool mobile;
 
   @override
   State<Home> createState() => _HomeState();
@@ -192,6 +216,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   late final CloudLibrary cloudLibrary;
   late final CloudPlayback cloudPlayback;
   late final SenseController sense;
+  AppLifecycleListener? _stateLifecycle;
   late final CollectionStore collections;
   late final LocalCoverLookup localCovers;
   late final StreamSubscription<String> errors;
@@ -199,6 +224,8 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   final _homeFocus = FocusScopeNode(debugLabel: 'Music workspace');
   final _globalSearchFocus = FocusNode();
   MusicSearchRequest? _searchRequest;
+  final _phone = GlobalKey<_MobileShellState>();
+  final _favoriteRevision = ValueNotifier(0);
   bool _nowPlayingOpen = false;
   final _favoriteWrites = <String>{};
   String? _requestedFavoriteSource;
@@ -207,9 +234,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   void initState() {
     super.initState();
     _preferences =
-        widget.preferences ?? PlayerPreferences(startPage: StartPage.library);
+        widget.preferences ??
+        PlayerPreferences(
+          startPage: widget.mobile ? StartPage.home : StartPage.library,
+        );
     section = switch (_preferences.startPage) {
-      StartPage.nowPlaying || StartPage.library => _HomeSection.library,
+      StartPage.home ||
+      StartPage.nowPlaying ||
+      StartPage.library => _HomeSection.library,
       StartPage.favorites => _HomeSection.favorites,
       StartPage.playlists => _HomeSection.playlists,
     };
@@ -233,7 +265,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
               }
             },
           )..load());
-    _ai = root == null || !Platform.isMacOS
+    _ai = root == null || !hasMusicWorkspace
         ? null
         : (AiConnections(
             root: root,
@@ -245,6 +277,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       widget.deck,
       providers: widget.lyricProviders,
       root: root,
+      progressive: widget.mobile,
     );
     desktopLyrics = DesktopLyricsController(root, widget.deck, lyrics)..load();
     final injectedAccounts = widget.accounts;
@@ -271,7 +304,23 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       plugins,
       _ai,
     )..load(collections.load());
+    if (hasDesktopWorkspace) {
+      _stateLifecycle = AppLifecycleListener(onExitRequested: _flushBeforeExit);
+    } else if (hasMusicWorkspace) {
+      _stateLifecycle = AppLifecycleListener(
+        onPause: () {
+          final deck = widget.deck;
+          if (deck is PlaybackDeck) unawaited(deck.savePlaybackState());
+          unawaited(_flushBeforeExit());
+          unawaited(diagnosticLog.flush());
+        },
+      );
+    }
     localCovers = LocalCoverLookup(accounts, collections);
+    if (hasMusicWorkspace && widget.deck is NativeDeck) {
+      localCovers.addListener(_syncSystemCover);
+      _syncSystemCover();
+    }
     widget.deck.addListener(_loadCurrentFavorite);
     errors = widget.deck.errors.stream.listen(_showPlaybackError);
     widget.deck.addListener(_notifyTrackChange);
@@ -344,7 +393,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     final desktop = widget.desktop;
     final deck = widget.deck;
     final track = deck.current;
-    if (desktop == null ||
+    if ((desktop == null && !widget.mobile) ||
         !_preferences.notification ||
         !deck.playing ||
         track == null) {
@@ -357,11 +406,19 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   Future<void> _postTrackNotification(
-    DesktopControls desktop,
+    DesktopControls? desktop,
     LibraryTrack track,
   ) async {
     try {
-      await desktop.notifyTrack(track.title, track.artist);
+      if (desktop != null) {
+        await desktop.notifyTrack(track.title, track.artist);
+      } else {
+        await const MethodChannel('com.xinglanzhenke.xlmusic/mobile')
+            .invokeMethod<void>('notifyTrack', {
+              'title': track.title,
+              'artist': track.artist,
+            });
+      }
     } on PlatformException {
       // The system may deny notification delivery.
     }
@@ -401,7 +458,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
           (deck is! PlaybackDeck || deck.canStartLibrary) &&
           _preferences.autoPlay &&
           tracks.isNotEmpty) {
-        await deck.open(tracks, 0);
+        await deck.openQueue(tracks, 0);
       }
     });
   }
@@ -538,8 +595,46 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     );
   }
 
+  void _syncSystemCover() {
+    (widget.deck as NativeDeck).mediaSession?.setCoverLoader((track) async {
+      if (track is TransientTrack) {
+        final platform = track.coverPlatform;
+        final url = track.coverUrl;
+        if (platform == null || url == null) return null;
+        return CloudPlaylistArt.cachedArtwork(platform, url) ??
+            await CloudPlaylistArt.coverBytes(platform, url);
+      }
+      final embedded = await TrackArt.loadShared(track);
+      if (embedded != null ||
+          !mounted ||
+          !identical(widget.deck.current, track)) {
+        return embedded;
+      }
+      return localCovers.find(track, playing: true);
+    });
+  }
+
+  Future<AppExitResponse> _flushBeforeExit() async {
+    try {
+      await Future.wait([
+        sense.flush(),
+        _preferences.saved,
+        appLanguage.saved,
+        appearance.saved,
+      ]).timeout(const Duration(seconds: 3));
+    } catch (error, trace) {
+      diagnosticLog.record(
+        DiagnosticEvent.stateFlushFailed,
+        error: error,
+        stack: trace,
+      );
+    }
+    return AppExitResponse.exit;
+  }
+
   @override
   void dispose() {
+    _stateLifecycle?.dispose();
     _queueMotion.dispose();
     errors.cancel();
     _preferences.removeListener(_applyPlaybackPreferences);
@@ -549,6 +644,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     widget.deck.removeListener(_notifyTrackChange);
     widget.desktop?.stopListening();
     _unavailableShortcuts.dispose();
+    _favoriteRevision.dispose();
     if (widget.preferences == null) _preferences.dispose();
     search.dispose();
     _globalSearchFocus.dispose();
@@ -562,6 +658,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       ..removeListener(_checkShortcut)
       ..dispose();
     CloudPlaylistArt.clearCache();
+    localCovers.removeListener(_syncSystemCover);
+    if (hasMusicWorkspace && widget.deck is NativeDeck) {
+      (widget.deck as NativeDeck).mediaSession?.setCoverLoader(null);
+    }
     localCovers.dispose();
     collections.dispose();
     if (_ownsAccounts) {
@@ -579,6 +679,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   void _openSearch({MusicSearchRequest? request}) {
+    if (widget.mobile) {
+      _phone.currentState?.openSearch(request);
+      return;
+    }
     // A track menu can be over the main queue, or over the player and its
     // independent queue route. Restore the workspace before focusing search.
     final homeRoute = ModalRoute.of(context);
@@ -600,6 +704,15 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   Future<void> _showNowPlaying({bool allowEmpty = false}) async {
     final track = widget.deck.current;
     if ((!allowEmpty && track == null) || _nowPlayingOpen) return;
+    if (widget.mobile) {
+      _nowPlayingOpen = true;
+      try {
+        await _phone.currentState?.openPlayer();
+      } finally {
+        _nowPlayingOpen = false;
+      }
+      return;
+    }
     final navigator = Navigator.of(context);
     final duration = Motion.duration(context, Motion.surface);
     _nowPlayingOpen = true;
@@ -745,7 +858,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                 return LyricsPage(
                                   lyrics,
                                   immersive: true,
-                                  desktopLyrics: Platform.isMacOS
+                                  desktopLyrics: hasDesktopWorkspace
                                       ? desktopLyrics
                                       : null,
                                   isFavorite: favorite.selected,
@@ -892,7 +1005,8 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         !_favoriteWrites.add(row.key)) {
       return;
     }
-    setState(() {});
+    _favoriteRevision.value++;
+    if (!widget.mobile) setState(() {});
     try {
       final selected = cloudLibrary
           .page(CloudSection.favorites, row.source)
@@ -920,7 +1034,10 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
       }
     } finally {
       _favoriteWrites.remove(row.key);
-      if (mounted) setState(() {});
+      if (mounted) {
+        _favoriteRevision.value++;
+        if (!widget.mobile) setState(() {});
+      }
     }
   }
 
@@ -1058,12 +1175,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         final deck = widget.deck;
         unawaited(
           guard(context, () async {
-            if (deck is PlaybackDeck) {
-              await deck.openInMode(tracks, start, PlayMode.shuffle);
-            } else {
-              await deck.setMode(PlayMode.shuffle);
-              if (mounted) await deck.open(tracks, start);
-            }
+            await deck.openQueue(tracks, start, mode: PlayMode.shuffle);
           }),
         );
     }
@@ -1133,7 +1245,11 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
         if (found < 0) return;
         start = found;
       }
-      await widget.deck.open(all, start);
+      if (anchor == null) {
+        await widget.deck.openQueue(all, start);
+      } else {
+        await widget.deck.open(all, start);
+      }
     });
   }
 
@@ -1142,26 +1258,40 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
     return widget.deck.open(tracks, start);
   }
 
+  Future<void> _playCollectionQueue(List<LibraryTrack> tracks, int start) {
+    catalog.cancelAllTracks();
+    return widget.deck.openQueue(tracks, start);
+  }
+
   Future<void> _playNextTrack(LibraryTrack track) =>
       widget.deck.playNext(track);
 
-  Future<void> add(bool folder) => guard(context, () async {
-    final n = await catalog.add(folder);
-    if (!mounted || n == null) return;
+  Future<int?> _importTracks(
+    bool folder, {
+    MusicImport action = MusicImport.pick,
+  }) async {
+    final n = await catalog.add(folder, action: action);
+    if (!mounted || n == null) return n;
     if (n > 0 && search.text.isNotEmpty) {
       search.clear();
       catalog.filter('');
     }
     if (n > 0) TrackArt.clearCache();
     await collections.refresh();
-    if (!mounted) return;
-    message(
-      context,
-      n > 0
-          ? tr(context, '已新增或更新 $n 首歌曲', 'Tracks added or updated: $n')
-          : tr(context, '没有可新增的歌曲', 'No new tracks to add'),
-    );
-  });
+    return n;
+  }
+
+  Future<void> add(bool folder, {MusicImport action = MusicImport.pick}) =>
+      guard(context, () async {
+        final n = await _importTracks(folder, action: action);
+        if (!mounted || n == null) return;
+        message(
+          context,
+          n > 0
+              ? tr(context, '已新增或更新 $n 首歌曲', 'Tracks added or updated: $n')
+              : tr(context, '没有可新增的歌曲', 'No new tracks to add'),
+        );
+      });
 
   Future<void> _removeTrack(LibraryTrack track) => guard(context, () async {
     await catalog.remove(track);
@@ -1172,22 +1302,48 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   Widget _workspaceScope(Widget child) => PluginFeatures(
     registry: plugins,
     onSearch: _searchFromPlugin,
-    onAction: (context, platform, track, action) => showPluginTracks(
-      context,
-      platform: platform,
-      track: track,
-      action: action,
-      deck: widget.deck,
-      store: collections,
-      cloudPlayback: cloudPlayback,
-      cloudLibrary: cloudLibrary,
-    ),
+    onSearchAlbum: widget.mobile
+        ? (query) => _openSearch(
+            request: MusicSearchRequest(query, artists: false, albums: true),
+          )
+        : null,
+    onAction: (context, platform, track, action) => widget.mobile
+        ? showMobilePluginTracksSheet(
+            context,
+            platform: platform,
+            track: track,
+            action: action,
+            deck: widget.deck,
+            collections: collections,
+            cloudPlayback: cloudPlayback,
+            cloudLibrary: cloudLibrary,
+            sense: sense,
+            onRemove: _removeTrack,
+            onSearch: (query, artists) =>
+                _searchFromPlugin(query, artists: artists),
+          )
+        : showPluginTracks(
+            context,
+            platform: platform,
+            track: track,
+            action: action,
+            deck: widget.deck,
+            store: collections,
+            cloudPlayback: cloudPlayback,
+            cloudLibrary: cloudLibrary,
+          ),
     child: LocalCoverScope(lookup: localCovers, child: child),
   );
 
   @override
-  Widget build(BuildContext context) =>
-      _shortcuts(_workspaceScope(Builder(builder: _buildHome)), home: true);
+  Widget build(BuildContext context) => _shortcuts(
+    _workspaceScope(
+      widget.mobile
+          ? _MobileShell(key: _phone, owner: this)
+          : Builder(builder: _buildHome),
+    ),
+    home: true,
+  );
 
   Widget _buildHome(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -1386,6 +1542,9 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                                     _pendingCloudPlaylist,
                                                 onPlayTracks:
                                                     _playCollectionTracks,
+                                                onPlayAll: _playCollectionQueue,
+                                                onStarting:
+                                                    catalog.cancelAllTracks,
                                                 onPlayNext: _playNextTrack,
                                               ),
                                               _HomeSection.search =>
@@ -1403,6 +1562,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                                                   _selectedShortcut,
                                                 ),
                                                 controller: sense,
+                                                addMusic: add,
                                               ),
                                               _HomeSection.classifier =>
                                                 _ClassifierWorkspace(
@@ -1576,6 +1736,13 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                       widget.deck,
                       queueActive: _queueOpen,
                       onQueue: _toggleQueue,
+                      onSegue:
+                          collections.audio != null &&
+                              widget.deck.current != null &&
+                              widget.deck.current is! TransientTrack
+                          ? () =>
+                                showLocalMix(context, collections, segue: true)
+                          : null,
                       onLyrics: () => _showNowPlaying(),
                       isFavorite: favorite.selected,
                       onToggleFavorite: favorite.action,
@@ -1600,7 +1767,7 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
   }
 
   Widget _settings() => SettingsPage(
-    desktopLyrics: Platform.isMacOS ? desktopLyrics : null,
+    desktopLyrics: hasDesktopWorkspace ? desktopLyrics : null,
     lyrics: lyrics,
     collections: collections,
     localCovers: localCovers,
@@ -1790,6 +1957,14 @@ class _HomeState extends State<Home> with SingleTickerProviderStateMixin {
                 style: actionButtonStyle,
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                 label: Text(tr(context, '播放全部', 'Play all')),
+              ),
+            if (tracks.isNotEmpty && collections.audio != null)
+              LocalAudioButton(store: collections),
+            if (tracks.isNotEmpty && collections.audio != null)
+              OutlinedButton.icon(
+                onPressed: () => showLocalMix(context, collections),
+                icon: const Icon(Icons.queue_music_rounded, size: 18),
+                label: Text(tr(context, '从曲库选歌', 'Local picks')),
               ),
             if (tracks.isNotEmpty)
               _AddMusicMenuButton(
@@ -3289,6 +3464,9 @@ class _LibraryTrackRowSlotState extends State<_LibraryTrackRowSlot> {
       onTap: widget.onTap,
       onToggleFavorite: () =>
           guard(context, () => widget.collections.toggleFavorite(widget.track)),
+      onSimilar: widget.collections.audio == null
+          ? null
+          : () => showLocalAudio(context, widget.collections, widget.track),
       onPlayNext: widget.onPlayNext,
       onAddToPlaylist: () =>
           showAddToPlaylistDialog(context, widget.collections, widget.track),
@@ -3307,6 +3485,7 @@ class _ClassifierWorkspace extends StatefulWidget {
     required this.ai,
     required this.senseTags,
     required this.onPlaylists,
+    this.mobileAiSettings,
   });
   final PluginRegistry registry;
   final String pluginId;
@@ -3314,6 +3493,7 @@ class _ClassifierWorkspace extends StatefulWidget {
   final AiConnections? ai;
   final SenseTags senseTags;
   final VoidCallback onPlaylists;
+  final VoidCallback? mobileAiSettings;
 
   @override
   State<_ClassifierWorkspace> createState() => _ClassifierWorkspaceState();
@@ -3336,13 +3516,21 @@ class _ClassifierWorkspaceState extends State<_ClassifierWorkspace> {
   }
 
   @override
-  Widget build(BuildContext context) => ClassifierPage(
-    controller: _controller,
-    onAiSettings: () {
-      if (widget.ai case final ai?) unawaited(showAiConnections(context, ai));
-    },
-    onPlaylists: widget.onPlaylists,
-  );
+  Widget build(BuildContext context) => widget.mobileAiSettings != null
+      ? MobileClassifierPage(
+          controller: _controller,
+          onAiSettings: widget.mobileAiSettings!,
+          onPlaylists: widget.onPlaylists,
+        )
+      : ClassifierPage(
+          controller: _controller,
+          onAiSettings: () {
+            if (widget.ai case final ai?) {
+              unawaited(showAiConnections(context, ai));
+            }
+          },
+          onPlaylists: widget.onPlaylists,
+        );
 
   @override
   void dispose() {

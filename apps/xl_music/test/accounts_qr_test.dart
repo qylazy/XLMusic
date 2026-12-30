@@ -148,6 +148,55 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  testWidgets('leaving for a phone scanner cannot extend or revive a QR', (
+    tester,
+  ) async {
+    useWidgetClock(tester);
+    await enable(netease);
+    final returned = Completer<void>();
+    final result = expectLater(
+      controller.startQrLogin(netease, scannerHandoff: () => returned.future),
+      throwsA(accountError(AccountErrorCode.timeout)),
+    );
+    await tester.pump();
+    final expires = controller.qrLogin(netease)!.expiresAt!;
+    await tester.pump(adapter.interval);
+    expect(adapter.polls, 0);
+    await tester.pump(expires.difference(tester.binding.clock.now()));
+    await result;
+    expect(controller.qrLogin(netease)?.phase, QrPhase.expired);
+    returned.complete();
+    await tester.pump();
+    expect(adapter.starts, ['app']);
+    expect(adapter.polls, 0);
+    expect(secrets, isEmpty);
+  });
+
+  testWidgets('replacing a suspended scan cannot leak a poll into a new one', (
+    tester,
+  ) async {
+    useWidgetClock(tester);
+    await enable(qq);
+    final returned = Completer<void>();
+    final first = controller.startQrLogin(
+      qq,
+      scannerHandoff: () => returned.future,
+    );
+    await tester.pump();
+    await tester.pump(qqAdapter.interval);
+    final second = controller.startQrLogin(qq, method: 'wechat');
+    await tester.pump();
+    await first;
+    expect(qqAdapter.polls, 0);
+    expect(controller.qrLogin(qq)?.method, 'wechat');
+    returned.complete();
+    await tester.pump(qqAdapter.interval);
+    await second;
+    expect(qqAdapter.starts, ['app', 'wechat']);
+    expect(qqAdapter.polls, 1);
+    expect(controller.qrLogin(qq)?.phase, QrPhase.confirmed);
+  });
+
   testWidgets(
     'automatic QR polling is silent until the displayed state changes',
     (tester) async {
@@ -611,7 +660,11 @@ void main() {
       expect(controller.qrLogin(netease)?.phase, QrPhase.failed);
       expect(
         controller.qrLogin(netease)?.message,
-        contains('保存登录凭据到 macOS 钥匙串超时'),
+        contains(
+          Platform.isWindows
+              ? '保存登录凭据到 Windows 本机加密存储超时'
+              : '保存登录凭据到 macOS 钥匙串超时',
+        ),
       );
       expect(controller.state(netease).profile, isNull);
       expect(secrets, isEmpty);

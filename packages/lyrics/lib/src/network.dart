@@ -67,6 +67,8 @@ final class LyricLookup {
   LyricLookup({this.timeout = const Duration(seconds: 6)});
   final Duration timeout;
   final _clients = <SourceHttp>{};
+  LyricCandidate? _earlyItem;
+  Future<LyricPayload?>? _earlyFetch;
   bool _closed = false;
   final failures = <LyricSource, String>{};
 
@@ -76,6 +78,8 @@ final class LyricLookup {
       client.close();
     }
     _clients.clear();
+    _earlyItem = null;
+    _earlyFetch = null;
   }
 
   Future<T?> _run<T>(
@@ -112,6 +116,7 @@ final class LyricLookup {
     Iterable<LyricProvider> sources,
     LyricQuery query, {
     Duration? budget,
+    void Function(LyricProvider, List<LyricCandidate>)? onPage,
   }) async {
     if (query.title.trim().isEmpty ||
         utf8.encode(query.keyword).length > 1024) {
@@ -126,7 +131,7 @@ final class LyricLookup {
         );
         if (rows == null) return const <LyricCandidate>[];
         final ids = <String>{};
-        return rows
+        final page = rows
             .take(20)
             .where(
               (c) =>
@@ -140,6 +145,8 @@ final class LyricLookup {
                   c.id.length <= 256,
             )
             .toList();
+        if (!_closed && page.isNotEmpty) onPage?.call(provider, page);
+        return page;
       }),
     );
     return lists.expand((rows) => rows).toList();
@@ -149,9 +156,39 @@ final class LyricLookup {
   /// match. Always score the merged results against the original recording.
   Future<List<LyricMatch>> searchMatches(
     Iterable<LyricProvider> sources,
-    LyricQuery track,
-  ) async {
-    final rows = await search(sources, searchMetadata(track));
+    LyricQuery track, {
+    void Function(LyricMatch, LyricPayload)? onPreview,
+  }) async {
+    final rows = await search(
+      sources,
+      searchMetadata(track),
+      onPage: onPreview == null
+          ? null
+          : (provider, page) {
+              if (_earlyFetch != null || _closed) return;
+              // Only one verified recording may start early. Sharing this request
+              // with the final resolver avoids downloading the same lyrics twice.
+              final first = rankLyrics(track, page).firstOrNull;
+              if (first == null || !first.eligible || first.score < 95) return;
+              final item = first.candidate;
+              _earlyItem = item;
+              final pending = _earlyFetch = _run<LyricPayload?>(
+                provider,
+                (http) => provider.fetch(http, item),
+              );
+              unawaited(
+                pending.then((payload) {
+                  if (_closed || payload == null) return;
+                  try {
+                    onPreview(first, payload);
+                  } catch (_) {
+                    // The preview is opportunistic. A failed renderer must
+                    // neither abort the final lookup nor leak source data.
+                  }
+                }),
+              );
+            },
+    );
     final original = rankLyrics(track, rows);
     if (_closed) return const [];
     final confirmed = {
@@ -223,7 +260,8 @@ final class LyricLookup {
     LyricCandidate item, {
     Duration? budget,
   }) async {
-    if (provider.source != item.source) return null;
+    if (_closed || provider.source != item.source) return null;
+    if (identical(_earlyItem, item)) return _earlyFetch;
     return _run<LyricPayload?>(
       provider,
       (http) => provider.fetch(http, item),

@@ -228,8 +228,13 @@ class _PlaybackStore {
       artist: row['artist'] as String? ?? '',
       album: row['album'] as String? ?? '',
       durationMs: max(0, row['durationMs'] as int? ?? 0),
+      discNumber: _tagNumber(row['discNumber']),
+      trackNumber: _tagNumber(row['trackNumber']),
     );
   }
+
+  static int? _tagNumber(Object? value) =>
+      value is int && value > 0 && value <= 0xffffffff ? value : null;
 
   Future<void> save(_PlaybackSnapshot snapshot, {required bool full}) {
     // Coalesce with the latest state while preserving a pending full save.
@@ -351,6 +356,8 @@ Future<void> _writeRows(
               'artist': track.artist,
               'album': track.album,
               'durationMs': track.durationMs,
+              if (track.discNumber != null) 'discNumber': track.discNumber,
+              if (track.trackNumber != null) 'trackNumber': track.trackNumber,
             }
           else
             track,

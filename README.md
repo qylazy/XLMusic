@@ -8,7 +8,7 @@
 
 一款免费开源、无广告、本地优先的跨平台音乐播放器。用一个曲库整理本地音乐和多个平台的歌单，跟着同步歌词听歌，也可以让 XL Sense 根据你的听歌习惯选歌。
 
-[下载安装](#下载安装) · [插件开发规范](#插件开发规范) · [源码构建](#源码构建) · [更新记录](docs/releases/0.5.1.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
+[下载安装](#下载安装) · [插件开发规范](#插件开发规范) · [源码构建](#源码构建) · [更新记录](docs/releases/0.6.0.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
 
 **官方版永久免费，无广告，无会员。** 导入自己的音乐即可离线播放，无需注册。XLMusic 不提供未经授权的音乐资源。音乐平台和 AI 服务由你自行连接，相关权限、订阅和费用由对应服务决定。
 
@@ -22,7 +22,7 @@
 
 ## 下载安装
 
-macOS、Windows、Linux、iOS 和 Android 共用 Flutter 界面与 Rust 曲库核心。平台账号、桌面集成与插件的支持范围因系统而异。当前提供 macOS 通用安装包，支持 Apple 芯片与 Intel。其他平台请从源码构建。
+macOS、Windows、Linux、iOS 和 Android 共用 Flutter 与 Rust 曲库核心。平台账号、系统集成与插件的支持范围因系统而异。当前提供 macOS 通用安装包，支持 Apple 芯片与 Intel。其他平台请从源码构建。[Android 版](docs/android.md)提供手机布局、同机扫码、锁屏控播和可选悬浮歌词。
 
 1. 打开[最新正式版](https://github.com/qylazy/XLMusic/releases/latest)，下载 `XLMusic-…-macos-universal.zip`。更新清单由应用读取，无需手动下载。
 2. 解压后将 XLMusic 拖入「应用程序」，打开「本地音乐」，选择音乐文件或添加文件夹。
@@ -35,9 +35,10 @@ macOS、Windows、Linux、iOS 和 Android 共用 Flutter 界面与 Rust 曲库�
 | 功能 | 使用方式 |
 | --- | --- |
 | 本地音乐 | 扫描目录，按歌曲、专辑或歌手查找，整理歌单与播放队列。[音频格式](docs/formats.md) · [智能过渡](docs/player-settings.md) |
-| 歌词 | 在播放页跟随逐行或逐词歌词，点击歌词跳转。在 Mac 上还可开启桌面歌词和灵动岛。[歌词来源](docs/lyrics.md) · [桌面设置](docs/desktop-lyrics.md) |
+| 歌单整理 | 按名称或创建者[搜索歌单](docs/android.md#搜索歌单)，从结果打开或播放。找回缺失的歌曲、对比版本，把最近常听的排到后面。[检查歌单与少播重复](docs/playlist-care.md) |
+| 歌词 | 在播放页跟随逐行或逐词歌词，点击歌词跳转。Mac 支持[桌面歌词和灵动岛](docs/desktop-lyrics.md)，Android 支持[悬浮歌词和迷你岛](docs/android.md)。[歌词来源](docs/lyrics.md) |
 | XL Sense | 用自然语言选歌，预览推荐理由，结合听歌记录和互动回答调整偏好。[音乐记忆与推荐](docs/sense.md) |
-| 平台曲库 | 在 Mac 上连接自己的音乐账号，查看收藏和歌单，用 `⌘K` 搜索。[平台范围](docs/accounts.md#平台范围) · [登录与会话](docs/account-sessions.md) |
+| 平台曲库 | 连接自己的音乐账号，按平台授权查看收藏、歌单和搜索结果。Mac 可按 `⌘K` 搜索，Android 从底栏搜索，支持[同机扫码](docs/android.md#在同一部手机上登录)。[平台范围](docs/accounts.md#平台范围) · [登录与会话](docs/account-sessions.md) |
 | 插件 | 按需扩展音源、平台和歌曲分类。[TypeScript SDK](sdk/typescript/README.md) · [插件示例](sdk/examples/) · [平台接入](docs/platform-plugins.md) |
 
 ## 数据与权限
@@ -89,7 +90,9 @@ macOS、Linux 的命令从仓库根目录执行。开发依赖为 Flutter 3.50.3
 | Linux | `flutter build linux --debug` |
 | Android arm64 | `flutter build apk --debug --target-platform android-arm64` |
 
-按平台构建会自动编译 Rust 动态库，桌面端还会打包独立的音源子进程。首次运行 Rust 构建钩子时，rustup 会按 [工具链清单](crates/core/rust-toolchain.toml) 补充编译目标。首次构建需联网获取依赖，本地播放不需要联网。
+需要可直接安装的 Android ARM64 优化包时，在仓库根目录运行 `./scripts/build-android.sh --no-pub`。脚本会生成本机签名的 APK 和 SHA-256 校验文件，保存在 `dist/android/`。详见 [Android 构建与模拟器验证](docs/android.md#从源码构建)。
+
+按平台构建会自动编译 Rust 动态库，桌面端与 Android 还会打包独立的音源子进程。首次运行 Rust 构建钩子时，rustup 会按 [工具链清单](crates/core/rust-toolchain.toml) 补充编译目标。首次构建需联网获取依赖，本地播放不需要联网。
 
 本地安装可运行 `scripts/install-macos.sh`，传入 `XLMusic.app` 和安装目录的绝对路径。需要保留旧版 ZIP 时，再提供备份目录。替换后复验失败时，脚本尝试恢复旧应用。 [安装脚本](scripts/install-macos.sh) · [升级命令与回滚说明](docs/macos-release.md#本地安装与升级)
 

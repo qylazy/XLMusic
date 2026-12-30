@@ -429,6 +429,9 @@ void main() {
       await tester.tap(find.byTooltip('下一首播放').first);
       await tester.pump();
       expect(find.byKey(const ValueKey('queue-next-flight')), findsOneWidget);
+      // A painted snapshot must not remove or duplicate the real song for
+      // assistive technologies during the move.
+      expect(find.bySemanticsLabel(RegExp('微风')), findsOneWidget);
       expect(tester.state(art), same(originalCover));
       await tester.pumpAndSettle();
       expect(tester.state(art), same(originalCover));

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xl_music/src/design.dart';
@@ -106,10 +107,108 @@ Future<void> _until(bool Function() test) async {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('island placement is optional, bounded and survives a restart', () {
+    final legacy = const DesktopAppearance(island: true).toJson();
+    expect(legacy, isNot(contains('islandTop')));
+    expect(legacy, isNot(contains('hideIslandLandscape')));
+    final restored = DesktopAppearance.read(legacy);
+    expect(restored.islandTop, 5);
+    expect(restored.hideIslandLandscape, isFalse);
+    final settings = DesktopAppearance.read({
+      ...legacy,
+      'hideIslandLandscape': true,
+      'islandTop': 1200,
+    });
+    expect(settings.islandTop, 96);
+    expect(
+      DesktopAppearance.read(settings.toJson()).hideIslandLandscape,
+      isTrue,
+    );
+    expect(DesktopAppearance.read({'islandTop': -1}).islandTop, 0);
+    expect(DesktopAppearance.read({'islandTop': '12'}).islandTop, 5);
+  });
+
+  test(
+    'Windows lyrics share the snapshot protocol and validate controls',
+    () async {
+      const channel = MethodChannel('com.xinglanzhenke.xlmusic/desktop-lyrics');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final transport = WindowsLyricsTransport();
+      addTearDown(transport.close);
+      final controls = <(String, int?)>[];
+      transport.onControl = (action, position) =>
+          controls.add((action, position));
+      Future<void> tap(String action, [Object? time]) async {
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall('control', {'action': action, 'positionMs': time}),
+          ),
+          (_) {},
+        );
+      }
+
+      await transport.send({'type': 'hello'});
+      final snapshot = desktopLyricsSnapshot(
+        title: 'C:\\private\\music\\file.wav',
+        artist: 'Sample',
+        duration: 5000,
+        position: 750,
+        playing: false,
+        synced: true,
+        lines: const [],
+      );
+      await transport.send({
+        ...snapshot.fields,
+        'cover': Uint8List.fromList([1, 2]),
+      });
+      await transport.send({'type': 'clock', 'positionMs': 1000});
+      await tap('next');
+      await tap('seek', 1000);
+      await tap('seek', '-1');
+      await tap('seek', -1);
+      await tap('seek', desktopLyricsMaxTime + 1);
+      await tap('invalid');
+      await transport.close();
+      await tap('toggle');
+      expect(controls, [('next', null), ('seek', 1000)]);
+      expect(calls.map((call) => call.method), [
+        'hello',
+        'snapshot',
+        'clock',
+        'close',
+      ]);
+      expect(calls[1].arguments['title'], isNot(contains('private')));
+      expect(calls[1].arguments['cover'], [1, 2]);
+      await expectLater(
+        transport.send({'type': 'hello'}),
+        throwsFormatException,
+      );
+    },
+  );
+
   for (final brightness in Brightness.values) {
     testWidgets(
       'desktop controls and website fit a small window without launching a browser ($brightness)',
       (tester) async {
+        const channel = MethodChannel(
+          'com.xinglanzhenke.xlmusic/desktop-lyrics',
+        );
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final messages = <String>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          messages.add(call.method);
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(640, 460);
         addTearDown(tester.view.resetPhysicalSize);
@@ -120,7 +219,7 @@ void main() {
           null,
           deck,
           lyrics,
-          helperPath: '/missing-xl-test-helper',
+          nativeTransport: WindowsLyricsTransport.new,
         );
         addTearDown(() {
           controller.dispose();
@@ -154,8 +253,12 @@ void main() {
         expect(controller.appearance.attachToNotch, isFalse);
         await tester.tap(find.byType(Switch).first);
         await tester.pumpAndSettle();
-        await tester.tap(find.byType(Switch).last);
+        final desktop = find.byType(Switch).last;
+        await tester.ensureVisible(desktop);
         await tester.pumpAndSettle();
+        await tester.tap(desktop);
+        await tester.pumpAndSettle();
+        expect(controller.appearance.desktop, isTrue);
         expect(find.text('锁定面板'), findsOneWidget);
         expect(find.byType(Slider), findsNWidgets(2));
         final opacity = find.byType(Slider).last;
@@ -183,6 +286,11 @@ void main() {
         expect(find.text('https://gc.xinglanzhenke.com/'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
+        await controller.setEnabled(false);
+        expect(
+          messages,
+          containsAllInOrder(['hello', 'close', 'hello', 'close']),
+        );
       },
     );
   }

@@ -36,7 +36,7 @@ scripts/xl-release configure
 
 将 `NOTARY_PROFILE` 设置为本机公证配置名，并按实际版本调整公告路径。
 
-每次发布同时递增三段式版本号与正整数构建号，保持 `apps/xl_music/pubspec.yaml`、应用内版本和构建产物一致。例如从 `0.5.0+18` 升至 `0.5.1+19`。更新比较使用 SemVer，单独递增 `+18` 部分不会触发新版提示。
+每次发布同时递增三段式版本号与正整数构建号，保持 `apps/xl_music/pubspec.yaml`、应用内版本和构建产物一致。例如从 `0.5.1+19` 升至 `0.6.0+20`。更新比较使用 SemVer，单独递增 `+19` 部分不会触发新版提示。
 
 ```bash
 release_home="$HOME/Library/Application Support/XLMusic-Release"
@@ -51,7 +51,7 @@ xcrun notarytool submit "$release_home/notary.zip" --keychain-profile "$NOTARY_P
 xcrun stapler staple "$app"
 xcrun stapler validate "$app"
 spctl --assess --type execute "$app"
-scripts/xl-release pack "$app" --notes docs/releases/0.5.1.md
+scripts/xl-release pack "$app" --notes docs/releases/0.6.0.md
 ```
 
 默认目录下已同时生成 `XLUpdates.xcconfig` 和 `defines.json` 时，`scripts/xl build macos --release` 会自动加载公开配置。显式指定 `--dart-define-from-file`、仓库或公钥时，使用传入的值。直接用 Flutter 命令时需显式传入配置。
@@ -60,7 +60,7 @@ scripts/xl-release pack "$app" --notes docs/releases/0.5.1.md
 
 `pack` 会比对版本、构建号、应用标识、内置公钥和 Sparkle 2.11.0 安装服务，检查主程序架构及嵌套代码签名。随后通过 `ditto -c -k --sequesterRsrc --keepParent` 保留应用根目录打包，对 ZIP 和清单签名，在临时目录验签、解包并重新核对应用。可选 `--notes FILE` 指定 UTF-8 公告，`--output DIR` 指定独立输出目录。默认目录为 `dist/releases/v<版本号>/`。相同版本可在发布前重复打包，本地同名 ZIP 和清单会在校验成功后替换。
 
-以 `0.5.1+19` Universal 构建为例，产物为 `xlmusic-update.json` 和 `XLMusic-0.5.1-19-macos-universal.zip`。清单的 `macos-arm64` 和 `macos-x64` 两条记录复用同一份 ZIP。无需上传两次。请保留生成的文件名和原始字节，别在签名后重新压缩。
+以 `0.6.0+20` Universal 构建为例，产物为 `xlmusic-update.json` 和 `XLMusic-0.6.0-20-macos-universal.zip`。清单的 `macos-arm64` 和 `macos-x64` 两条记录复用同一份 ZIP。无需上传两次。请保留生成的文件名和原始字节，别在签名后重新压缩。
 
 ## 3. 独立复核
 
@@ -130,3 +130,6 @@ mv "$dir/manifest.tmp" "$dir/xlmusic-update.json"
 - 每个 `assets[]` 保留 `target`、`name`、`sha256`、`signature`。该签名覆盖 `XLMusic/package/v1\n` 加上小写十六进制 SHA-256 字符串。
 - 新增的 `sparkle.build` 对应 `CFBundleVersion`，`sparkle.length` 为 ZIP 字节数，均为正整数。`sparkle.signature` 是同一把 Ed25519 私钥直接签名 ZIP 全部原始字节的结果。三份签名均为标准带填充 Base64。
 - `--verify` 先核对来源、公钥、签名和文件名，再按目标验证同目录内的普通文件。仅在全部成功时向标准输出写出已验证的 payload。
+
+### Windows x64
+从与当前提交对应、通过验证的 Windows Release 工作流下载 ZIP。在上述 pack 命令追加 `--windows-zip /path/to/XLMusic-Windows-x64.zip`，生成同时覆盖 Mac 和 Windows 的签名清单。核对构建提交和 Actions 输出的 SHA-256。缺少对应平台时该平台不会提示安装。Windows 内置的公开验签配置见 `apps/xl_music/windows/updates.json`。

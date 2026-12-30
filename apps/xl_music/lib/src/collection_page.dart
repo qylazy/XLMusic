@@ -18,6 +18,10 @@ import 'motion.dart';
 import 'music_row_ui.dart';
 import 'playback.dart';
 import 'playback_popover.dart';
+import 'playlist_actions.dart';
+import 'playlist_check_ui.dart';
+import 'playlist_health.dart';
+import 'version_choice.dart';
 import 'playlist_order.dart';
 import 'plugin_features.dart';
 import 'representative_art.dart';
@@ -721,6 +725,8 @@ class CollectionPage extends StatefulWidget {
     required this.wide,
     required this.lowHeight,
     required this.onPlayTracks,
+    this.onPlayAll,
+    this.onStarting,
     this.onPlayNext,
     this.topBar,
     this.headerBuilder,
@@ -741,6 +747,8 @@ class CollectionPage extends StatefulWidget {
   final bool lowHeight;
   final Future<void> Function(List<LibraryTrack> tracks, int start)
   onPlayTracks;
+  final Future<void> Function(List<LibraryTrack> tracks, int start)? onPlayAll;
+  final VoidCallback? onStarting;
   final Future<void> Function(LibraryTrack track)? onPlayNext;
   final Widget? topBar;
   final Widget Function(Widget)? headerBuilder;
@@ -757,6 +765,9 @@ class CollectionPage extends StatefulWidget {
 }
 
 class _CollectionPageState extends State<CollectionPage> {
+  Future<void> _playEntireList(List<LibraryTrack> tracks, int start) =>
+      (widget.onPlayAll ?? widget.deck.openQueue)(tracks, start);
+
   String? _selectedPlaylistId;
   String? _selectedAlbumKey;
   String? _selectedArtistKey;
@@ -1113,7 +1124,7 @@ class _CollectionPageState extends State<CollectionPage> {
     CloudLibrary cloud,
     CloudSource source,
     CloudPage page, {
-    bool toggleCurrent = true,
+    bool pickedTrack = true,
   }) {
     final playback = widget.cloudPlayback;
     final stream = playback != null && playback.canPlay(source);
@@ -1128,7 +1139,7 @@ class _CollectionPageState extends State<CollectionPage> {
           final id = item.id;
           if (_bufferingId(source) == id) return;
           final current = widget.deck.current;
-          if (toggleCurrent &&
+          if (pickedTrack &&
               current is TransientTrack &&
               playback.matchesRow(CloudMusicRow(source, item), current) &&
               playback.isCurrentCloudTrack(current)) {
@@ -1138,7 +1149,12 @@ class _CollectionPageState extends State<CollectionPage> {
           final token = Object();
           setState(() => _buffering = (token: token, source: source, id: id));
           try {
-            await playback.play(source, page.items, index);
+            await playback.play(
+              source,
+              page.items,
+              index,
+              pickedTrack: pickedTrack,
+            );
           } finally {
             if (mounted && _buffering?.token == token) {
               setState(() => _buffering = null);
@@ -1385,10 +1401,102 @@ class _CollectionPageState extends State<CollectionPage> {
   // ---------------------------------------------------------------------------
   // Favorites
   // ---------------------------------------------------------------------------
-  Widget? _playAllRows(List<MusicRow> rows, {bool repeatAll = false}) {
-    final first = rows.indexWhere(
+  Future<void> _playChosen(
+    List<MusicRow> rows, {
+    bool repeatAll = false,
+    bool Function()? listValid,
+  }) async {
+    final selected = PlaylistSession(
+      widget.store,
+      rows,
+      cloud: widget.cloudLibrary,
+      playback: widget.cloudPlayback,
+      listValid: listValid,
+    );
+    final versions = widget.store.versions;
+    final snapshot = widget.deck.tracks;
+    final cursor = widget.deck.index;
+    widget.onStarting?.call();
+    try {
+      await selected.check(targetsOnly: true);
+      if (!mounted ||
+          !selected.active ||
+          !identical(versions, widget.store.versions) ||
+          !identical(widget.deck.tracks, snapshot) ||
+          widget.deck.index != cursor) {
+        return;
+      }
+      final chosen = selected.ordinary();
+      final first = chosen.indexWhere(
+        (r) => _canQueue(r, widget.cloudPlayback),
+      );
+      if (first < 0) {
+        message(
+          context,
+          tr(
+            context,
+            '没有可播放的版本，请先检查歌单',
+            'No playable versions. Check this list first.',
+          ),
+        );
+        return;
+      }
+      if (chosen.every((r) => r is LocalMusicRow) && !repeatAll) {
+        await _playEntireList(
+          chosen.whereType<LocalMusicRow>().map((r) => r.track).toList(),
+          first,
+        );
+        return;
+      }
+      await _playRows(
+        context,
+        chosen,
+        first,
+        deck: widget.deck,
+        playback: widget.cloudPlayback,
+        onPlayTracks: _playEntireList,
+        repeatAll: repeatAll,
+        pickedTrack: false,
+      );
+    } finally {
+      selected.close();
+    }
+  }
+
+  Widget? _playAllRows(
+    List<MusicRow> rows, {
+    bool repeatAll = false,
+    List<MusicRow> Function()? savedRows,
+    bool Function()? listValid,
+  }) {
+    final playable = widget.store.missingFavorites == 0 || savedRows == null
+        ? rows
+        : rows
+              .where((r) => r is! LocalMusicRow || widget.store.indexed(r.key))
+              .toList();
+    final first = playable.indexWhere(
       (row) => _canQueue(row, widget.cloudPlayback),
     );
+    if (savedRows != null &&
+        widget.store.versions.isNotEmpty &&
+        (first >= 0 ||
+            rows.whereType<LocalMusicRow>().any(
+              (r) =>
+                  widget.store.versions[savedRowId(r, (_) => null)]?.separate ==
+                  false,
+            ))) {
+      return _PlayAllButton(
+        compact: !widget.wide,
+        onPressed: () => guard(
+          context,
+          () => _playChosen(
+            savedRows(),
+            repeatAll: repeatAll,
+            listValid: listValid,
+          ),
+        ),
+      );
+    }
     if (first < 0) return null;
     return _PlayAllButton(
       compact: !widget.wide,
@@ -1396,12 +1504,13 @@ class _CollectionPageState extends State<CollectionPage> {
         context,
         () => _playRows(
           context,
-          rows,
+          playable,
           first,
           deck: widget.deck,
           playback: widget.cloudPlayback,
-          onPlayTracks: widget.onPlayTracks,
+          onPlayTracks: _playEntireList,
           repeatAll: repeatAll,
+          pickedTrack: false,
         ),
       ),
     );
@@ -1438,7 +1547,9 @@ class _CollectionPageState extends State<CollectionPage> {
     final rows = <MusicRow>[
       for (final entry in pages.entries)
         for (final item in entry.value.items) CloudMusicRow(entry.key, item),
-      if (selected == null)
+      if (selected == null && widget.store.missingFavorites > 0)
+        ...widget.store.inspectionRows()
+      else if (selected == null)
         for (final track in favorites) LocalMusicRow(track),
     ];
     if (selected == null) {
@@ -1455,6 +1566,19 @@ class _CollectionPageState extends State<CollectionPage> {
                 row.track.album.toLowerCase().contains(query)),
       );
     }
+    final missing = selected != null
+        ? 0
+        : query.isEmpty
+        ? widget.store.missingFavorites
+        : rows
+              .whereType<LocalMusicRow>()
+              .where((r) => !widget.store.indexed(r.key))
+              .length;
+    List<MusicRow> savedRows() => rows;
+    final watched = [
+      for (final source in pages.keys) cloud!.watchPage(section, source),
+    ];
+    bool listValid() => watched.every((valid) => valid());
     void select(CloudSource? source, {bool local = false}) => setState(() {
       _favoritesPreferLocal = local;
       _selectedFavoriteSource = source;
@@ -1563,12 +1687,43 @@ class _CollectionPageState extends State<CollectionPage> {
                   }
                 },
               ),
+            if (rows.isNotEmpty)
+              PlaylistActions(
+                key: ValueKey((
+                  'favorite-tools',
+                  selected,
+                  _favoritesPreferLocal,
+                  query,
+                )),
+                store: widget.store,
+                cloud: cloud,
+                playback: widget.cloudPlayback,
+                onStarting: widget.onStarting,
+                label: query.isNotEmpty
+                    ? tr(context, '筛选结果', 'Filtered favorites')
+                    : selected != null
+                    ? cloud!.label(selected)
+                    : _favoritesPreferLocal
+                    ? tr(context, '本机收藏', 'Local favorites')
+                    : tr(context, '我喜欢的', 'Favorites'),
+                favorites: true,
+                missing: missing,
+                compact: compact,
+                complete: !loading && !more && errors.isEmpty,
+                items: savedRows,
+                listValid: listValid,
+              ),
             if (!loading &&
                 ((!more && errors.isEmpty) ||
                     pages.length > 1 ||
                     (selected == null &&
                         (favorites.isNotEmpty || bookmarks.isNotEmpty))))
-              ?_playAllRows(rows, repeatAll: true),
+              ?_playAllRows(
+                rows,
+                repeatAll: true,
+                savedRows: savedRows,
+                listValid: listValid,
+              ),
           ],
         ),
         SizedBox(height: widget.lowHeight ? 6 : 10),
@@ -1742,6 +1897,20 @@ class _CollectionPageState extends State<CollectionPage> {
         final playsInApp =
             widget.cloudPlayback?.canPlay(detail.source) ?? false;
         final onPlay = _playAction(cloud, detail.source, detailPage);
+        List<MusicRow> cloudRows() => [
+          for (final item in detailPage.items)
+            CloudMusicRow(detail.source, item),
+        ];
+        final ready =
+            detailPage.loaded &&
+            !detailPage.loading &&
+            !detailPage.hasMore &&
+            detailPage.error == null;
+        final listValid = cloud.watchPage(
+          detail.section,
+          detail.source,
+          playlistId: detail.item.id,
+        );
         return CloudPlaylistDetailView(
           headerBuilder: widget.headerBuilder,
           cloudLibrary: cloud,
@@ -1773,16 +1942,41 @@ class _CollectionPageState extends State<CollectionPage> {
           bufferingId: _bufferingId(detail.source),
           playingId: _playingTrackId(detail.source),
           onPlayTrack: onPlay,
-          playAllButton: playsInApp
-              ? _cloudPlayAll(
-                  detailPage,
-                  _playAction(
-                    cloud,
-                    detail.source,
-                    detailPage,
-                    toggleCurrent: false,
-                  ),
+          listTools: playsInApp && detailPage.items.isNotEmpty
+              ? PlaylistActions(
+                  key: ValueKey(('cloud-tools', detail.source, detail.item.id)),
+                  store: widget.store,
+                  cloud: cloud,
+                  playback: widget.cloudPlayback,
+                  label: detail.item.name,
+                  complete: ready,
+                  compact: compact,
+                  items: cloudRows,
+                  onStarting: widget.onStarting,
+                  detail: true,
+                  listValid: listValid,
                 )
+              : null,
+          playAllButton: playsInApp
+              ? widget.store.versions.isNotEmpty &&
+                        ready &&
+                        detailPage.items.isNotEmpty
+                    ? _PlayAllButton(
+                        compact: !widget.wide,
+                        onPressed: () => guard(
+                          context,
+                          () => _playChosen(cloudRows(), listValid: listValid),
+                        ),
+                      )
+                    : _cloudPlayAll(
+                        detailPage,
+                        _playAction(
+                          cloud,
+                          detail.source,
+                          detailPage,
+                          pickedTrack: false,
+                        ),
+                      )
               : null,
         );
       }
@@ -1960,7 +2154,7 @@ class _CollectionPageState extends State<CollectionPage> {
         if (playsInApp) {
           playAll = _cloudPlayAll(
             page,
-            _playAction(cloud, source, page, toggleCurrent: false),
+            _playAction(cloud, source, page, pickedTrack: false),
           );
         }
         body = CloudTracksView(
@@ -2290,7 +2484,7 @@ class _CollectionPageState extends State<CollectionPage> {
     void select(String choice) {
       switch (choice) {
         case 'play':
-          guard(context, () => widget.onPlayTracks(list.tracks, 0));
+          guard(context, () => _playEntireList(list.tracks, 0));
         case 'rename':
           showRenamePlaylistDialog(context, widget.store, list);
         case 'up':
@@ -2373,6 +2567,14 @@ class _CollectionPageState extends State<CollectionPage> {
     final tracks = playlist.tracks;
     final dur = formatTotalDuration(tracks);
     final compactHeader = !widget.wide || widget.lowHeight;
+    final missing = widget.store.missingIn(playlist);
+    List<LocalMusicRow> savedRows() =>
+        widget.store.inspectionRows(playlistId: playlist.id);
+    final displayed = missing == 0
+        ? tracks
+        : savedRows().map((r) => r.track).toList();
+    Future<void> move(int from, int to) =>
+        widget.store.moveTrack(playlist.id, from, to, includeMissing: true);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2426,16 +2628,46 @@ class _CollectionPageState extends State<CollectionPage> {
           eyebrow: tr(context, '本地歌单', 'Local playlist'),
           title: playlist.name,
           meta: [
-            tr(context, '${tracks.length} 首歌曲', '${tracks.length} tracks'),
+            tr(
+              context,
+              '${displayed.length} 首歌曲',
+              '${displayed.length} tracks',
+            ),
             if (dur.isNotEmpty) dur,
           ].join('  ·  '),
           compact: compactHeader,
           actions: [
-            if (tracks.isNotEmpty)
+            if (tracks.isNotEmpty ||
+                missing > 0 &&
+                    widget.store.versions.isNotEmpty &&
+                    savedRows().any(
+                      (r) =>
+                          widget
+                              .store
+                              .versions[savedRowId(r, (_) => null)]
+                              ?.separate ==
+                          false,
+                    ))
               _PlayAllButton(
                 compact: compactHeader,
-                onPressed: () =>
-                    guard(context, () => widget.onPlayTracks(tracks, 0)),
+                onPressed: () => guard(
+                  context,
+                  () => widget.store.versions.isEmpty
+                      ? _playEntireList(tracks, 0)
+                      : _playChosen(savedRows()),
+                ),
+              ),
+            if (tracks.isNotEmpty || missing > 0)
+              PlaylistActions(
+                key: ValueKey(('local-tools', playlist.id)),
+                store: widget.store,
+                cloud: widget.cloudLibrary,
+                playback: widget.cloudPlayback,
+                label: playlist.name,
+                items: savedRows,
+                compact: compactHeader,
+                onStarting: widget.onStarting,
+                missing: missing,
               ),
             TactilePress(
               pressedScale: 0.96,
@@ -2462,13 +2694,13 @@ class _CollectionPageState extends State<CollectionPage> {
           ],
         ),
         SizedBox(height: widget.lowHeight ? 8 : 12),
-        if (widget.wide && tracks.isNotEmpty) ...[
+        if (widget.wide && displayed.isNotEmpty) ...[
           const TrackTableColumns(reorderable: true, removable: true),
           Divider(height: 1, thickness: 1, color: p.line),
           const SizedBox(height: 4),
         ],
         Expanded(
-          child: tracks.isEmpty
+          child: displayed.isEmpty
               ? _CollectionEmptyCard(
                   icon: Icons.music_note_rounded,
                   title: tr(context, '歌单里还没有歌曲', 'This playlist is empty'),
@@ -2500,22 +2732,27 @@ class _CollectionPageState extends State<CollectionPage> {
                   ),
                   proxyDecorator: (child, index, animation) =>
                       _dragProxyDecorator(context, child, animation),
-                  itemCount: tracks.length,
+                  itemCount: displayed.length,
                   onReorderItem: (oldIndex, newIndex) {
                     if (oldIndex == newIndex) return;
-                    unawaited(
-                      guard(
-                        context,
-                        () => widget.store.moveTrack(
-                          playlist.id,
-                          oldIndex,
-                          newIndex,
-                        ),
-                      ),
-                    );
+                    unawaited(guard(context, () => move(oldIndex, newIndex)));
                   },
                   itemBuilder: (context, i) {
-                    final track = tracks[i];
+                    final track = displayed[i];
+                    if (!widget.store.indexed(track.path)) {
+                      return _MissingTrack(
+                        key: ValueKey(
+                          'missing-pl-${playlist.id}-${track.path}',
+                        ),
+                        index: i,
+                        track: track,
+                        store: widget.store,
+                        playlist: playlist,
+                        wide: widget.wide,
+                        cloud: widget.cloudLibrary,
+                        playback: widget.cloudPlayback,
+                      );
+                    }
                     final active = track.path == widget.deck.current?.path;
                     return CollectionTrackRow(
                       key: ValueKey('pl_${playlist.id}_${track.path}'),
@@ -2529,8 +2766,13 @@ class _CollectionPageState extends State<CollectionPage> {
                       onTogglePlayback: () =>
                           guard(context, widget.deck.toggle),
                       favorite: widget.store.isFavorite(track),
-                      onTap: () =>
-                          guard(context, () => widget.onPlayTracks(tracks, i)),
+                      onTap: () => guard(
+                        context,
+                        () => widget.onPlayTracks(
+                          tracks,
+                          missing == 0 ? i : tracks.indexOf(track),
+                        ),
+                      ),
                       onToggleFavorite: () => guard(
                         context,
                         () => widget.store.toggleFavorite(track),
@@ -2541,18 +2783,10 @@ class _CollectionPageState extends State<CollectionPage> {
                       onAddToPlaylist: () =>
                           showAddToPlaylistDialog(context, widget.store, track),
                       onMoveUp: i > 0
-                          ? () => guard(
-                              context,
-                              () =>
-                                  widget.store.moveTrack(playlist.id, i, i - 1),
-                            )
+                          ? () => guard(context, () => move(i, i - 1))
                           : null,
-                      onMoveDown: i < tracks.length - 1
-                          ? () => guard(
-                              context,
-                              () =>
-                                  widget.store.moveTrack(playlist.id, i, i + 1),
-                            )
+                      onMoveDown: i < displayed.length - 1
+                          ? () => guard(context, () => move(i, i + 1))
                           : null,
                       removeLabel: tr(context, '从歌单移除', 'Remove from playlist'),
                       removeTooltip: tr(
@@ -2659,10 +2893,8 @@ class _CollectionPageState extends State<CollectionPage> {
                       tracks: entry.value,
                       onOpen: () =>
                           setState(() => _selectedAlbumKey = entry.key),
-                      onPlay: () => guard(
-                        context,
-                        () => widget.onPlayTracks(entry.value, 0),
-                      ),
+                      onPlay: () =>
+                          guard(context, () => _playEntireList(entry.value, 0)),
                     );
                   },
                 ),
@@ -2709,8 +2941,7 @@ class _CollectionPageState extends State<CollectionPage> {
           actions: [
             _PlayAllButton(
               compact: compactHeader,
-              onPressed: () =>
-                  guard(context, () => widget.onPlayTracks(tracks, 0)),
+              onPressed: () => guard(context, () => _playEntireList(tracks, 0)),
             ),
           ],
         ),
@@ -2844,10 +3075,8 @@ class _CollectionPageState extends State<CollectionPage> {
                       ),
                       onOpen: () =>
                           setState(() => _selectedArtistKey = entry.key),
-                      onPlay: () => guard(
-                        context,
-                        () => widget.onPlayTracks(entry.value, 0),
-                      ),
+                      onPlay: () =>
+                          guard(context, () => _playEntireList(entry.value, 0)),
                     );
                   },
                 ),
@@ -2896,8 +3125,7 @@ class _CollectionPageState extends State<CollectionPage> {
           actions: [
             _PlayAllButton(
               compact: compactHeader,
-              onPressed: () =>
-                  guard(context, () => widget.onPlayTracks(tracks, 0)),
+              onPressed: () => guard(context, () => _playEntireList(tracks, 0)),
             ),
           ],
         ),
@@ -3080,6 +3308,7 @@ Future<void> _playRows(
   required CloudPlayback? playback,
   required Future<void> Function(List<LibraryTrack>, int)? onPlayTracks,
   required bool repeatAll,
+  bool pickedTrack = true,
 }) async {
   final skipped = rows.where((row) => !_canQueue(row, playback)).length;
   if (skipped > 0) {
@@ -3093,7 +3322,12 @@ Future<void> _playRows(
     );
   }
   if (playback != null) {
-    await playback.playRows(rows, index, repeatAll: repeatAll);
+    await playback.playRows(
+      rows,
+      index,
+      repeatAll: repeatAll,
+      pickedTrack: pickedTrack,
+    );
     return;
   }
   final local = rows.whereType<LocalMusicRow>().toList();
@@ -3269,10 +3503,19 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
       if (widget.onPlayRow case final play?) {
         await play(row);
       } else {
+        final filterMissing =
+            widget.favoritesList && widget.store.missingFavorites > 0;
+        final playable = filterMissing
+            ? widget.rows
+                  .where(
+                    (r) => r is! LocalMusicRow || widget.store.indexed(r.key),
+                  )
+                  .toList()
+            : widget.rows;
         await _playRows(
           context,
-          widget.rows,
-          index,
+          playable,
+          filterMissing ? playable.indexOf(row) : index,
           deck: widget.deck,
           playback: widget.cloudPlayback,
           onPlayTracks: widget.onPlayTracks,
@@ -3316,6 +3559,17 @@ class _UnifiedTrackListState extends State<UnifiedTrackList>
     final remove = widget.onRemove == null ? null : () => widget.onRemove!(row);
     if (row is LocalMusicRow) {
       final track = row.track;
+      if (widget.favoritesList && !widget.store.indexed(row.key)) {
+        return _MissingTrack(
+          key: ValueKey('missing-fav-${track.path}'),
+          store: widget.store,
+          track: track,
+          index: index,
+          cloud: widget.cloudLibrary,
+          wide: widget.wide,
+          playback: widget.cloudPlayback,
+        );
+      }
       final next = widget.onPlayNext;
       return CollectionTrackRow(
         key: ValueKey(
@@ -3663,6 +3917,184 @@ Widget _dragProxyDecorator(
       );
     },
   );
+}
+
+/// A saved slot is still addressable after a file leaves the index. Keep the
+/// original metadata visible without requesting artwork or decoding its path.
+class _MissingTrack extends StatelessWidget {
+  const _MissingTrack({
+    required super.key,
+    required this.index,
+    required this.track,
+    required this.store,
+    required this.cloud,
+    required this.playback,
+    required this.wide,
+    this.playlist,
+  });
+  final bool wide;
+  final int index;
+  final LibraryTrack track;
+  final CollectionStore store;
+  final CloudLibrary? cloud;
+  final CloudPlayback? playback;
+  final LocalPlaylist? playlist;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    String t(String zh, String en) => tr(context, zh, en);
+    final row = LocalMusicRow(track);
+    final choice = store.versions[savedRowId(row, (_) => null)];
+    final linked =
+        choice != null &&
+        !choice.separate &&
+        choice.appliesTo(row, (_) => null);
+    final list = playlist;
+    void open() => showPlaylistCheck(
+      context,
+      PlaylistSession(store, [row], cloud: cloud, playback: playback),
+      list?.name ?? t('我喜欢的', 'Favorites'),
+      single: true,
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: wide ? TrackTableColumns._edge : 10,
+      ),
+      child: Row(
+        children: [
+          if (list != null)
+            ReorderableDragStartListener(
+              index: index,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Icon(
+                  Icons.drag_indicator_rounded,
+                  color: p.subtle,
+                  size: 18,
+                ),
+              ),
+            ),
+          if (wide) ...[
+            SizedBox(
+              width: 28,
+              child: Center(
+                child: Text(
+                  '${index + 1}'.padLeft(2, '0'),
+                  style: TextStyle(
+                    color: p.subtle,
+                    fontSize: 12,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+          ],
+          Tooltip(
+            message: track.path,
+            child: Container(
+              width: wide ? 40 : 42,
+              height: wide ? 40 : 42,
+              decoration: BoxDecoration(
+                color: p.panelMuted,
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(
+                linked ? Icons.link_rounded : Icons.folder_off_outlined,
+                color: p.muted,
+                size: 21,
+              ),
+            ),
+          ),
+          const SizedBox(width: TrackTableColumns._trackGap),
+          Expanded(
+            flex: 5,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  track.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: p.ink,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  [
+                    if (track.artist.isNotEmpty) track.artist,
+                    linked
+                        ? t('已选替代版本', 'Alternate copy selected')
+                        : t('文件不在曲库中', 'File outside the library'),
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: p.muted, height: 1.3),
+                ),
+              ],
+            ),
+          ),
+          if (wide) ...[
+            const SizedBox(width: TrackTableColumns._albumGap),
+            Expanded(
+              flex: 3,
+              child: Text(
+                track.album,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, color: p.muted),
+              ),
+            ),
+          ],
+          TextButton(
+            key: ValueKey('locate-${row.key}'),
+            onPressed: open,
+            child: Text(linked ? t('查看版本', 'View copy') : t('找回', 'Find copy')),
+          ),
+          IconButton(
+            tooltip: list == null
+                ? t('取消收藏', 'Remove from favorites')
+                : t('从歌单移除', 'Remove from playlist'),
+            icon: Icon(
+              list == null
+                  ? Icons.favorite_rounded
+                  : Icons.remove_circle_outline_rounded,
+              color: list == null
+                  ? (p.isDark
+                        ? const Color(0xfff47892)
+                        : const Color(0xffde4a6b))
+                  : p.muted,
+              size: 18,
+            ),
+            onPressed: () => guard(
+              context,
+              () => list == null
+                  ? store.toggleFavorite(track)
+                  : store.removeFromPlaylist(list.id, track),
+            ),
+          ),
+          if (wide) ...[
+            const SizedBox(width: TrackTableColumns._clockGap),
+            SizedBox(
+              width: TrackTableColumns._clock,
+              child: Text(
+                track.durationMs > 0
+                    ? clockText(Duration(milliseconds: track.durationMs))
+                    : '–:––',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: p.subtle),
+              ),
+            ),
+            const SizedBox(width: TrackTableColumns._action),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _SectionHeader extends StatelessWidget {
@@ -4277,7 +4709,7 @@ class CollectionTrackRow extends StatelessWidget {
       ),
       if (onSimilar case final action?)
         (
-          label: tr(context, '听相似的', 'Play similar'),
+          label: tr(context, '找相似的歌', 'Find similar'),
           icon: Icons.graphic_eq_rounded,
           action: action,
         ),
@@ -4297,6 +4729,9 @@ class CollectionTrackRow extends StatelessWidget {
     final artistText = item.artist.isEmpty
         ? tr(context, '未知艺术家', 'Unknown artist')
         : item.artist;
+    // The artwork and both text lines share a fixed-height virtualized row.
+    // Font fallback must not change the available space for the second line.
+    final detailStyle = TextStyle(fontSize: 12, height: 1.3, color: p.muted);
     final heartColor = favorite
         ? (p.isDark ? const Color(0xfff47892) : const Color(0xffde4a6b))
         : (hovered || active ? p.muted : p.subtle);
@@ -4418,7 +4853,7 @@ class CollectionTrackRow extends StatelessWidget {
                     artistText,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: p.muted),
+                    style: detailStyle,
                   ),
                 ],
               ),
@@ -4452,7 +4887,7 @@ class CollectionTrackRow extends StatelessWidget {
                           ].join('  ·  '),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: p.muted),
+                          style: detailStyle,
                         ),
                       ),
                       if ((queueDurationMs != null || alignActions) &&
@@ -4462,6 +4897,7 @@ class CollectionTrackRow extends StatelessWidget {
                           durationLabel,
                           style: TextStyle(
                             fontSize: 11,
+                            height: 1.3,
                             color: p.muted,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
@@ -4490,20 +4926,16 @@ class CollectionTrackRow extends StatelessWidget {
             SizedBox(
               width: actionSize,
               height: actionSize,
-              child: Tooltip(
-                message: favorite
+              child: MusicRowAction(
+                favorite: true,
+                tooltip: favorite
                     ? tr(context, '取消收藏', 'Remove from favorites')
                     : tr(context, '收藏', 'Add to favorites'),
-                positionDelegate: favoriteTooltipPosition,
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onToggleFavorite,
-                  icon: FavoriteGlyph(
-                    selected: favorite,
-                    size: 20,
-                    color: heartColor,
-                  ),
+                onPressed: onToggleFavorite,
+                icon: FavoriteGlyph(
+                  selected: favorite,
+                  size: 20,
+                  color: heartColor,
                 ),
               ),
             ),
@@ -4515,10 +4947,8 @@ class CollectionTrackRow extends StatelessWidget {
             SizedBox(
               width: actionSize,
               height: actionSize,
-              child: IconButton(
+              child: MusicRowAction(
                 tooltip: nextEntry.label ?? tr(context, '下一首播放', 'Play next'),
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
                 onPressed: onPlayNext,
                 icon: Icon(
                   pluginFeatureIcon(
@@ -4549,10 +4979,8 @@ class CollectionTrackRow extends StatelessWidget {
             SizedBox(
               width: actionSize,
               height: actionSize,
-              child: IconButton(
-                tooltip: removeTooltip,
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
+              child: MusicRowAction(
+                tooltip: removeTooltip!,
                 onPressed: onRemove,
                 icon: Icon(
                   Icons.close_rounded,

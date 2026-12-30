@@ -236,6 +236,20 @@ void main() {
     expect(paths, _playbackPaths.take(2));
   });
 
+  test(
+    'Android scopes os=android to initial and renewed playback grants',
+    () async {
+      final provider = _playbackProvider(_stream, system: 'android');
+      await provider.streamUri(_credential, '84', AccountOperation());
+      final mp3 = _playbackProvider(
+        _standardMp3,
+        requestedEncoding: 'mp3',
+        system: 'android',
+      );
+      await mp3.standardMp3StreamUri(_credential, '84', AccountOperation());
+    },
+  );
+
   test('uses the authorized official standard stream with HTTPS', () async {
     for (final scheme in ['https', 'http']) {
       final paths = <String>[];
@@ -918,58 +932,64 @@ NeteaseQrProvider _playbackProvider(
   QrResponse? profileFailure,
   QrResponse? playerFailure,
   QrTransport? outerMedia,
+  String? system,
   List<String>? paths,
-}) => NeteaseQrProvider.forTesting((request, op) async {
-  expect(request.uri.origin, 'https://music.163.com');
-  final cookie =
-      'MUSIC_U=synthetic-session${csrf.isEmpty ? '' : '; __csrf=$csrf'}';
-  expect(
-    request.headers['Cookie'],
-    request.uri.path == _playerPath && Platform.isMacOS
-        ? '$cookie; os=osx'
-        : cookie,
-    reason: request.uri.path,
-  );
-  paths?.add(request.uri.path);
-  switch (request.uri.path) {
-    case '/weapi/nuser/account/get':
-      expect(_payload(request), {'csrf_token': csrf});
-      return profileFailure ?? _json(_profile);
-    case '/weapi/v3/song/detail':
-      final payload = _payload(request);
-      expect(payload['csrf_token'], csrf);
-      expect(jsonDecode(payload['c'] as String), [
-        {'id': 84},
-      ]);
-      return _json({
-        'code': 200,
-        'songs': [_song(84, durationMs: durationMs)],
-        'privileges': [
-          {'id': 84, 'pl': 128000, 'st': 0, ...privilegeChanges},
-        ],
-      });
-    case _playerPath:
-      expect(_payload(request), {
-        'ids': '[84]',
-        'level': requestedLevel,
-        'encodeType': requestedEncoding,
-        'csrf_token': csrf,
-      });
-      return playerFailure ??
-          _json({
-            'code': 200,
-            'data': [stream],
-          });
-    case _outerPath when outerMedia != null:
-      expect(request.uri.queryParameters, {'id': '84.mp3'});
-      expect(request.method, 'GET');
-      expect(request.headers['Referer'], 'https://music.163.com/');
-      expect(request.body, isNull);
-      return outerMedia(request, op);
-    default:
-      fail('unexpected endpoint ${request.uri.path}');
-  }
-}, _FixedEntropy());
+}) => NeteaseQrProvider.forTesting(
+  (request, op) async {
+    expect(request.uri.origin, 'https://music.163.com');
+    final cookie =
+        'MUSIC_U=synthetic-session${csrf.isEmpty ? '' : '; __csrf=$csrf'}';
+    expect(request.headers['Cookie'], switch ((
+      request.uri.path,
+      system ?? Platform.operatingSystem,
+    )) {
+      (_playerPath, 'macos') => '$cookie; os=osx',
+      (_playerPath, 'android') => '$cookie; os=android',
+      _ => cookie,
+    }, reason: request.uri.path);
+    paths?.add(request.uri.path);
+    switch (request.uri.path) {
+      case '/weapi/nuser/account/get':
+        expect(_payload(request), {'csrf_token': csrf});
+        return profileFailure ?? _json(_profile);
+      case '/weapi/v3/song/detail':
+        final payload = _payload(request);
+        expect(payload['csrf_token'], csrf);
+        expect(jsonDecode(payload['c'] as String), [
+          {'id': 84},
+        ]);
+        return _json({
+          'code': 200,
+          'songs': [_song(84, durationMs: durationMs)],
+          'privileges': [
+            {'id': 84, 'pl': 128000, 'st': 0, ...privilegeChanges},
+          ],
+        });
+      case _playerPath:
+        expect(_payload(request), {
+          'ids': '[84]',
+          'level': requestedLevel,
+          'encodeType': requestedEncoding,
+          'csrf_token': csrf,
+        });
+        return playerFailure ??
+            _json({
+              'code': 200,
+              'data': [stream],
+            });
+      case _outerPath when outerMedia != null:
+        expect(request.uri.queryParameters, {'id': '84.mp3'});
+        expect(request.method, 'GET');
+        expect(request.headers['Referer'], 'https://music.163.com/');
+        expect(request.body, isNull);
+        return outerMedia(request, op);
+      default:
+        fail('unexpected endpoint ${request.uri.path}');
+    }
+  },
+  _FixedEntropy(),
+  system: system,
+);
 
 QrResponse _redirect(List<String> locations, {int status = 302}) =>
     QrResponse(status, const [], headers: {'location': locations});

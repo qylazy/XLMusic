@@ -18,7 +18,7 @@ void main() {
           Platform.environment['XL_TEST_BUNDLE_DIR']!,
         ),
       );
-      final feed = GitHubReleaseFeed(current: '0.5.0+18');
+      final feed = GitHubReleaseFeed(current: '0.5.1+19');
       final release = (await feed.latest(null))!;
       expect('${release.version}+${release.build}', Updates.version);
       final args = await feed.installer(release, null);

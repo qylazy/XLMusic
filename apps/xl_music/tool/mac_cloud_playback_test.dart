@@ -1,4 +1,5 @@
-// Run from apps/xl_music with a cached Flutter SDK and ffmpeg on PATH:
+// Windows runs through windows-release.ps1. On macOS run from apps/xl_music
+// with a cached Flutter SDK and ffmpeg on PATH:
 // XL_TEST_BUNDLE_DIR=/path/to/XLMusic.app/Contents/MacOS \
 //   FLUTTER_SUPPRESS_ANALYTICS=true /usr/bin/sandbox-exec \
 //   -p '(version 1) (allow default) (deny network*) (allow network-bind network-inbound (local ip "localhost:*")) (allow network-outbound (remote ip "localhost:*"))' \
@@ -25,20 +26,38 @@ const _itemCount = 127;
 const _firstIndex = 100;
 const _secondIndex = _itemCount - 1;
 const _grant = 'xlSyntheticCloudGrant';
+final _historyKey = 'u:${'a' * 64}';
 const _accountsChannel = MethodChannel('com.xinglanzhenke.xlmusic/accounts');
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final bundlePath = Platform.environment['XL_TEST_BUNDLE_DIR'] ?? '';
-  test(
-    'bundled mpv plays QQ website favorites past row 100 and cleans up on logout',
-    () async {
-      final root = await Directory.systemTemp.createTemp('xl-qq-acceptance-');
+  if ((Platform.isMacOS || Platform.isWindows) && bundlePath.isNotEmpty) {
+    setUpAll(() async {
+      final root = await Directory.systemTemp.createTemp('xl-mpv-acceptance-');
       addTearDown(() => root.delete(recursive: true));
       final bundle = Directory(
         await Directory(bundlePath).resolveSymbolicLinks(),
       );
       MediaKit.ensureInitialized(libmpv: await _bundledMpv(bundle, root));
+    });
+  }
+  for (final identified in [false, true]) {
+    _testQueue(binding, bundlePath, identified: identified);
+  }
+}
+
+void _testQueue(
+  TestWidgetsFlutterBinding binding,
+  String bundlePath, {
+  required bool identified,
+}) {
+  test(
+    'bundled mpv plays QQ website favorites past row 100 and cleans up on logout '
+    '(stable account: $identified)',
+    () async {
+      final root = await Directory.systemTemp.createTemp('xl-qq-acceptance-');
+      addTearDown(() => root.delete(recursive: true));
       final deck = await NativeDeck.create(root: root, systemSession: false);
       addTearDown(() async {
         deck.dispose();
@@ -47,7 +66,7 @@ void main() {
       final native = deck.player.platform as NativePlayer;
       await _configureSilence(native);
 
-      final fixture = _QqFixture();
+      final fixture = _QqFixture(identified: identified);
       final messenger = binding.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(_accountsChannel, fixture.call);
       addTearDown(() {
@@ -150,9 +169,44 @@ void main() {
           _audioUri(_secondIndex),
         ]);
         await deck.savePlaybackState();
-        for (final name in ['playback.json', 'playback-cursor.json']) {
-          expect(await File(p.join(root.path, name)).exists(), isFalse);
+        // V2 restores queue positions, never grants, player handles or files.
+        final snapshot = File(p.join(root.path, 'playback.json'));
+        final cursor = File(p.join(root.path, 'playback-cursor.json'));
+        final json = await snapshot.readAsString();
+        final saved = jsonDecode(json) as Map;
+        expect(saved['version'], 2);
+        expect(saved['index'], _secondIndex);
+        final owner = playback.historyAccount(_qq);
+        expect(owner, identified ? matches(r'^[a-f0-9]{64}$') : isNull);
+        final rows = saved['tracks'] as List;
+        expect(rows, hasLength(_itemCount));
+        for (final (i, row) in rows.indexed) {
+          expect(row, {
+            'cloud': !identified
+                ? null
+                : {
+                    'platform': 'qq',
+                    'web': true,
+                    'account': owner,
+                    'id': _songUrl(i),
+                    'title': page.items[i].name,
+                    'artist': page.items[i].subtitle,
+                    'durationMs': greaterThanOrEqualTo(0),
+                    'cover': null,
+                  },
+          }, reason: 'Row ${i + 1}');
         }
+        for (final private in [
+          _grant,
+          _historyKey,
+          _audioUri(_firstIndex).host,
+          'cloud-track:',
+          firstFile.path,
+          secondFile.path,
+        ]) {
+          expect(json, isNot(contains(private)));
+        }
+        expect(await cursor.exists(), isFalse);
 
         await accounts.logout(_qq.platform);
         expect(fixture.signedIn, isFalse);
@@ -170,6 +224,9 @@ void main() {
                 !await secondFile.exists();
           },
         );
+        await deck.savePlaybackState();
+        expect(jsonDecode(await snapshot.readAsString())['tracks'], isEmpty);
+        expect(await cursor.exists(), isFalse);
         expect(fixture.streamIndices, [_firstIndex, _secondIndex]);
         expect(http.requests, [
           _audioUri(_firstIndex),
@@ -185,16 +242,21 @@ void main() {
         });
       }, createHttpClient: (_) => http.client());
     },
-    skip: !Platform.isMacOS
-        ? 'macOS only'
+    skip: !(Platform.isMacOS || Platform.isWindows)
+        ? 'macOS and Windows only'
         : bundlePath.isEmpty
-        ? 'Set XL_TEST_BUNDLE_DIR to the app’s Contents/MacOS directory'
+        ? 'Set XL_TEST_BUNDLE_DIR to the directory containing the executable'
         : false,
     timeout: const Timeout(Duration(minutes: 2)),
   );
 }
 
 Future<String> _bundledMpv(Directory bundle, Directory root) async {
+  if (Platform.isWindows) {
+    final dll = File(p.join(bundle.path, 'libmpv-2.dll'));
+    expect(dll.existsSync(), isTrue);
+    return dll.path;
+  }
   expect(p.basename(bundle.path), 'MacOS');
   expect(p.basename(bundle.parent.path), 'Contents');
   final frameworks = p.join(bundle.parent.path, 'Frameworks');
@@ -299,6 +361,8 @@ Uri _audioUri(int index) => Uri.https(
 );
 
 final class _QqFixture {
+  _QqFixture({required this.identified});
+  final bool identified;
   final calls = <String>[];
   final pageOffsets = <int>[];
   final streamIndices = <int>[];
@@ -316,6 +380,7 @@ final class _QqFixture {
         return {
           'state': 'signedIn',
           'name': 'Synthetic QQ Music',
+          if (identified) 'historyAccountKey': _historyKey,
           'message': '',
           'playlists': [],
           'tracks': [],

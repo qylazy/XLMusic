@@ -18,6 +18,8 @@ final class DesktopAppearance {
     this.desktop = false,
     this.island = false,
     this.attachToNotch = false,
+    this.islandTop = 5,
+    this.hideIslandLandscape = false,
     this.locked = false,
     this.info = true,
     this.size = 28,
@@ -26,6 +28,8 @@ final class DesktopAppearance {
     this.alignment = 'left',
   });
   final bool desktop, island, attachToNotch, locked, info;
+  final bool hideIslandLandscape;
+  final int islandTop;
   final int size, color, opacity;
   final String alignment;
 
@@ -33,6 +37,9 @@ final class DesktopAppearance {
     'desktop': desktop,
     'island': island,
     'attachToNotch': attachToNotch,
+    // Keep the original desktop protocol unchanged with default settings.
+    if (islandTop != 5) 'islandTop': islandTop,
+    if (hideIslandLandscape) 'hideIslandLandscape': true,
     'locked': locked,
     'info': info,
     'size': size,
@@ -50,6 +57,8 @@ final class DesktopAppearance {
       desktop: data['desktop'] == true,
       island: data['island'] == true,
       attachToNotch: data['attachToNotch'] == true,
+      islandTop: number('islandTop', 5, 0, 96),
+      hideIslandLandscape: data['hideIslandLandscape'] == true,
       locked: data['locked'] == true,
       info: data['info'] != false,
       size: number('size', 28, 14, 64),
@@ -70,11 +79,17 @@ final class DesktopLyricsController extends ChangeNotifier {
     Deck deck,
     LyricsController lyrics, {
     @visibleForTesting String? helperPath,
+    @visibleForTesting DesktopLyricsTransport Function()? nativeTransport,
   }) : _settings = root == null
            ? null
            : File(p.join(root.path, 'desktop-lyrics-v1.json')),
        _deck = deck,
        _lyrics = lyrics,
+       _nativeTransport =
+           nativeTransport ??
+           (Platform.isWindows || Platform.isAndroid
+               ? ChannelLyricsTransport.new
+               : null),
        _helperPath =
            helperPath ??
            p.join(p.dirname(Platform.resolvedExecutable), 'xl-lyrics-desktop') {
@@ -85,6 +100,7 @@ final class DesktopLyricsController extends ChangeNotifier {
   final File? _settings;
   final Deck _deck;
   final LyricsController _lyrics;
+  final DesktopLyricsTransport Function()? _nativeTransport;
   final String _helperPath;
   final _clock = Stopwatch()..start();
 
@@ -95,6 +111,8 @@ final class DesktopLyricsController extends ChangeNotifier {
     bool? desktop,
     bool? island,
     bool? attachToNotch,
+    int? islandTop,
+    bool? hideIslandLandscape,
     bool? locked,
     bool? info,
     int? size,
@@ -107,6 +125,8 @@ final class DesktopLyricsController extends ChangeNotifier {
       desktop: desktop ?? old.desktop,
       island: island ?? old.island,
       attachToNotch: attachToNotch ?? old.attachToNotch,
+      islandTop: (islandTop ?? old.islandTop).clamp(0, 96),
+      hideIslandLandscape: hideIslandLandscape ?? old.hideIslandLandscape,
       locked: locked ?? old.locked,
       info: info ?? old.info,
       size: (size ?? old.size).clamp(14, 64),
@@ -284,31 +304,43 @@ final class DesktopLyricsController extends ChangeNotifier {
     try {
       await _closing;
       if (!_live(generation)) return;
-      if (!Platform.isMacOS || !await File(_helperPath).exists()) {
+      final native = _nativeTransport;
+      if (native == null &&
+          (!Platform.isMacOS || !await File(_helperPath).exists())) {
         if (_live(generation)) {
           _reconnect('此版本未提供 macOS 歌词桌面配套进程');
         }
         return;
       }
       if (!_live(generation)) return;
-      final pipe = DesktopLyricsPipe(
-        await Process.start(_helperPath, const [
-          '--stdio-v1',
-        ], includeParentEnvironment: false),
-      );
+      final DesktopLyricsTransport pipe = native != null
+          ? native()
+          : DesktopLyricsPipe(
+              await Process.start(_helperPath, const [
+                '--stdio-v1',
+              ], includeParentEnvironment: false),
+            );
       if (!_live(generation)) {
         await pipe.close();
         return;
       }
       final session = _session = _Session(pipe, _clock.elapsedMilliseconds);
-      unawaited(pipe.process.exitCode.then((_) => _failed(session)));
+      if (pipe is DesktopLyricsPipe) {
+        unawaited(pipe.process.exitCode.then((_) => _failed(session)));
+      }
       await pipe.send(const {'type': 'hello'});
       if (!_live(generation) || _session != session) return;
       session.ready = true;
       pipe.onControl = (action, position) =>
           unawaited(_control(session, action, position));
+      // The in-process Android overlay interpolates its own playback clock.
+      // Follow actual position changes rather than waking up 8 times a second
+      // on an idle phone. Keep one health check for artwork and permissions.
+      if (Platform.isAndroid) _deck.position.addListener(_onMobilePosition);
       _heartbeat = Timer.periodic(
-        const Duration(milliseconds: 125),
+        Platform.isAndroid
+            ? const Duration(seconds: 1)
+            : const Duration(milliseconds: 125),
         (_) => _schedulePublish(),
       );
       _schedulePublish();
@@ -361,6 +393,15 @@ final class DesktopLyricsController extends ChangeNotifier {
   bool _live(int generation) =>
       !_disposed && _installed && _enabled && generation == _generation;
 
+  void _onMobilePosition() {
+    final session = _session;
+    if (session == null ||
+        (_deck.playing && _clock.elapsedMilliseconds - session.sentAt < 125)) {
+      return;
+    }
+    _schedulePublish();
+  }
+
   void _schedulePublish() {
     final session = _session;
     if (!_shouldRun ||
@@ -382,6 +423,7 @@ final class DesktopLyricsController extends ChangeNotifier {
     final track = _deck.current;
     final lines = _lyrics.lines;
     final display = _lyrics.display;
+    final readingRevision = _lyrics.readingRevision;
     final offset = _lyrics.offsetMs;
     final duration =
         (_deck.duration.inMilliseconds > 0
@@ -398,11 +440,12 @@ final class DesktopLyricsController extends ChangeNotifier {
     final style = _appearance;
     // Read only already decoded-by-XL artwork sources. Never send a URL or path.
     final artwork = style?.island == true && track != null
-        ? switch (track) {
-            TransientTrack(:final coverPlatform?, :final coverUrl?) =>
-              CloudPlaylistArt.cachedArtwork(coverPlatform, coverUrl),
-            _ => TrackArt.peekCached(track.path),
-          }
+        ? (_deck is NativeDeck ? _deck.mediaSession?.thumbnail : null) ??
+              switch (track) {
+                TransientTrack(:final coverPlatform?, :final coverUrl?) =>
+                  CloudPlaylistArt.cachedArtwork(coverPlatform, coverUrl),
+                _ => TrackArt.peekCached(track.path),
+              }
         : null;
     final changed =
         !identical(artwork, session.artwork) ||
@@ -413,6 +456,7 @@ final class DesktopLyricsController extends ChangeNotifier {
             (!identical(lines, session.lines) ||
                 duration != session.duration ||
                 display != session.display ||
+                readingRevision != session.readingRevision ||
                 offset != session.offset));
 
     Map<String, Object?> fields;
@@ -439,7 +483,11 @@ final class DesktopLyricsController extends ChangeNotifier {
         'appearance': (style ?? const DesktopAppearance(desktop: true))
             .toJson(),
       };
-      if (artwork != null && artwork.length <= 512 * 1024) {
+      if (session.pipe is ChannelLyricsTransport &&
+          artwork != null &&
+          artwork.length <= 512 * 1024) {
+        fields['cover'] = artwork;
+      } else if (artwork != null && artwork.length <= 512 * 1024) {
         final encoded = base64Encode(artwork);
         if (utf8.encode(jsonEncode(fields)).length + encoded.length + 128 <
             desktopLyricsFrameLimit) {
@@ -449,7 +497,8 @@ final class DesktopLyricsController extends ChangeNotifier {
       limited = snapshot.limited;
     } else if (track != null &&
         (playing != session.playing ||
-            (position != session.position && elapsed >= 125) ||
+            (position != session.position &&
+                (elapsed >= 125 || (Platform.isAndroid && !playing))) ||
             elapsed >= 1000)) {
       fields = {'type': 'clock', 'positionMs': position, 'playing': playing};
     } else if (track == null && (changed || elapsed >= 1000)) {
@@ -470,6 +519,7 @@ final class DesktopLyricsController extends ChangeNotifier {
         ..track = track
         ..lines = lines
         ..display = display
+        ..readingRevision = readingRevision
         ..duration = duration
         ..offset = offset
         ..position = position
@@ -515,6 +565,7 @@ final class DesktopLyricsController extends ChangeNotifier {
     _retry = null;
     _heartbeat?.cancel();
     _heartbeat = null;
+    if (Platform.isAndroid) _deck.position.removeListener(_onMobilePosition);
     _scheduled?.cancel();
     _scheduled = null;
     final session = _session;
@@ -538,7 +589,7 @@ final class DesktopLyricsController extends ChangeNotifier {
 final class _Session {
   DesktopAppearance? style;
   _Session(this.pipe, this.firstFrameAt);
-  final DesktopLyricsPipe pipe;
+  final DesktopLyricsTransport pipe;
   final int firstFrameAt;
   bool ready = false;
   bool sending = false;
@@ -547,6 +598,7 @@ final class _Session {
   LibraryTrack? track;
   List<LyricLine>? lines;
   LyricsDisplay? display;
+  int? readingRevision;
   int duration = 0;
   int position = 0;
   int offset = 0;

@@ -23,6 +23,99 @@ String _credential({String owner = _owner, int? expiresAt}) => jsonEncode({
 
 void main() {
   test(
+    'playlist search keeps playable IDs and cleans highlighted QQ titles',
+    () async {
+      _Step step(int page, Map<String, Object> row, {int? reported}) =>
+          (request) => _rpc(
+            request,
+            'music.search.SearchCgiService',
+            'DoSearchForQQMusicDesktop',
+            {
+              'query': '晚风',
+              'search_type': 3,
+              'remoteplace': 'sizer.newclient.playlist',
+              'page_num': page,
+              'num_per_page': 1,
+              'grp': 1,
+            },
+            {
+              'meta': {'curpage': reported ?? page, 'sum': 2},
+              'body': {
+                if (page == 2)
+                  'item_songlist': [row]
+                else
+                  'songlist': {
+                    'list': [row],
+                  },
+              },
+            },
+            signedIn: true,
+          );
+      final fixture = _Fixture([
+        step(1, {
+          'dissid': 1001,
+          'dissname': '<em>晚风</em> &amp; 归途',
+          'creator': {'name': '<em>小蓝</em>'},
+          'imgurl': 'https://y.gtimg.cn/test.jpg',
+        }),
+        (request) => _diss(
+          request,
+          tid: 1001,
+          signedIn: true,
+          data: {
+            'total_song_num': 1,
+            'hasmore': 0,
+            'songlist': [
+              {
+                'mid': 'TrackOne',
+                'title': '第一首',
+                'singer': [
+                  {'name': '听众'},
+                ],
+              },
+            ],
+          },
+        ),
+        step(2, {'dissid': '1002', 'dissname': '晚风 2', 'nickname': '青禾'}),
+        step(1, {'dissid': 'bad/path', 'dissname': '无效'}),
+        step(1, {'dissid': 1002, 'dissname': '重复分页'}, reported: 2),
+      ]);
+      Future<AccountPage> page(int offset) => fixture.provider.searchPlaylists(
+        _credential(),
+        '晚风',
+        offset,
+        1,
+        AccountOperation(),
+      );
+      final first = await page(0);
+      expect(first.nextOffset, 1);
+      final item = first.items.single;
+      expect(item.id, '1001');
+      expect(item.name, '晚风 & 归途');
+      expect(item.subtitle, '小蓝');
+      expect(item.sourceUrl?.path, '/n/ryqq_v2/playlist/1001');
+      final songs = await fixture.provider.page(
+        _credential(),
+        item.id,
+        0,
+        1,
+        AccountOperation(),
+      );
+      expect(songs.items.single.id, 'TrackOne');
+      final last = await page(first.nextOffset!);
+      expect(last.items.single.subtitle, '青禾');
+      expect(last.nextOffset, isNull);
+      for (var i = 0; i < 2; i++) {
+        await expectLater(
+          page(0),
+          throwsA(_error(AccountErrorCode.invalidResponse)),
+        );
+      }
+      fixture.done();
+    },
+  );
+
+  test(
     'likes request the signed-in reserved directory and page by count',
     () async {
       final fixture = _Fixture([
@@ -500,6 +593,7 @@ QrResponse _featured(QrRequest request, List<Object> rows, {int code = 0}) =>
 QrResponse _diss(
   QrRequest request, {
   int dir = 0,
+  bool signedIn = false,
   int tid = 0,
   int size = 1,
   int offset = 0,
@@ -521,8 +615,8 @@ QrResponse _diss(
     'enc_host_uin': dir > 0 ? owner : '',
   },
   data,
-  signedIn: dir > 0,
-  withAuthToken: dir == 201,
+  signedIn: signedIn || dir > 0,
+  withAuthToken: signedIn || dir == 201,
   code: code,
 );
 

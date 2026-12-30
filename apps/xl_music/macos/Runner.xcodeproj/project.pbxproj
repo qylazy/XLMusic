@@ -43,6 +43,7 @@
 		2285BF6341024645A0748051 /* QqConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2285BF6341024645A0748052 /* QqConsent.swift */; };
 		C5930367504D4EF495680105 /* AccountPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5930367504D4EF495680205 /* AccountPolicy.swift */; };
 		C5930367504D4EF495680106 /* CoverReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5930367504D4EF495680206 /* CoverReader.swift */; };
+		D34A550C0E7846FBA2610106 /* LocalAudioAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = D34A550C0E7846FBA2610206 /* LocalAudioAnalysis.swift */; };
 		C5930367504D4EF495680107 /* PlaybackEvents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5930367504D4EF495680207 /* PlaybackEvents.swift */; };
 		C5930367504D4EF495680108 /* AccountSiteReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5930367504D4EF495680208 /* AccountSiteReader.swift */; };
 		C5930367504D4EF495680109 /* NeteaseVerification.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5930367504D4EF495680209 /* NeteaseVerification.swift */; };
@@ -118,6 +119,7 @@
 		C5930367504D4EF495680208 /* AccountSiteReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSiteReader.swift; sourceTree = "<group>"; };
 		C5930367504D4EF495680209 /* NeteaseVerification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NeteaseVerification.swift; sourceTree = "<group>"; };
 		C5930367504D4EF495680206 /* CoverReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverReader.swift; sourceTree = "<group>"; };
+		D34A550C0E7846FBA2610206 /* LocalAudioAnalysis.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalAudioAnalysis.swift; sourceTree = "<group>"; };
 		C5930367504D4EF495680207 /* PlaybackEvents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEvents.swift; sourceTree = "<group>"; };
 		D542CCEC5C4C4A5E0B9AE54B /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
 		E0038385FBB86F3F55BB0D4B /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -227,6 +229,7 @@
 				C5930367504D4EF495680208 /* AccountSiteReader.swift */,
 				C5930367504D4EF495680209 /* NeteaseVerification.swift */,
 				C5930367504D4EF495680206 /* CoverReader.swift */,
+				D34A550C0E7846FBA2610206 /* LocalAudioAnalysis.swift */,
 				C5930367504D4EF495680207 /* PlaybackEvents.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -541,6 +544,7 @@
 				C5930367504D4EF495680108 /* AccountSiteReader.swift in Sources */,
 				C5930367504D4EF495680109 /* NeteaseVerification.swift in Sources */,
 				C5930367504D4EF495680106 /* CoverReader.swift in Sources */,
+				D34A550C0E7846FBA2610106 /* LocalAudioAnalysis.swift in Sources */,
 				C5930367504D4EF495680107 /* PlaybackEvents.swift in Sources */,
 				BA6C51F030EE306A0042A412 /* DesktopControls.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
