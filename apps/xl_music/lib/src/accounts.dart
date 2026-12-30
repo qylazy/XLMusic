@@ -2881,7 +2881,6 @@ final class AccountController extends ChangeNotifier {
             'load_failed',
             'navigation_blocked',
             'timeout',
-            'verification_unavailable',
           }.contains(error.code)) {
         throw AccountException(AccountErrorCode.webRuntime, switch (error
             .code) {
