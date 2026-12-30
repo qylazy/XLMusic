@@ -14,7 +14,7 @@ final class ManifestHttpException extends HttpException {
 abstract final class Updates {
   static const version = String.fromEnvironment(
     'XL_ANDROID_VERSION',
-    defaultValue: '0.6.0+20',
+    defaultValue: '0.6.1+26',
   );
   static const private = bool.fromEnvironment('XL_GITHUB_PRIVATE');
   static String get target => Abi.current().toString().replaceFirst('_', '-');

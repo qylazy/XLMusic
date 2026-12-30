@@ -8,7 +8,7 @@
 
 一款免费开源、无广告、本地优先的跨平台音乐播放器。用一个曲库整理本地音乐和多个平台的歌单，跟着同步歌词听歌，也可以让 XL Sense 根据你的听歌习惯选歌。
 
-[下载安装](#下载安装) · [插件开发规范](#插件开发规范) · [源码构建](#源码构建) · [更新记录](docs/releases/0.6.0.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
+[下载安装](#下载安装) · [插件开发规范](#插件开发规范) · [源码构建](#源码构建) · [更新记录](docs/releases/0.6.1.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
 
 **官方版永久免费，无广告，无会员。** 导入自己的音乐即可离线播放，无需注册。XLMusic 不提供未经授权的音乐资源。音乐平台和 AI 服务由你自行连接，相关权限、订阅和费用由对应服务决定。
 
@@ -30,7 +30,7 @@ macOS、Windows、Linux、iOS 和 Android 共用 Flutter 与 Rust 曲库核心�
 
 **macOS**
 
-1. 打开[最新正式版](https://github.com/qylazy/XLMusic/releases/latest)，下载 `XLMusic-…-macos-universal.zip`。更新清单由应用读取，无需手动下载。
+1. 打开 [macOS 0.6.0](https://github.com/qylazy/XLMusic/releases/tag/v0.6.0)，下载 `XLMusic-…-macos-universal.zip`。更新清单由应用读取，无需手动下载。
 2. 解压后将 XLMusic 拖入「应用程序」，打开「本地音乐」，选择音乐文件或添加文件夹。
 3. 在「设置 → 外观 → 界面语言」选择跟随系统、简体中文或 English。可在设置页的「关于与更新」查看版本、检查更新或关闭自动检查。
 

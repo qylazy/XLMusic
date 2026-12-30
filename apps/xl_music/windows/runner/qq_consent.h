@@ -43,6 +43,8 @@ struct QqConsent {
       return url == L"about:blank" || url == L"about:srcdoc" ||
              url.rfind(L"https://xui.ptlogin2.qq.com/cgi-bin/xlogin?", 0) == 0 ||
              url.rfind(L"https://ssl.ptlogin2.graph.qq.com/check_sig?", 0) == 0 ||
+             // check_sig can redirect to the exact s_url without a query.
+             url == L"https://graph.qq.com/oauth2.0/login_jump" ||
              url.rfind(L"https://graph.qq.com/oauth2.0/login_jump?", 0) == 0;
     return url == L"https://graph.qq.com/oauth2.0/authorize" || Entry(url);
   }

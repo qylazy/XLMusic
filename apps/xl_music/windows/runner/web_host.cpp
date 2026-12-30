@@ -829,6 +829,10 @@ void WebHost::Invoke(const Call& call, Reply reply) {
 bool WebHost::CheckPolicy() {
   QqConsent request;
   request.state = std::wstring(32, L'a');
+  const std::wstring jump = L"https://graph.qq.com/oauth2.0/login_jump";
+  if (!request.Allow(jump, true) || !request.Allow(jump + L"?trace=1", true) ||
+      request.Allow(jump, false) || request.Allow(jump + L"/other", true) ||
+      request.Allow(L"https://graph.qq.com.example.com/oauth2.0/login_jump", true)) return false;
   const std::wstring url =
       L"https://graph.qq.com/oauth2.0/authorize?client_id=100497308&response_type=code"
       L"&scope=get_user_info&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3F"
