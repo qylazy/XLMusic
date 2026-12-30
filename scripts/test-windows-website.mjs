@@ -39,6 +39,7 @@ async function fixture(section, {account = key, route = profile, change, reply =
   const sent = [], requests = [];
   const context = {
     location: {origin, href: route},
+    navigator: {language: 'en'},
     window: {chrome: {webview: {postMessage: message => sent.push(message)}}},
     visibleProfile: {library: true, name: 'Fixture', qqAvatar: 'sample', extra: 'DO NOT COPY'},
     request: async (...args) => {
@@ -127,9 +128,12 @@ test('the one-way sign-in adapter ignores early and synthetic input, and stops o
   const listeners = new Map();
   const adapter = runInNewContext(load('windows/runner/netease_verification.js') + '\nhandler', {
     document: {
+      createElement: () => ({setAttribute() {}, style: {}, remove() { messages.push('ready-ui'); }}),
+      body: {appendChild(node) { assert.match(node.textContent, /NetEase/); }},
       currentScript: {nonce: 'local'},
       addEventListener: (name, fn) => listeners.set(name, fn),
     },
+    navigator: {language: 'en'},
     window: {chrome: {webview: {postMessage: message => messages.push(message)}}},
   });
   adapter.postMessage({event: 'verified'});
@@ -139,5 +143,5 @@ test('the one-way sign-in adapter ignores early and synthetic input, and stops o
   adapter.postMessage({event: 'verified'});
   adapter.postMessage({event: 'unavailable'});
   adapter.postMessage({event: 'ready'});
-  assert.deepEqual(messages, ['local|ready', 'local|unavailable']);
+  assert.deepEqual(messages, ['ready-ui', 'local|ready', 'local|unavailable']);
 });

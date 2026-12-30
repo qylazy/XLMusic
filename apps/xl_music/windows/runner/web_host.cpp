@@ -8,6 +8,8 @@
 #endif
 #include <WebView2.h>
 #include <algorithm>
+#include <shlwapi.h>
+#include "qq_consent.h"
 #include <set>
 #include "resource.h"
 
@@ -18,6 +20,7 @@ using Microsoft::WRL::ComPtr;
 constexpr wchar_t kClass[] = L"XLMusic.AccountWindow";
 constexpr UINT_PTR kLimit = 1;
 constexpr UINT_PTR kQqDeadline = 2;
+constexpr UINT kPageFailed = WM_APP + 82;
 constexpr UINT kVerified = WM_APP + 81;
 
 struct Site {
@@ -197,6 +200,8 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
   QqWebRequest qq;
   const bool verifying;
   NeteaseVerification challenge;
+  QqConsent consent;
+  bool IsConsent() const { return verifying && id == "qq"; }
   ULONGLONG deadline = 0;
 
   Page(Channel& channel, const std::string& name, const std::wstring& root,
@@ -235,7 +240,11 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
       else
         reply->Error("web_closed", "官网窗口已关闭");
     }
-    if (verifying) challenge = {};
+    if (verifying) {
+      challenge = {};
+      consent = {};
+      target.clear();
+    }
     if (notify && old && !verifying) Event("webClosed");
   }
 
@@ -252,8 +261,23 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     }
     if (self) {
       switch (msg) {
+        case kPageFailed:
+          if (self->verifying && self->pending && self->generation == w)
+            self->Fail(l ? "navigation_blocked" : "load_failed", "验证页面未能加载");
+          return 0;
         case kVerified:
           if (self->verifying && self->pending && self->generation == w) {
+            if (self->IsConsent()) {
+              if (GetTickCount64() >= self->deadline)
+                self->Fail("timeout", "QQ 互联授权超时");
+              else {
+                auto callback = Utf8(self->consent.result.c_str());
+                auto reply = std::move(self->pending);
+                self->Close(false);
+                reply->Success(Value(callback));
+              }
+              return 0;
+            }
             auto value = Utf8(self->challenge.answer().c_str());
             if (value.empty() || value.size() > 4096 || GetTickCount64() >= self->deadline) {
               self->Fail("verification_unavailable",
@@ -294,6 +318,7 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
   }
 
   std::wstring Title() const {
+    if (IsConsent()) return chinese ? L"XLMusic · QQ 互联授权" : L"XLMusic · QQ Connect";
     if (verifying)
       return chinese ? L"XLMusic · 网易云音乐安全验证"
                      : L"XLMusic · NetEase Cloud Music verification";
@@ -311,8 +336,8 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     const auto title = Title();
     const auto dpi = GetDpiForSystem();
     window = CreateWindowExW(0, kClass, title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
-                             CW_USEDEFAULT, MulDiv(verifying ? 434 : 1050, dpi, 96),
-                             MulDiv(verifying ? 470 : 740, dpi, 96), nullptr, nullptr,
+                             CW_USEDEFAULT, MulDiv(verifying && !IsConsent() ? 434 : 1050, dpi, 96),
+                             MulDiv(verifying && !IsConsent() ? 470 : 740, dpi, 96), nullptr, nullptr,
                              wc.hInstance, this);
     return window != nullptr;
   }
@@ -338,8 +363,11 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
 
   void Go() {
     if (verifying) {
-      if (FAILED(view->NavigateToString(challenge.html().c_str())))
-        return Fail("verification_unavailable", "无法打开网易云音乐安全验证");
+      if (IsConsent() && !consent.Seed(view.Get()))
+        return Fail("load_failed", "无法初始化 QQ 互联授权");
+      if (FAILED(controller->put_IsVisible(TRUE)) ||
+          FAILED(view->Navigate(IsConsent() ? target.c_str() : NeteaseVerification::kPage)))
+        return Fail("load_failed", "无法打开验证页面");
       ShowWindow(window, SW_SHOW);
       SetForegroundWindow(window);
       return;
@@ -374,7 +402,42 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     Finish();
   }
 
+  // Serve only the bundled document. A stable origin keeps navigation and
+  // WebMessageReceived checks independent of NavigateToString URI handling.
+  bool ServeChallenge() {
+    ComPtr<ICoreWebView2_2> api;
+    ComPtr<ICoreWebView2Environment> env;
+    EventRegistrationToken event{};
+    if (FAILED(view.As(&api)) || FAILED(api->get_Environment(&env)) || !env ||
+        FAILED(view->AddWebResourceRequestedFilter(
+            NeteaseVerification::kPage, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT)))
+      return false;
+    return SUCCEEDED(view->add_WebResourceRequested(
+        Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+            [weak = weak_from_this(), token = generation, env](
+                ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+              auto self = weak.lock();
+              if (!self || self->generation != token || !self->pending) return E_ABORT;
+              const auto bytes = Utf8(self->challenge.html().c_str());
+              ComPtr<IStream> stream;
+              stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(bytes.data()),
+                                             static_cast<UINT>(bytes.size())));
+              ComPtr<ICoreWebView2WebResourceResponse> response;
+              if (!stream || bytes.empty() ||
+                  FAILED(env->CreateWebResourceResponse(
+                      stream.Get(), 200, L"OK",
+                      L"Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store",
+                      &response)) || !response || FAILED(args->put_Response(response.Get()))) {
+                PostMessageW(self->window, kPageFailed, token, 0);
+                return E_FAIL;
+              }
+              return S_OK;
+            }).Get(), &event));
+  }
+
   bool Configure() {
+    if (verifying && !IsConsent() && !ServeChallenge()) return false;
+    const bool messages = !IsConsent() && (id == "qq" || verifying);
     ComPtr<ICoreWebView2Settings> settings;
     ComPtr<ICoreWebView2Settings4> privacy;
     ComPtr<ICoreWebView2_4> downloads;
@@ -382,7 +445,7 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
         FAILED(view.As(&downloads)) || FAILED(settings->put_AreDevToolsEnabled(FALSE)) ||
         FAILED(settings->put_AreHostObjectsAllowed(FALSE)) ||
         FAILED(settings->put_AreDefaultContextMenusEnabled(FALSE)) ||
-        FAILED(settings->put_IsWebMessageEnabled(id == "qq" || verifying)) ||
+        FAILED(settings->put_IsWebMessageEnabled(messages)) ||
         (verifying && FAILED(settings->put_AreDefaultScriptDialogsEnabled(FALSE))) ||
         FAILED(privacy->put_IsGeneralAutofillEnabled(FALSE)) ||
         FAILED(privacy->put_IsPasswordAutosaveEnabled(FALSE)))
@@ -392,7 +455,7 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     EventRegistrationToken event{};
     // Only bounded replies to a pending native action are accepted. Match
     // the exact top-level URL, active window and one-use ticket.
-    if ((id == "qq" || verifying) &&
+    if (messages &&
         FAILED(view->add_WebMessageReceived(
             Callback<ICoreWebView2WebMessageReceivedEventHandler>(
                 [weak, token](
@@ -441,9 +504,22 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
             PWSTR uri = nullptr;
             args->get_Uri(&uri);
             const auto url = Take(uri);
-            if (self && self->generation == token && self->verifying)
-              return self->challenge.AllowNavigation(url, frame) ? S_OK
-                                                                 : args->put_Cancel(TRUE);
+            if (self && self->generation == token && self->verifying) {
+              if (self->IsConsent() ? self->consent.Allow(url, frame)
+                                    : self->challenge.AllowNavigation(url, frame)) return S_OK;
+              args->put_Cancel(TRUE);
+              if (!frame && self->consent.result.empty()) {
+                if (self->IsConsent() && url.size() <= 8192 &&
+                    url.rfind(L"https://y.qq.com/portal/wx_redirect.html?", 0) == 0) {
+                  // Never load the callback. Dart checks state and code before exchange.
+                  self->consent.result = url;
+                  PostMessageW(self->window, kVerified, token, 0);
+                } else {
+                  PostMessageW(self->window, kPageFailed, token, 1);
+                }
+              }
+              return S_OK;
+            }
             if (!self || self->generation != token || !Allowed(self->site, url, frame)) {
               return args->put_Cancel(TRUE);
             }
@@ -467,9 +543,14 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     if (FAILED(view->add_NavigationCompleted(
             Callback<ICoreWebView2NavigationCompletedEventHandler>(
                 [weak, token](ICoreWebView2*,
-                              ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
-                  if (auto self = weak.lock(); self && token == self->generation)
+                              ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
+                  if (auto self = weak.lock(); self && token == self->generation) {
                     self->loading = false;
+                    BOOL ok = FALSE;
+                    if (self->verifying && self->consent.result.empty() &&
+                        (FAILED(args->get_IsSuccess(&ok)) || !ok))
+                      PostMessageW(self->window, kPageFailed, token, 0);
+                  }
                   return S_OK;
                 })
                 .Get(),
@@ -551,7 +632,10 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
 
   void Open(const std::string& action, bool erase, Reply reply) {
     if (pending) return reply->Error("busy", "正在处理官网窗口");
-    if (verifying) {
+    if (IsConsent()) {
+      target = Wide(action);
+      deadline = GetTickCount64() + 90000;
+    } else if (verifying) {
       if (!challenge.Prepare(action, Reader(203)))
         return reply->Error("verification_unavailable", "无效的验证请求");
       deadline = GetTickCount64() + 120000;
@@ -577,7 +661,7 @@ struct WebHost::Page : std::enable_shared_from_this<Page> {
     if (!window && !MakeWindow()) return reply->Error("web_open_failed", "无法创建官网窗口");
     pending = std::move(reply);
     clearing = erase;
-    if (!SetTimer(window, kLimit, verifying ? 30000 : (erase ? 12000 : 10000), nullptr))
+    if (!SetTimer(window, kLimit, IsConsent() ? 90000 : verifying ? 30000 : (erase ? 12000 : 10000), nullptr))
       return Fail("timeout", "无法启动官网窗口");
     if (view) return Go();
     const auto hr = CreateCoreWebView2EnvironmentWithOptions(
@@ -686,6 +770,24 @@ void WebHost::SetLanguage(bool chinese) {
   }
 }
 
+void WebHost::Consent(const Call& call, Reply reply) {
+  auto& page = pages_["qq-consent"];
+  if (call.method_name() == "cancel") {
+    if (page && page->pending && page->consent.attempt == Text(call.arguments(), "attempt"))
+      page->Close(false);
+    return reply->Success();
+  }
+  if (call.method_name() != "authorize") return reply->NotImplemented();
+  if (page && page->pending) return reply->Error("busy", "QQ 授权正在进行");
+  QqConsent request;
+  if (root_.empty() || !request.Parse(call.arguments()))
+    return reply->Error("invalid_arguments", "无效的 QQ 互联授权请求");
+  page = std::make_shared<Page>(accounts_, "qq", root_, chinese_, true);
+  page->consent = std::move(request);
+  page->Open(Text(call.arguments(), "page"), false, std::move(reply));
+  if (!page->pending) page->Close(false);
+}
+
 void WebHost::Invoke(const Call& call, Reply reply) {
   const auto& method = call.method_name();
   const auto id = Text(call.arguments(), "provider");
@@ -725,6 +827,15 @@ void WebHost::Invoke(const Call& call, Reply reply) {
 }
 
 bool WebHost::CheckPolicy() {
+  QqConsent request;
+  request.state = std::wstring(32, L'a');
+  const std::wstring url =
+      L"https://graph.qq.com/oauth2.0/authorize?client_id=100497308&response_type=code"
+      L"&scope=get_user_info&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%3F"
+      L"login_type%3D1&state=" + request.state;
+  if (!request.Allow(url, false) || request.Allow(url, true) || request.Allow(url + L"b", false) ||
+      request.Allow(url + L"&state=" + request.state, false) ||
+      request.Allow(L"https://graph.qq.com.example.com/oauth2.0/authorize", false)) return false;
   const auto& site = kSites.at("apple");
   return Reader().size() > 10000 && Reader(202).size() > 30000 &&
          NeteaseVerification::CheckPolicy(Reader(203)) && QqWebRequest::CheckPolicy() &&

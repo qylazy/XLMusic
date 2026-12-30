@@ -8,7 +8,6 @@
 namespace xl {
 namespace {
 constexpr std::wstring_view kMarker = L"__XL_NONCE__";
-constexpr std::wstring_view kPage = L"about:blank";
 }  // namespace
 
 bool NeteaseVerification::Prepare(const std::string& attempt, std::wstring source) {
@@ -36,9 +35,9 @@ bool NeteaseVerification::Prepare(const std::string& attempt, std::wstring sourc
 }
 
 bool NeteaseVerification::AllowNavigation(const std::wstring& url, bool frame) {
-  if (url != kPage || done_ || attempt_.empty()) return false;
-  if (frame) return started_;
-  if (started_) return false;
+  if (done_ || attempt_.empty()) return false;
+  if (frame) return started_ && (url == L"about:blank" || url == L"about:srcdoc");
+  if (url != kPage || started_) return false;
   started_ = true;
   return true;
 }
@@ -74,8 +73,8 @@ bool NeteaseVerification::CheckPolicy(const std::wstring& source) {
   if (page.Prepare("invalid", source) || !page.Prepare(std::string(32, 'a'), source) ||
       page.Matches(std::string(32, 'b')) ||
       page.AllowNavigation(L"https://music.163.com/", false) ||
-      !page.AllowNavigation(L"about:blank", false) ||
-      page.AllowNavigation(L"about:blank", false))
+      page.AllowNavigation(L"about:blank", false) || !page.AllowNavigation(kPage, false) ||
+      !page.AllowNavigation(L"about:blank", true) || page.AllowNavigation(kPage, false))
     return false;
   const std::wstring local(kPage);
   auto ready = page.prefix_ + L"ready";

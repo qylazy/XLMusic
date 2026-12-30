@@ -279,7 +279,16 @@ final class NeteaseQrProvider
       cookies,
       op,
     );
-    return AccountPage(lists.map(_playlistItem), next);
+    // Removed/private entries may be incomplete. Keep the server offset,
+    // including skipped rows, so later pages don't repeat the same records.
+    final items = lists.map(_tryPlaylistItem).whereType<AccountItem>().toList();
+    if (lists.isNotEmpty && items.isEmpty) {
+      throw const AccountException(
+        AccountErrorCode.invalidResponse,
+        '网易云音乐返回的个人歌单缺少有效编号或名称，请稍后刷新',
+      );
+    }
+    return AccountPage(items, next);
   }
 
   @override
@@ -705,7 +714,10 @@ final class NeteaseQrProvider
         when lists.length <= limit && (!more || lists.isNotEmpty)) {
       return (lists, more ? offset + lists.length : null);
     }
-    throw invalidAccountResponse;
+    throw const AccountException(
+      AccountErrorCode.invalidResponse,
+      '网易云音乐返回的歌单列表或分页信息不完整，请稍后刷新',
+    );
   }
 
   Future<AccountPage> _tracks(
@@ -938,6 +950,7 @@ final class NeteaseQrProvider
       _accountPath || _loginStatusPath => '核验本人资料',
       _playerPath || _outerMediaPath => '读取歌曲播放地址',
       _editPlaylistPath => '同步收藏',
+      '/user/playlist' => '读取个人歌单',
       _ => '读取曲库',
     };
     final status = '网易云音乐$stage（$code）';
@@ -1079,7 +1092,10 @@ List<AccountItem> _recommendationItems(Object? values) {
   return items.values.toList(growable: false);
 }
 
-AccountItem _playlistItem(Object? value) {
+AccountItem _playlistItem(Object? value) =>
+    _tryPlaylistItem(value) ?? (throw invalidAccountResponse);
+
+AccountItem? _tryPlaylistItem(Object? value) {
   if (value
       case final Map<Object?, Object?> playlist &&
           {'id': final id, 'name': String name}
@@ -1103,7 +1119,7 @@ AccountItem _playlistItem(Object? value) {
       );
     }
   }
-  throw invalidAccountResponse;
+  return null;
 }
 
 AccountItem _trackItem(Object? value, {Set<String?> unavailable = const {}}) {

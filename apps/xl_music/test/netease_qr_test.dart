@@ -306,6 +306,41 @@ void main() {
     },
   );
 
+  test(
+    'partial playlists retain valid entries and advance by raw row count',
+    () async {
+      final transport = _Fixture([
+        _json(_account),
+        _json({
+          'code': 200,
+          'playlist': [
+            null,
+            {'id': 7, 'name': 'test'},
+            {'id': 8, 'name': ' '},
+          ],
+          'more': true,
+        }),
+        _json(_account),
+        _json({
+          'code': 200,
+          'playlist': [
+            {'name': 'missing id'},
+          ],
+          'more': false,
+        }),
+      ]);
+      final provider = NeteaseQrProvider(transport: transport.send);
+      final op = AccountOperation();
+      final page = await provider.page(_credential, null, 0, 3, op);
+      expect(page.items.single.id, '7');
+      expect(page.nextOffset, 3);
+      await expectLater(
+        provider.page(_credential, null, 3, 3, op),
+        throwsA(_error(AccountErrorCode.invalidResponse)),
+      );
+    },
+  );
+
   test('pages the verified account playlist collection', () async {
     final transport = _Fixture([
       _json(_account),

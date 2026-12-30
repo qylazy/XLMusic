@@ -115,7 +115,8 @@ final class AccountController extends ChangeNotifier {
         qrProviders: {
           AccountPlatform.netease: NeteaseQrProvider(),
           AccountPlatform.qq: QqQrProvider(
-            consent: Platform.isMacOS || Platform.isAndroid
+            consent:
+                Platform.isMacOS || Platform.isAndroid || Platform.isWindows
                 ? const QqConsent(nativeCall: _qqConsentChannelCall)
                 : null,
           ),
@@ -2874,6 +2875,30 @@ final class AccountController extends ChangeNotifier {
         throw MissingPluginException();
       }
       if (error.code == 'web_closed') throw websiteClosed;
+      if (method == 'neteaseVerify' &&
+          Platform.isWindows &&
+          const {
+            'load_failed',
+            'navigation_blocked',
+            'timeout',
+            'verification_unavailable',
+          }.contains(error.code)) {
+        throw AccountException(AccountErrorCode.webRuntime, switch (error
+            .code) {
+          'navigation_blocked' => appLanguage.value.text(
+            '已拦截验证页的异常跳转，请在网易云音乐官网验证。',
+            'Unexpected verification redirect blocked. Verify on the NetEase website.',
+          ),
+          'timeout' => appLanguage.value.text(
+            '网易云安全验证超时，请检查网络后重试。',
+            'NetEase verification timed out. Check your connection and retry.',
+          ),
+          _ => appLanguage.value.text(
+            '网易云验证页加载失败，请检查网络和 WebView2，或使用官网登录。',
+            'Could not load NetEase verification. Check your connection and WebView2, or sign in on the official website.',
+          ),
+        });
+      }
       if (error.code == 'web_runtime_missing' ||
           error.code == 'web_runtime_failed') {
         throw AccountException(

@@ -8,6 +8,7 @@ namespace xl {
 // The sign-in service, not the WebView, ultimately verifies the response.
 class NeteaseVerification {
  public:
+  static constexpr wchar_t kPage[] = L"https://verification.xlmusic.invalid/";
   enum class Signal { ignored, ready, finished, failed };
   bool Prepare(const std::string& attempt, std::wstring source);
   bool AllowNavigation(const std::wstring& url, bool frame);

@@ -12,6 +12,7 @@ class WebHost {
   WebHost(Channel& accounts, std::wstring root);
   ~WebHost();
   void Invoke(const Call& call, Reply reply);
+  void Consent(const Call& call, Reply reply);
   void SetLanguage(bool chinese);
   bool chinese() const { return chinese_; }
   static bool CheckPolicy();

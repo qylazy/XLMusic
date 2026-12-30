@@ -41,6 +41,7 @@ class DesktopHost {
   LyricsHost lyrics_;
   Channel controls_;
   Channel accounts_;
+  Channel consent_;
   Channel window_channel_;
   MediaHost playback_;
   PlayerHost players_;

@@ -778,6 +778,13 @@ String _errorText(_PageKey key, Object error) => switch (error) {
       when key.source.platform == AccountPlatform.spotify &&
           key.section == CloudSection.favorites =>
     _spotifyLikesReauthorize,
+  AccountException(:final message)
+      when key.source.platform == AccountPlatform.netease &&
+          message.startsWith('网易云音乐') =>
+    message,
+  AccountException(code: AccountErrorCode.invalidResponse)
+      when key.source.platform == AccountPlatform.netease =>
+    '未能识别网易云音乐返回的曲库数据，请稍后刷新',
   AccountException(:final code) => switch (code) {
     AccountErrorCode.inactive || AccountErrorCode.unauthorized => '请先连接该音乐平台',
     AccountErrorCode.busy => '此平台正在处理另一项操作，请稍后重试',

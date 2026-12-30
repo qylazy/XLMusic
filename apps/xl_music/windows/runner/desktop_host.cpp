@@ -73,6 +73,7 @@ DesktopHost::DesktopHost(HWND window, flutter::BinaryMessenger* messenger, bool 
       lyrics_(messenger, window, verification),
       controls_(messenger, "com.xinglanzhenke.xlmusic/controls", Codec()),
       accounts_(messenger, "com.xinglanzhenke.xlmusic/accounts", Codec()),
+      consent_(messenger, "com.xinglanzhenke.xlmusic/qq-consent", Codec()),
       window_channel_(messenger, "com.xinglanzhenke.xlmusic/window", Codec()),
       playback_(messenger, window, verification),
       players_(window),
@@ -80,6 +81,10 @@ DesktopHost::DesktopHost(HWND window, flutter::BinaryMessenger* messenger, bool 
       taskbar_created_(RegisterWindowMessageW(L"TaskbarCreated")) {
   controls_.SetMethodCallHandler(
       [this](const Call& call, Reply reply) { Controls(call, std::move(reply)); });
+  consent_.SetMethodCallHandler([this](const Call& call, Reply reply) {
+    if (verification_) return reply->NotImplemented();
+    web_.Consent(call, std::move(reply));
+  });
   accounts_.SetMethodCallHandler([this](const Call& call, Reply reply) {
     if (call.method_name() == "verification") {
       return reply->Success(
@@ -117,6 +122,7 @@ DesktopHost::DesktopHost(HWND window, flutter::BinaryMessenger* messenger, bool 
 DesktopHost::~DesktopHost() {
   controls_.SetMethodCallHandler(nullptr);
   accounts_.SetMethodCallHandler(nullptr);
+  consent_.SetMethodCallHandler(nullptr);
   window_channel_.SetMethodCallHandler(nullptr);
   RegisterKeys(false);
   DropIcon();
