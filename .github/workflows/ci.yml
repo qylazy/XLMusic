@@ -47,15 +47,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libasound2-dev
       - if: matrix.platform == 'android'
-        run: sdkmanager "ndk;28.2.13676358" "platforms;android-36"
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-36"'
       - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
       - run: rustup default 1.100.1
       - run: flutter pub get --enforce-lockfile
         working-directory: apps/xl_music
-      - if: matrix.platform == 'macos'
-        run: scripts/xl check
       - run: flutter build ${{ matrix.args }} --no-pub
         working-directory: apps/xl_music
+      # CocoaPods fetches the exact libmpv frameworks used by playback tests.
+      - if: matrix.platform == 'macos'
+        run: scripts/xl check
       - name: Test the packaged desktop library and worker
         if: matrix.bundle != ''
         shell: bash

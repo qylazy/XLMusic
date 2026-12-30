@@ -22,7 +22,11 @@
 
 ## 下载安装
 
-macOS、Windows、Linux、iOS 和 Android 共用 Flutter 与 Rust 曲库核心。平台账号、系统集成与插件的支持范围因系统而异。当前提供 macOS 通用安装包，支持 Apple 芯片与 Intel。其他平台请从源码构建。[Android 版](docs/android.md)提供手机布局、同机扫码、锁屏控播和可选悬浮歌词。
+macOS、Windows、Linux、iOS 和 Android 共用 Flutter 与 Rust 曲库核心。平台账号、系统集成与插件的支持范围因系统而异。桌面发行包支持 macOS（Apple 芯片与 Intel）和 Windows x64。其他平台请从源码构建。[Android 版](docs/android.md)提供手机布局、同机扫码、锁屏控播和可选悬浮歌词。
+
+**Windows x64** · 在[最新正式版](https://github.com/qylazy/XLMusic/releases/latest)下载 `XLMusic-…-windows-x64.zip`，完整解压到独立、可写的文件夹，打开 `xl_music.exe`。0.6.0 起支持应用内更新。详见 [Windows 安装说明](docs/windows.md)。
+
+**macOS**
 
 1. 打开[最新正式版](https://github.com/qylazy/XLMusic/releases/latest)，下载 `XLMusic-…-macos-universal.zip`。更新清单由应用读取，无需手动下载。
 2. 解压后将 XLMusic 拖入「应用程序」，打开「本地音乐」，选择音乐文件或添加文件夹。

@@ -165,7 +165,7 @@ def archive_name(version, build, targets):
     return f"XLMusic-{version}-{build}-{platform}.zip"
 
 
-def verify(folder, signer, public):
+def verify(folder, signer, public, revision=None):
     manifest = folder / MANIFEST
     require(manifest.is_file() and not manifest.is_symlink(), "缺少普通文件 xlmusic-update.json")
     release = json.loads(run(signer, "--verify", REPO, manifest, XL_RELEASE_PUBLIC_KEY=public))
@@ -188,12 +188,15 @@ def verify(folder, signer, public):
         item = windows[0]
         require(not item.get("sparkle") and item["name"] == f"XLMusic-{version}-{build}-windows-x64.zip",
                 "Windows 安装包名称或版本不符")
+        if revision is None:
+            tag = f"refs/tags/v{version}"
+            revision = tag if run("git", "tag", "--list", f"v{version}").strip() else "HEAD"
         with zipfile.ZipFile(folder / item["name"]) as package:
             require({"xl_music.exe", "xl-source-worker.exe", "xl-updater.exe", "data/app.so",
                      "xl-files.txt", "xl_core.dll", "BUILD.txt"} <= set(package.namelist()) and
                     package.testzip() is None, "Windows ZIP 不完整")
             require(package.read("BUILD.txt").decode("utf-8-sig").strip() ==
-                    "XLMusic Windows x64 / " + run("git", "rev-parse", "HEAD").decode().strip(),
+                    "XLMusic Windows x64 / " + run("git", "rev-parse", f"{revision}^{{commit}}").decode().strip(),
                     "Windows 构建与本地提交不符")
     print(f"校验通过 · {archive.name} · {archive.stat().st_size} 字节 · {', '.join(targets)}")
     return release
@@ -230,7 +233,7 @@ def make_release(args, signer):
             package_args.append(f"windows-x64={win}")
         manifest.write_bytes(run(signer, REPO, version, text, *package_args, data=seed,
                                  XL_RELEASE_PUBLIC_KEY=public, XL_RELEASE_BUILD=str(build)))
-        verify(staging, signer, public)
+        verify(staging, signer, public, "HEAD")
         if args.windows_zip:
             os.replace(win, folder / win.name)
         os.replace(archive, folder / archive.name)
@@ -286,7 +289,7 @@ def main():
     elif args.command == "pack":
         make_release(args, signer)
     else:
-        release = verify(args.directory.resolve(), signer, trusted_key(args))
+        release = verify(args.directory.resolve(), signer, trusted_key(args), getattr(args, "commit", None))
         if args.command == "publish":
             publish(args.directory.resolve(), release, args.commit)
 

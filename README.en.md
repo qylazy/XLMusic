@@ -22,7 +22,11 @@ These screenshots use demo tracks rendered in offscreen UI tests. The linked tec
 
 ## Download and install
 
-The [latest release](https://github.com/qylazy/XLMusic/releases/latest) includes a universal macOS build for Apple silicon and Intel Macs. Windows, Linux, Android, and iOS share the Flutter interface and Rust library core. Build those targets from source. Account support, desktop integration, and plugins vary by platform.
+The [latest release](https://github.com/qylazy/XLMusic/releases/latest) includes a universal macOS build for Apple silicon and Intel Macs. Linux, Android, and iOS builds are available from source. Account support, desktop integration, and plugins vary by platform.
+
+**Windows x64** · Download `XLMusic-…-windows-x64.zip` from the release assets. Extract the entire archive into its own writable folder and launch `xl_music.exe`. In-app updates are supported from 0.6.0 onward. See the [Windows guide](docs/windows.md).
+
+**macOS**
 
 1. Download `XLMusic-…-macos-universal.zip` from the release assets. The app reads the update manifest automatically.
 2. Unzip the archive and drag XLMusic to Applications. Open **Local music** and choose music files or add a folder.

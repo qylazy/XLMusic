@@ -1,8 +1,8 @@
-# macOS 公开发布与应用内更新
+# macOS 和 Windows 公开发布与应用内更新
 
 官方构建读取 [qylazy/XLMusic 的最新正式版](https://github.com/qylazy/XLMusic/releases/latest)，直接获取签名清单与安装包，不消耗 GitHub REST API 匿名额度，无需令牌。测试版、草稿和未经签名验证的版本不会触发安装。旧私有测试版请手动安装一次公开版。已停用自动检查的用户会保留该选择，旧令牌不会用于公开下载。
 
-在「设置 → 关于与更新」手动检查或调整自动检查。默认每 24 小时检查一次，到期后启动约 15 秒检查。网络错误或限流时，应用运行期间一小时后重试。发现新版本只通知，点击「下载并安装」才会重新核对签名清单和资产，再交给 Sparkle 验签、安装。未配置更新公钥的开发构建只显示版本。
+在「设置 → 关于与更新」手动检查或调整自动检查。默认每 24 小时检查一次，到期后启动约 15 秒检查。网络错误或限流时，应用运行期间一小时后重试。发现新版本只通知，点击「下载并安装」才会重新核对签名清单和资产，macOS 交由 Sparkle 验签安装，Windows 校验摘要后由独立更新程序备份、替换和重启。未配置更新公钥的开发构建只显示版本。
 
 发布需准备 macOS、Xcode、Flutter、Rust、Python 3.9+ 及 Developer ID Application 证书。下列命令从仓库根目录执行。维护者可用 GitHub 网页或已登录的 GitHub CLI 上传附件。
 
@@ -72,7 +72,7 @@ scripts/xl-release verify "$dir"
 
 `verify` 仅使用可信公钥，不需要种子。优先读取环境变量 `XL_RELEASE_PUBLIC_KEY`，缺省时用本机 `defines.json` 中的 `XL_UPDATE_PUBLIC_KEY`。另一台机器可用独立保存的公开密钥复核。不要直接信任随待验安装包一起收到的公钥。
 
-命令只接受此工作流的 Mac ZIP。Rust 的 `check` 和 `Update::verify_package` 同时支持旧格式。旧清单省略 `sparkle` 时仍执行原有签名与摘要检查，但不具备 Sparkle 安装所需的信息。
+命令接受此工作流的 Mac ZIP 和可选的 Windows x64 ZIP。Rust 的 `check` 和 `Update::verify_package` 同时支持旧格式。旧清单省略 `sparkle` 时仍执行原有签名与摘要检查，但不具备 Sparkle 安装所需的信息。
 
 需要离线复查应用端时，在同一个终端执行下列命令。第一个检查用独立的后台沙箱宿主启动应用包内的插件子进程，覆盖工作区、平台查询、分类与音源解析。第二个检查用打包的 Rust 库读取真实签名清单，GitHub 返回数据来自本地模拟。不会打开播放器、调用真实账号、下载安装或发布。
 
