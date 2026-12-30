@@ -20,7 +20,10 @@ void main() {
       );
       const override = String.fromEnvironment('XL_TEST_TARGET');
       final target = override.isEmpty ? Updates.target : override;
-      final feed = GitHubReleaseFeed(current: '0.5.1+19', target: target);
+      final feed = GitHubReleaseFeed(
+        current: target == 'android-arm64' ? '0.5.1+24' : '0.5.1+19',
+        target: target,
+      );
       final release = (await feed.latest(null))!;
       expect('${release.version}+${release.build}', Updates.version);
       final args = await feed.installer(release, null);
@@ -31,7 +34,7 @@ void main() {
         request.followRedirects = false;
         final response = await request.close();
         expect(response.statusCode, 200);
-        if (target == 'windows-x64') {
+        if (target == 'windows-x64' || target == 'android-arm64') {
           expect(args['sha256'], release.digest);
           expect(
             response.contentLength,

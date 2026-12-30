@@ -1,4 +1,4 @@
-# macOS 和 Windows 公开发布与应用内更新
+# macOS、Windows 和 Android 公开发布与应用内更新
 
 官方构建读取 [qylazy/XLMusic 的最新正式版](https://github.com/qylazy/XLMusic/releases/latest)，直接获取签名清单与安装包，不消耗 GitHub REST API 匿名额度，无需令牌。测试版、草稿和未经签名验证的版本不会触发安装。旧私有测试版请手动安装一次公开版。已停用自动检查的用户会保留该选择，旧令牌不会用于公开下载。
 
@@ -133,3 +133,14 @@ mv "$dir/manifest.tmp" "$dir/xlmusic-update.json"
 
 ### Windows x64
 从与当前提交对应、通过验证的 Windows Release 工作流下载 ZIP。在上述 pack 命令追加 `--windows-zip /path/to/XLMusic-Windows-x64.zip`，生成同时覆盖 Mac 和 Windows 的签名清单。核对构建提交和 Actions 输出的 SHA-256。缺少对应平台时该平台不会提示安装。Windows 内置的公开验签配置见 `apps/xl_music/windows/updates.json`。
+
+### Android ARM64
+
+Android 的 0.6.0 使用构建号 25，后续发布必须同时提高版本号和 Android 构建号。继续使用原签名，保留旧版清单备份。以下命令生成包含全部平台的新目录，保留桌面包原始字节。需配置 Android SDK 和 JDK。
+
+```bash
+XL_ANDROID_BUILD_NUMBER=25 scripts/build-android.sh --no-pub
+scripts/xl-release add-android dist/releases/v0.6.0 dist/android/XLMusic-0.6.0-25-arm64-v8a.apk "$ANDROID_HOME/build-tools/37.0.0" dist/releases/v0.6.0-all
+```
+
+发布时先上传 APK，再更新 xlmusic-update.json。复核公开下载时给 public_update_test.dart 增加 `--dart-define=XL_TEST_TARGET=android-arm64 --dart-define=XL_ANDROID_VERSION=0.6.0+25`。

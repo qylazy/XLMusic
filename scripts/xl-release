@@ -92,7 +92,7 @@ def configuration(args, signer):
     require(len(base64.b64decode(public, validate=True)) == 32, "发布公钥无效")
     config = {"XL_GITHUB_REPO": REPO, "XL_UPDATE_PUBLIC_KEY": public, "XL_GITHUB_PRIVATE": False}
     xcconfig = "XLMUSIC_UPDATE_PUBLIC_KEY = " + public.replace("/", "/$()") + "\n"
-    if args.command == "pack":
+    if args.command in ("pack", "add-android"):
         local = json.loads(defines.read_bytes())
         require(local == config and local["XL_GITHUB_PRIVATE"] is False and
                 args.xcconfig.read_text() == xcconfig,
@@ -170,10 +170,15 @@ def verify(folder, signer, public, revision=None):
     require(manifest.is_file() and not manifest.is_symlink(), "缺少普通文件 xlmusic-update.json")
     release = json.loads(run(signer, "--verify", REPO, manifest, XL_RELEASE_PUBLIC_KEY=public))
     windows = [a for a in release["assets"] if a["target"] == "windows-x64"]
-    assets = [a for a in release["assets"] if a["target"] != "windows-x64"]
+    android = [a for a in release["assets"] if a["target"] == "android-arm64"]
+    require(len(android) <= 1, "Android 安装包重复")
+    if android:
+        android_build(folder / android[0]["name"], release["version"])
+        require(not android[0].get("sparkle"), "Android 安装包类型错误")
+    assets = [a for a in release["assets"] if a["target"] not in ("windows-x64", "android-arm64")]
     require(assets and len(windows) <= 1, "缺少 Mac 安装包或 Windows 安装包重复")
     require(all(item.get("sparkle") and item["target"] in TARGETS.values() for item in assets),
-            "Mac 需要 Sparkle 签名，其他平台仅支持 Windows x64")
+            "Mac 需要 Sparkle 签名，其他平台仅支持 Windows x64 和 Android ARM64")
     require(len({item["name"] for item in assets}) == 1, "每次发布只能包含一个 Mac ZIP")
     archive = folder / assets[0]["name"]
     with tempfile.TemporaryDirectory(prefix="xlmusic-check-") as extracted:
@@ -200,6 +205,47 @@ def verify(folder, signer, public, revision=None):
                     "Windows 构建与本地提交不符")
     print(f"校验通过 · {archive.name} · {archive.stat().st_size} 字节 · {', '.join(targets)}")
     return release
+
+
+def android_build(apk, version):
+    match = re.fullmatch(rf"XLMusic-{re.escape(version)}-([1-9][0-9]{{0,8}})-arm64-v8a[.]apk", apk.name)
+    require(match and apk.is_file() and not apk.is_symlink() and
+            0 < apk.stat().st_size <= 256 * 1024 * 1024, "Android 安装包或版本错误")
+    return match[1]
+
+
+def add_android(args, signer):
+    public, seed = configuration(args, signer)
+    folder = args.directory.resolve()
+    release = verify(folder, signer, public)
+    require(all(a["target"] != "android-arm64" for a in release["assets"]), "已包含 Android")
+    version = release["version"]
+    apk = args.apk.absolute()
+    number = android_build(apk, version)
+    tools = args.tools.resolve()
+    run(sys.executable, ROOT / "scripts/check-android-apk.py", apk, tools / "aapt", version + "+" + number)
+    cert = run(tools / "apksigner", "verify", "--print-certs", apk).decode()
+    require(set(re.findall(r"certificate SHA-256 digest: ([0-9a-f]+)", cert)) ==
+            {"8924640a5e016129a18295cc45e2e88af4dd14d543a150109fb0d29a9db4dfa2"},
+            "Android 签名与旧版不一致")
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    packages = []
+    for item in release["assets"]:
+        target = output / item["name"]
+        if not target.exists():
+            shutil.copyfile(folder / item["name"], target)
+        packages.append(f'{item["target"]}={target}')
+    shutil.copyfile(apk, output / apk.name)
+    packages.append(f"android-arm64={output / apk.name}")
+    with tempfile.TemporaryDirectory() as tmp:
+        notes = Path(tmp) / "notes"
+        notes.write_text(release["notes"] + "\nAndroid ARM64 支持应用内检查更新，安装时请按系统提示确认。\n")
+        build = next(a["sparkle"]["build"] for a in release["assets"] if a.get("sparkle"))
+        (output / MANIFEST).write_bytes(run(signer, REPO, version, notes, *packages, data=seed,
+                                           XL_RELEASE_PUBLIC_KEY=public, XL_RELEASE_BUILD=str(build)))
+    updated = verify(output, signer, public)
+    require(updated["assets"][:-1] == release["assets"], "原有桌面安装包信息变动")
 
 
 def make_release(args, signer):
@@ -268,6 +314,9 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup", help="首次生成发布密钥和公开构建配置")
     sub.add_parser("configure", help="使用已有密钥重新生成公开构建配置")
+    add = sub.add_parser("add-android", help="保留已发布的桌面 ZIP，向新目录添加 Android 签名包")
+    for argument in ("directory", "apk", "tools", "output"):
+        add.add_argument(argument, type=Path)
     pack = sub.add_parser("pack", help="从已签名的 XLMusic.app 生成和验证公开更新包")
     pack.add_argument("app", type=Path)
     pack.add_argument("--output", type=Path)
@@ -286,6 +335,8 @@ def main():
     signer = build_signer()
     if args.command in ("setup", "configure"):
         configuration(args, signer)
+    elif args.command == "add-android":
+        add_android(args, signer)
     elif args.command == "pack":
         make_release(args, signer)
     else:

@@ -29,6 +29,10 @@ fi
   exit 1
 }
 version="$(awk '/^version:/ {print $2; exit}' apps/xl_music/pubspec.yaml)"
+# Android acceptance builds already shipped through 0.5.1+24.
+if [[ "$version" == "0.6.0+20" ]]; then
+  XL_ANDROID_BUILD_NUMBER="${XL_ANDROID_BUILD_NUMBER:-25}"
+fi
 # A local Android iteration can upgrade a previous acceptance build without
 # changing the shared desktop release version.
 if [[ -n "${XL_ANDROID_BUILD_NUMBER:-}" ]]; then

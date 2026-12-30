@@ -417,18 +417,25 @@ void _privateUpdateTests() {
           ];
           for (final raw in files) {
             final name = raw['name'] as String;
-            final windows = raw['target'] == 'windows-x64';
-            final length = windows ? 0 : await File('$directory/$name').length();
+            final android = raw['target'] == 'android-arm64';
+            final digestOnly = android || raw['target'] == 'windows-x64';
+            final length = digestOnly ? 0 : await File('$directory/$name').length();
             final target = raw['target'] as String;
             final before = GitHubReleaseFeed(
-              current: '0.5.1+19',
+              current: android ? '0.5.1+24' : '0.5.1+19',
               target: target,
             );
             final pending = await _mockHub(
               responses(),
               () => before.latest(null),
             );
-            expect('${pending!.version}+${pending.build}', Updates.version);
+            expect(pending!.version, Updates.version.split('+').first);
+            if (android) {
+              expect(pending.build, greaterThan(24));
+              expect(name, 'XLMusic-${pending.version}-${pending.build}-arm64-v8a.apk');
+            } else {
+              expect(pending.build.toString(), Updates.version.split('+').last);
+            }
             expect(pending.name, name);
             expect(pending.notes, isNotEmpty);
             expect(pending.length, length);
@@ -446,7 +453,7 @@ void _privateUpdateTests() {
             );
             expect(args['url'], 'https://release-assets.githubusercontent.com/test?sig=test');
             expect(args.containsKey('assetId'), isFalse);
-            if (windows) {
+            if (digestOnly) {
               expect(args['sha256'], raw['sha256']);
             } else {
               expect(args['signature'], raw['sparkle']['signature']);

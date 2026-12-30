@@ -22,7 +22,9 @@ These screenshots use demo tracks rendered in offscreen UI tests. The linked tec
 
 ## Download and install
 
-The [latest release](https://github.com/qylazy/XLMusic/releases/latest) includes a universal macOS build for Apple silicon and Intel Macs. Linux, Android, and iOS builds are available from source. Account support, desktop integration, and plugins vary by platform.
+The [latest release](https://github.com/qylazy/XLMusic/releases/latest) includes a universal macOS build for Apple silicon and Intel Macs. Linux and iOS builds are available from source. Account support, desktop integration, and plugins vary by platform.
+
+**Android ARM64** · [Download the APK](https://github.com/qylazy/XLMusic/releases/download/v0.6.0/XLMusic-0.6.0-25-arm64-v8a.apk) for Android 7.0 or later. The app checks daily by default. Confirm installation in the system dialog.
 
 **Windows x64** · Download `XLMusic-…-windows-x64.zip` from the release assets. Extract the entire archive into its own writable folder and launch `xl_music.exe`. In-app updates are supported from 0.6.0 onward. See the [Windows guide](docs/windows.md).
 
