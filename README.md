@@ -8,7 +8,7 @@
 
 一款免费开源、无广告、本地优先的跨平台音乐播放器。用一个曲库整理本地音乐和多个平台的歌单，跟着同步歌词听歌，也可以让 XL Sense 根据你的听歌习惯选歌。
 
-[下载安装](#下载安装) · [插件开发规范](#插件开发规范) · [源码构建](#源码构建) · [更新记录](docs/releases/0.6.1.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
+[下载安装](#下载安装) · [插件开发规范](#插件开发规范) · [源码构建](#源码构建) · [更新记录](docs/releases/0.6.2.md) · [macOS 功能](docs/macos-features.md) · [开发与测试](#开发与测试) · [贡献指南](CONTRIBUTING.md) · [安全反馈](SECURITY.md) · [GPL-3.0](LICENSE)
 
 **官方版永久免费，无广告，无会员。** 导入自己的音乐即可离线播放，无需注册。XLMusic 不提供未经授权的音乐资源。音乐平台和 AI 服务由你自行连接，相关权限、订阅和费用由对应服务决定。
 
@@ -26,7 +26,7 @@ macOS、Windows、Linux、iOS 和 Android 共用 Flutter 与 Rust 曲库核心�
 
 **Android ARM64** · [下载 APK](https://github.com/qylazy/XLMusic/releases/download/v0.6.0/XLMusic-0.6.0-25-arm64-v8a.apk)，支持 Android 7.0 及以上。默认每天检查更新，安装时按系统提示确认。
 
-**Windows x64** · 在[最新正式版](https://github.com/qylazy/XLMusic/releases/latest)下载 `XLMusic-…-windows-x64.zip`，完整解压到独立、可写的文件夹，打开 `xl_music.exe`。0.6.0 起支持应用内更新。详见 [Windows 安装说明](docs/windows.md)。
+**Windows x64** · [下载安装程序](https://github.com/qylazy/XLMusic/releases/download/v0.6.2/XLMusic-Setup-0.6.2-windows-x64.exe)，按向导安装后从开始菜单打开。也可在[发布页](https://github.com/qylazy/XLMusic/releases/latest)下载 ZIP 便携版。两种版本均支持应用内更新。详见 [Windows 安装说明](docs/windows.md)。
 
 **macOS**
 

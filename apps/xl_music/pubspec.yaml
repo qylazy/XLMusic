@@ -2,7 +2,7 @@ name: xl_music
 description: XLMusic local-first desktop and mobile music player.
 publish_to: none
 repository: https://github.com/qylazy/XLMusic
-version: 0.6.1+26
+version: 0.6.2+27
 resolution: workspace
 environment:
   sdk: ^3.14.0

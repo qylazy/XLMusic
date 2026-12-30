@@ -28,7 +28,7 @@ Future<String> _fetch(List<_Response> responses) async {
 void main() {
   _privateUpdateTests();
   test('the displayed version and app manifest match the desktop release', () {
-    const releaseVersion = '0.6.1+26';
+    const releaseVersion = '0.6.2+27';
     final workspaceManifest = File('apps/xl_music/pubspec.yaml');
     final manifest = workspaceManifest.existsSync()
         ? workspaceManifest

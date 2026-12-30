@@ -1,5 +1,13 @@
 # XLMusic for Windows
 
+## 安装和更新
+
+在[最新正式版](https://github.com/qylazy/XLMusic/releases/latest)下载 `XLMusic-Setup-…-windows-x64.exe`。退出已打开的播放器，包括托盘中的实例。安装向导默认使用当前用户的本地程序目录，可选择其他可写目录和桌面快捷方式。安装完成后从开始菜单启动，在 Windows「设置 → 应用 → 已安装的应用」中卸载。卸载会保留用户曲库、账号设置和个人音乐文件。
+
+从 ZIP 便携版切换时请将安装版放到独立目录。两者使用同一 Windows 用户的应用数据。便携版在应用内升级后仍是便携版，需要开始菜单和卸载入口时运行一次安装程序即可。
+
+两种版本都通过原有签名清单下载 ZIP。安装版只替换安装目录下的 `player` 子目录，卸载程序和快捷方式保留。请勿在 `player` 中存放自己的文件。安装程序和播放器未使用 Authenticode 签名，仅从项目官方发布页下载。
+
 ## 运行测试包
 
 在 [Windows Release](https://github.com/qylazy/XLMusic/actions/workflows/windows-release.yml) 选择通过验证的提交，在页面底部下载 `XLMusic-Windows-x64.zip`。请完整解压到可读写的普通文件夹，再打开 `xl_music.exe`。保留相邻的 `data` 子目录、DLL 和 `xl-source-worker.exe`。这是 x64 便携测试包，未做发行签名或系统安装器。
@@ -23,7 +31,10 @@
 flutter doctor -v
 flutter config --enable-windows-desktop
 ./scripts/windows-release.ps1
+./scripts/windows-installer.ps1
 ```
+
+最后一步使用当前用户安装的 Inno Setup 6.7.3，可通过 `-Compiler` 指定 ISCC.exe 路径。输出位于 `dist/XLMusic-Setup-<版本>-windows-x64.exe`。CI 在干净的用户环境运行 `./scripts/test-windows-installer.ps1`，核对 ZIP 与安装文件、快捷方式、卸载登记、离线启动和卸载。发布时同时上传安装程序、原始便携 ZIP 和签名清单，清单里的 Windows 目标仍指向 ZIP。
 
 [脚本](../scripts/windows-release.ps1)也支持分步执行。默认顺序为 Build、Verify、Test。请在对应提交构建后执行验证，避免使用其他版本的 ZIP。
 

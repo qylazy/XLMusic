@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Threading;
+using Microsoft.Win32;
 
 static partial class Program {
     static readonly string Work = AppDomain.CurrentDomain.BaseDirectory;
@@ -85,6 +86,24 @@ static partial class Program {
         }
     }
 
+    // The same ZIP also updates portable copies. Only touch the matching
+    // per-user Inno Setup entry, and only after a successful restart.
+    static void RefreshInstalledVersion(string root) {
+        try {
+            using (var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\XLMusic_is1", true)) {
+                if (key == null) return;
+                var location = key.GetValue("InstallLocation") as string;
+                if (String.IsNullOrEmpty(location) || !Path.Combine(location, "player")
+                    .Equals(root, StringComparison.OrdinalIgnoreCase)) return;
+                string version = FileVersionInfo.GetVersionInfo(Path.Combine(root, "xl_music.exe")).ProductVersion;
+                if (!String.IsNullOrEmpty(version)) key.SetValue("DisplayVersion", version.Split('+')[0]);
+            }
+        } catch (Exception) {
+            // Registry access is optional. Never roll back a running player.
+        }
+    }
+
     static int Main(string[] args) {
 #if TEST
         if (args.Length == 0) return RunTests();
@@ -109,6 +128,7 @@ static partial class Program {
                 exited = true;
                 Validate(root);
                 Swap(root, next, Path.Combine(Work,"previous"), Launch);
+                RefreshInstalledVersion(root);
                 return 0;
             }
         } catch {

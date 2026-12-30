@@ -26,7 +26,7 @@ Download the [Windows x64 build](https://github.com/qylazy/XLMusic/releases/late
 
 **Android ARM64** · [Download the APK](https://github.com/qylazy/XLMusic/releases/download/v0.6.0/XLMusic-0.6.0-25-arm64-v8a.apk) for Android 7.0 or later. The app checks daily by default. Confirm installation in the system dialog.
 
-**Windows x64** · Download `XLMusic-…-windows-x64.zip` from the release assets. Extract the entire archive into its own writable folder and launch `xl_music.exe`. In-app updates are supported from 0.6.0 onward. See the [Windows guide](docs/windows.md).
+**Windows x64** · [Download the installer](https://github.com/qylazy/XLMusic/releases/download/v0.6.2/XLMusic-Setup-0.6.2-windows-x64.exe) for a Start menu entry, optional desktop shortcut and Windows uninstaller. The portable ZIP remains available. Both editions support in-app updates. See the [Windows guide](docs/windows.md).
 
 **macOS**
 

@@ -65,3 +65,23 @@ jobs:
           if-no-files-found: error
           archive: false
           retention-days: 14
+      - name: Package and test the per-user Windows installer
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'inno-6.7.3.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe' -OutFile $setup -MaximumRetryCount 2
+          if ((Get-FileHash $setup).Hash -ne '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732') {
+            throw 'Unexpected Inno Setup compiler checksum'
+          }
+          $compilerDir = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          $p = Start-Process $setup -ArgumentList "/CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$compilerDir`"" -Wait -PassThru -WindowStyle Hidden
+          if ($p.ExitCode) { throw "Compiler installation failed ($($p.ExitCode))" }
+          ./scripts/windows-installer.ps1 -Compiler "$compilerDir/ISCC.exe"
+          ./scripts/test-windows-installer.ps1
+      - name: Upload verified Windows installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: XLMusic-Setup-windows-x64.exe
+          path: dist/XLMusic-Setup-*-windows-x64.exe
+          if-no-files-found: error
+          archive: false
+          retention-days: 14
